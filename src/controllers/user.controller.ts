@@ -37,7 +37,7 @@ export const assignProvider = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Service assignment is required' });
         }
 
-        const services = await Service.find({ _id: { $in: requestedServiceIds } });
+        const services = await Service.find({ _id: { $in: requestedServiceIds }, deletedAt: null });
         if (services.length !== requestedServiceIds.length) {
             return res.status(404).json({ message: 'Service not found' });
         }
@@ -73,12 +73,12 @@ export const listProviderRequests = async (req: Request, res: Response) => {
         const skip = (page - 1) * limit;
 
         const [services, total] = await Promise.all([
-            Service.find({ status: 'PENDING' })
+            Service.find({ status: 'PENDING', deletedAt: null })
                 .skip(skip)
                 .limit(limit)
                 .populate('providerUserId', 'firstName fatherName phone businessName licenseNumber address buildingName')
                 .lean(),
-            Service.countDocuments({ status: 'PENDING' })
+            Service.countDocuments({ status: 'PENDING', deletedAt: null })
         ]);
 
         res.json({ items: services, total, page, limit });
@@ -99,7 +99,7 @@ export const approveProviderService = async (req: Request, res: Response) => {
         const trialStartPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
         const trialEndPeriod = `${trialEnd.getUTCFullYear()}-${String(trialEnd.getUTCMonth() + 1).padStart(2, '0')}`;
         const periods = trialStartPeriod === trialEndPeriod ? [trialStartPeriod] : [trialStartPeriod, trialEndPeriod];
-        const providerServices = await Service.find({ providerUserId: service.providerUserId }).select('_id');
+        const providerServices = await Service.find({ providerUserId: service.providerUserId, deletedAt: null }).select('_id');
         const providerServiceIds = providerServices.map(s => s._id);
         for (const period of periods) {
             const existing = await ProviderSubscription.findOne({ serviceId: service._id, period });
@@ -279,7 +279,7 @@ export const remindProviderInvoices = async (req: AuthRequest, res: Response) =>
         if (provider.role !== 'PROVIDER') {
             return res.status(400).json({ message: 'Only providers can be reminded' });
         }
-        const services = await Service.find({ providerUserId: id }).select('_id');
+        const services = await Service.find({ providerUserId: id, deletedAt: null }).select('_id');
         const serviceIds = services.map(service => service._id);
         const overdueThreshold = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
         const pendingInvoices = await ProviderSubscription.find({

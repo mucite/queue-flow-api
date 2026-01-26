@@ -9,6 +9,7 @@ import BookingFeeRequest from '../models/BookingFeeRequest';
 import WalletTransaction from '../models/WalletTransaction';
 import { sendToRole, sendToUser } from '../utils/eventBus';
 import { sendQueueUpdate } from '../utils/publicQueueBus';
+import { logAudit } from '../utils/audit';
 
 const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
 
@@ -156,6 +157,17 @@ export const registerProvider = async (req: Request, res: Response) => {
             }))
         });
 
+        await logAudit({
+            userId: provider._id,
+            userRole: 'PROVIDER',
+            action: 'PROVIDER_REGISTER',
+            resource: 'User',
+            resourceId: provider._id,
+            details: { businessName, serviceCount: created.length, phone: normalizedPhone },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         res.status(201).json({ providerId: provider._id, serviceIds: created.map(s => s._id), status: 'PENDING' });
     } catch (error: any) {
         if (error?.code === 11000) {
@@ -167,7 +179,7 @@ export const registerProvider = async (req: Request, res: Response) => {
 
 export const getMyServices = async (req: AuthRequest, res: Response) => {
     try {
-        const services = await Service.find({ providerUserId: req.user.id });
+        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null });
         const needsSlug = services.filter(service => !service.publicSlug);
         if (needsSlug.length > 0) {
             for (const service of needsSlug) {
@@ -183,7 +195,7 @@ export const getMyServices = async (req: AuthRequest, res: Response) => {
 
 export const getMySubscriptions = async (req: AuthRequest, res: Response) => {
     try {
-        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
         const serviceIds = services.map(s => s._id);
         const list = await ProviderSubscription.find({ serviceId: { $in: serviceIds } })
             .sort({ createdAt: -1 })
@@ -302,6 +314,18 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
                 providerUserId: service.providerUserId
             }]
         });
+
+        await logAudit({
+            userId: req.user.id,
+            userRole: 'PROVIDER',
+            action: 'SERVICE_CREATE',
+            resource: 'Service',
+            resourceId: service._id,
+            details: { name, subCity: service.subCity, woreda: service.woreda },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         res.status(201).json(service);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -311,7 +335,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
 export const updateProviderService = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
-        const service = await Service.findOne({ _id: id, providerUserId: req.user.id });
+        const service = await Service.findOne({ _id: id, providerUserId: req.user.id, deletedAt: null });
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });
         }
@@ -358,6 +382,18 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
             service.endTime = nextEnd;
         }
         await service.save();
+
+        await logAudit({
+            userId: req.user.id,
+            userRole: 'PROVIDER',
+            action: 'SERVICE_UPDATE',
+            resource: 'Service',
+            resourceId: service._id,
+            details: { name: service.name, changes: { name, subCity, woreda, deskCount, slotInterval } },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         res.json(service);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -367,133 +403,36 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 export const deleteProviderService = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
-        const service = await Service.findOne({ _id: id, providerUserId: req.user.id });
+        const service = await Service.findOne({ _id: id, providerUserId: req.user.id, deletedAt: null });
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });
         }
-        // Fetch all appointments that need to be cancelled
-        const appointments = await Appointment.find({
+
+        // Get today's date in YYYY-MM-DD format
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayString = today.toISOString().split('T')[0];
+
+        // Check for any bookings today or in the future (excluding cancelled, completed, missed)
+        const futureBookingsCount = await Appointment.countDocuments({
             serviceId: service._id,
+            appointmentDate: { $gte: todayString },
             status: { $in: ['WAITING', 'SERVING'] }
-        }).select('_id userId serviceId appointmentDate bookingFeeStatus bookingFee paymentStatus heldAmount');
+        });
 
-        if (appointments.length > 0) {
-            const appointmentIds = appointments.map(a => a._id);
-
-            // Batch slot updates
-            const slotUpdates = appointments.map(apt => ({
-                updateOne: {
-                    filter: {
-                        serviceId: apt.serviceId,
-                        appointmentDate: apt.appointmentDate,
-                        bookedCount: { $gt: 0 }
-                    },
-                    update: { $inc: { bookedCount: -1 } }
-                }
-            }));
-            if (slotUpdates.length > 0) {
-                await AppointmentSlot.bulkWrite(slotUpdates);
-            }
-
-            // Handle booking fee refunds and releases
-            const pendingBookingFeeRequests = await BookingFeeRequest.find({
-                appointmentId: { $in: appointmentIds },
-                status: 'PENDING'
-            }).select('_id userId appointmentId amount');
-
-            const walletUpdates: any[] = [];
-            const walletTransactions: any[] = [];
-            const bookingFeeRequestUpdates: any[] = [];
-
-            // Process pending booking fee requests
-            for (const request of pendingBookingFeeRequests) {
-                walletUpdates.push({
-                    updateOne: {
-                        filter: { _id: request.userId },
-                        update: { $inc: { walletBalance: request.amount, walletHold: -request.amount } }
-                    }
-                });
-                walletTransactions.push({
-                    userId: request.userId,
-                    appointmentId: request.appointmentId,
-                    type: 'RELEASE',
-                    amount: request.amount
-                });
-                bookingFeeRequestUpdates.push({
-                    updateOne: {
-                        filter: { _id: request._id },
-                        update: {
-                            status: 'DECLINED',
-                            reviewedBy: req.user.id,
-                            reviewedAt: new Date()
-                        }
-                    }
-                });
-                sendToRole('ADMIN', 'booking-fee-request-updated', { id: request._id, status: 'DECLINED' });
-                sendToUser(String(request.userId), 'wallet-updated', { reason: 'booking-fee-declined' });
-            }
-
-            // Process paid booking fees (refunds)
-            const paidBookingFees = appointments.filter(
-                a => a.bookingFeeStatus === 'PAID' && a.bookingFee && a.bookingFee > 0
-            );
-            for (const apt of paidBookingFees) {
-                walletUpdates.push({
-                    updateOne: {
-                        filter: { _id: apt.userId },
-                        update: { $inc: { walletBalance: apt.bookingFee } }
-                    }
-                });
-                walletTransactions.push({
-                    userId: apt.userId,
-                    appointmentId: apt._id,
-                    type: 'REFUND',
-                    amount: apt.bookingFee
-                });
-            }
-
-            // Process held amounts (releases)
-            const heldAppointments = appointments.filter(
-                a => a.paymentStatus === 'HELD' && a.heldAmount && a.heldAmount > 0
-            );
-            for (const apt of heldAppointments) {
-                walletUpdates.push({
-                    updateOne: {
-                        filter: { _id: apt.userId },
-                        update: { $inc: { walletBalance: apt.heldAmount || 0, walletHold: -(apt.heldAmount || 0) } }
-                    }
-                });
-                walletTransactions.push({
-                    userId: apt.userId,
-                    appointmentId: apt._id,
-                    type: 'RELEASE',
-                    amount: apt.heldAmount
-                });
-            }
-
-            // Execute all bulk operations
-            if (walletUpdates.length > 0) {
-                await User.bulkWrite(walletUpdates);
-            }
-            if (walletTransactions.length > 0) {
-                await WalletTransaction.insertMany(walletTransactions);
-            }
-            if (bookingFeeRequestUpdates.length > 0) {
-                await BookingFeeRequest.bulkWrite(bookingFeeRequestUpdates);
-            }
-
-            // Bulk update all appointments to cancelled
-            await Appointment.updateMany(
-                { _id: { $in: appointmentIds } },
-                {
-                    status: 'CANCELLED',
-                    cancellationReason: 'Service removed by provider',
-                    cancelledByRole: 'PROVIDER',
-                    cancelledAt: new Date()
-                }
-            );
+        if (futureBookingsCount > 0) {
+            return res.status(400).json({
+                message: `Cannot delete service with ${futureBookingsCount} active booking(s) scheduled for today or future dates. Please cancel all future appointments first or contact customers to reschedule.`,
+                activeBookings: futureBookingsCount
+            });
         }
-        // Bulk update staff members who have this service assigned
+
+        // No need to cancel or refund past appointments
+        // - Completed appointments: customer attended and paid, keep as-is
+        // - Missed appointments: customer missed it, keep as-is
+        // - Cancelled appointments: already cancelled, keep as-is
+
+        // Update staff members who have this service assigned
         const staffMembers = await User.find({
             role: 'STAFF',
             deletedAt: null,
@@ -509,8 +448,7 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
             { $pull: { assignedServiceIds: service._id } }
         );
 
-        // Identify staff who need updates or deletion
-        const staffToDelete: any[] = [];
+        // Identify staff who need updates (do NOT delete staff, only unassign them)
         const staffToUpdate: any[] = [];
 
         for (const member of staffMembers) {
@@ -520,7 +458,23 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
             const remaining = serviceIds.filter(id => String(id) !== String(service._id));
 
             if (remaining.length === 0) {
-                staffToDelete.push(member._id);
+                // Staff has no more assigned services - clear all assignments but keep the account
+                staffToUpdate.push({
+                    updateOne: {
+                        filter: { _id: member._id },
+                        update: {
+                            $unset: {
+                                assignedServiceId: '',
+                                assignedSubCity: '',
+                                assignedWoreda: '',
+                                assignedDeskNumber: ''
+                            },
+                            $set: {
+                                assignedServiceIds: []
+                            }
+                        }
+                    }
+                });
             } else {
                 // Need to update primary service and location
                 const primaryService = await Service.findById(remaining[0]).select('subCity woreda deskCount');
@@ -551,13 +505,27 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
         }
 
         // Execute bulk operations
-        if (staffToDelete.length > 0) {
-            await User.deleteMany({ _id: { $in: staffToDelete } });
-        }
         if (staffToUpdate.length > 0) {
             await User.bulkWrite(staffToUpdate);
         }
-        await Service.deleteOne({ _id: service._id });
+
+        await logAudit({
+            userId: req.user.id,
+            userRole: 'PROVIDER',
+            action: 'SERVICE_DELETE',
+            resource: 'Service',
+            resourceId: service._id,
+            details: { name: service.name, subCity: service.subCity, woreda: service.woreda },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
+        // Soft delete: mark as deleted instead of removing from database
+        service.deletedAt = new Date();
+        service.deletedBy = req.user.id;
+        service.status = 'PENDING'; // Set status to PENDING so it doesn't appear in active listings
+        await service.save();
+
         sendQueueUpdate(String(service._id));
         res.json({ success: true });
     } catch (error: any) {
@@ -567,16 +535,23 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
 
 export const deleteProviderAccount = async (req: AuthRequest, res: Response) => {
     try {
-        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
+
         if (services.length > 0) {
-            return res.status(400).json({ message: 'Please remove all services before deleting your account' });
-        }
-        const pending = await ProviderSubscription.countDocuments({
-            status: 'PENDING',
-            serviceId: { $in: services.map(s => s._id) }
-        });
-        if (pending > 0) {
-            return res.status(400).json({ message: 'Pending subscription invoices must be settled first' });
+            // Check for pending subscriptions before rejecting deletion
+            const pending = await ProviderSubscription.countDocuments({
+                status: 'PENDING',
+                serviceId: { $in: services.map(s => s._id) }
+            });
+            if (pending > 0) {
+                return res.status(400).json({
+                    message: 'Cannot delete account. You have pending subscription invoices that must be settled first.'
+                });
+            }
+
+            return res.status(400).json({
+                message: 'Cannot delete account. Please remove all services before deleting your account.'
+            });
         }
 
         await User.deleteOne({ _id: req.user.id, role: 'PROVIDER' });
@@ -588,7 +563,7 @@ export const deleteProviderAccount = async (req: AuthRequest, res: Response) => 
 
 export const getMyStaff = async (req: AuthRequest, res: Response) => {
     try {
-        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
         const serviceIds = services.map(s => s._id);
         const staff = await User.find({
             role: 'STAFF',
@@ -620,7 +595,7 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
             return res.status(400).json({ message: 'Phone number must be 10 digits and start with 09 or 07' });
         }
 
-        const services = await Service.find({ _id: { $in: requestedServiceIds }, providerUserId: req.user.id });
+        const services = await Service.find({ _id: { $in: requestedServiceIds }, providerUserId: req.user.id, deletedAt: null });
         if (services.length !== requestedServiceIds.length) {
             return res.status(404).json({ message: 'Service not found' });
         }
@@ -655,6 +630,17 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
             staffRoleTitle: roleTitle
         });
 
+        await logAudit({
+            userId: req.user.id,
+            userRole: 'PROVIDER',
+            action: 'STAFF_CREATE',
+            resource: 'User',
+            resourceId: user._id,
+            details: { staffName: `${firstName} ${fatherName}`, phone, serviceIds: requestedServiceIds },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         res.status(201).json({
             id: user._id,
             firstName: user.firstName,
@@ -671,7 +657,7 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
 export const deleteProviderStaff = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
-        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
         const serviceIds = services.map(s => s._id);
         const staff = await User.findOne({
             _id: id,
@@ -684,6 +670,18 @@ export const deleteProviderStaff = async (req: AuthRequest, res: Response) => {
         if (!staff) {
             return res.status(404).json({ message: 'Staff not found' });
         }
+
+        await logAudit({
+            userId: req.user.id,
+            userRole: 'PROVIDER',
+            action: 'STAFF_DELETE',
+            resource: 'User',
+            resourceId: staff._id,
+            details: { staffName: `${staff.firstName} ${staff.fatherName}`, phone: staff.phone },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         await User.deleteOne({ _id: staff._id });
         res.json({ success: true });
     } catch (error: any) {
@@ -696,7 +694,7 @@ export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
         const { firstName, fatherName, grandfatherName, phone, password, serviceId, serviceIds, deskNumber, roleTitle } = req.body;
-        const providerServices = await Service.find({ providerUserId: req.user.id }).select('_id deskCount subCity woreda');
+        const providerServices = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id deskCount subCity woreda');
         const providerServiceIds = providerServices.map(service => service._id);
         const staff = await User.findOne({
             _id: id,
@@ -765,6 +763,21 @@ export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
         }
 
         await staff.save();
+
+        await logAudit({
+            userId: req.user.id,
+            userRole: 'PROVIDER',
+            action: 'STAFF_UPDATE',
+            resource: 'User',
+            resourceId: staff._id,
+            details: {
+                staffName: `${staff.firstName} ${staff.fatherName}`,
+                changes: { firstName, fatherName, phone, serviceIds: requestedServiceIds, deskNumber }
+            },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         const updated = await User.findById(staff._id)
             .populate('assignedServiceId', 'name subCity woreda')
             .populate('assignedServiceIds', 'name subCity woreda')

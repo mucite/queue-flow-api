@@ -22,7 +22,7 @@ const resolveServiceIds = async (serviceIdParam: unknown, slugParam: unknown) =>
     if (typeof slugParam === 'string') {
         const slugs = parseList(slugParam);
         if (slugs.length > 0) {
-            const services = await Service.find({ publicSlug: { $in: slugs } }).select('_id');
+            const services = await Service.find({ publicSlug: { $in: slugs }, deletedAt: null }).select('_id');
             resolved.push(...services.map(service => String(service._id)));
         }
     }

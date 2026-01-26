@@ -9,6 +9,7 @@ import PenaltyRequest from '../models/PenaltyRequest';
 import { DEFAULT_PAGE_LIMIT, LAST_MINUTE_CANCEL_FEE, LAST_MINUTE_CANCEL_WINDOW_HOURS, NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE } from '../config/env';
 import { sendToRole } from '../utils/eventBus';
 import { sendQueueUpdate } from '../utils/publicQueueBus';
+import { logAudit } from '../utils/audit';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -235,6 +236,9 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
     if (!service) {
         return res.status(404).json({ message: 'Service not found' });
     }
+    if (service.deletedAt) {
+        return res.status(400).json({ message: 'Service is no longer available' });
+    }
     if (service.status !== 'ACTIVE') {
         return res.status(400).json({ message: 'Service is not active' });
     }
@@ -376,6 +380,22 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                 amount: bookingFee
             });
         }
+
+        await logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'APPOINTMENT_CREATE',
+            resource: 'Appointment',
+            resourceId: appointment._id,
+            details: {
+                serviceId,
+                serviceName: service.name,
+                appointmentDate,
+                queueNumber: appointment.queueNumber
+            },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
 
         sendQueueUpdate(String(service._id));
         res.json(appointment);
@@ -544,6 +564,18 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
     if (updated?.serviceId) {
         sendQueueUpdate(String(updated.serviceId));
     }
+
+    await logAudit({
+        userId: req.user.id,
+        userRole: req.user.role,
+        action: 'APPOINTMENT_SERVE',
+        resource: 'Appointment',
+        resourceId: updated?._id,
+        details: { deskNumber: staff?.assignedDeskNumber },
+        ip: req.ip,
+        userAgent: req.headers['user-agent']
+    });
+
     res.json(updated);
 };
 
@@ -571,6 +603,16 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
     await appointment.save();
     sendQueueUpdate(String(appointment.serviceId));
 
+    await logAudit({
+        userId: req.user.id,
+        userRole: req.user.role,
+        action: 'APPOINTMENT_COMPLETE',
+        resource: 'Appointment',
+        resourceId: appointment._id,
+        ip: req.ip,
+        userAgent: req.headers['user-agent']
+    });
+
     res.json(appointment);
 };
 
@@ -586,6 +628,17 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
     appointment.status = 'MISSED';
     await appointment.save();
     sendQueueUpdate(String(appointment.serviceId));
+
+    await logAudit({
+        userId: req.user.id,
+        userRole: req.user.role,
+        action: 'APPOINTMENT_MISS',
+        resource: 'Appointment',
+        resourceId: appointment._id,
+        details: { penaltyAmount: appointment.heldAmount },
+        ip: req.ip,
+        userAgent: req.headers['user-agent']
+    });
 
     res.json(appointment);
 };
@@ -627,5 +680,17 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     appointment.status = 'CANCELLED';
     await appointment.save();
     sendQueueUpdate(String(appointment.serviceId));
+
+    await logAudit({
+        userId: req.user.id,
+        userRole: req.user.role,
+        action: 'APPOINTMENT_CANCEL',
+        resource: 'Appointment',
+        resourceId: appointment._id,
+        details: { isLastMinute, feeCharged: fee },
+        ip: req.ip,
+        userAgent: req.headers['user-agent']
+    });
+
     res.json({ appointment, feeCharged: fee });
 };

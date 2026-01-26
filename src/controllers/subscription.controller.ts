@@ -168,6 +168,7 @@ export const createFreeTrial = async (req: Request, res: Response) => {
         if (!serviceId) return res.status(400).json({ message: 'serviceId is required' });
         const service = await Service.findById(serviceId);
         if (!service) return res.status(404).json({ message: 'Service not found' });
+        if (service.deletedAt) return res.status(400).json({ message: 'Service is no longer available' });
 
         const now = new Date();
         const period = startPeriod || `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -179,7 +180,7 @@ export const createFreeTrial = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Subscription already exists for this period' });
         }
 
-        const providerServices = await Service.find({ providerUserId: service.providerUserId }).select('_id');
+        const providerServices = await Service.find({ providerUserId: service.providerUserId, deletedAt: null }).select('_id');
         const providerServiceIds = providerServices.map(s => s._id);
         const currentTrials = await ProviderSubscription.countDocuments({
             period,
@@ -219,7 +220,7 @@ export const generateMonthlyInvoices = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Only the current month can be generated' });
         }
 
-        const services = await Service.find({ status: 'ACTIVE' }).select('_id deskCount providerUserId');
+        const services = await Service.find({ status: 'ACTIVE', deletedAt: null }).select('_id deskCount providerUserId');
         const serviceIds = services.map(service => String(service._id));
         const existing = await ProviderSubscription.find({ period, serviceId: { $in: serviceIds } }).select('serviceId');
         const existingIds = new Set(existing.map(item => String(item.serviceId)));

@@ -17,6 +17,8 @@ export interface IService extends Document {
     availableDays?: number[];
     startTime?: string;
     endTime?: string;
+    deletedAt?: Date;
+    deletedBy?: Types.ObjectId;
 }
 
 const ServiceSchema = new Schema<IService>({
@@ -34,11 +36,14 @@ const ServiceSchema = new Schema<IService>({
     publicSlug: { type: String, unique: true, sparse: true },
     availableDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
     startTime: { type: String, default: '08:00' },
-    endTime: { type: String, default: '17:00' }
+    endTime: { type: String, default: '17:00' },
+    deletedAt: { type: Date },
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }
 });
 
-ServiceSchema.index({ providerUserId: 1 });
-ServiceSchema.index({ status: 1, subCity: 1, woreda: 1 });
+ServiceSchema.index({ providerUserId: 1, deletedAt: 1 });
+ServiceSchema.index({ status: 1, subCity: 1, woreda: 1, deletedAt: 1 });
 ServiceSchema.index({ name: 1, providerName: 1 });
+ServiceSchema.index({ deletedAt: 1 });
 
 export default model<IService>('Service', ServiceSchema);

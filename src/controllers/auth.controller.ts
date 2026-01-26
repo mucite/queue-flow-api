@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import User, { IUser } from '../models/User';
 import Service from '../models/Service';
 import { logSecurityEvent } from '../utils/security';
+import { logAudit } from '../utils/audit';
 
 const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
 
@@ -72,6 +73,17 @@ export const register = async (req: Request, res: Response) => {
             role: 'CUSTOMER' // Force role to CUSTOMER for public registration
         });
 
+        await logAudit({
+            userId: user._id,
+            userRole: 'CUSTOMER',
+            action: 'REGISTER',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: normalizedPhone, firstName, fatherName },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         res.status(201).json({
             id: user._id,
             firstName: user.firstName,
@@ -96,10 +108,7 @@ export const login = async (req: Request, res: Response) => {
             ...regexes.map(regex => ({ phone: { $regex: regex } }))
         ];
         const query = orConditions.length > 0 ? { $or: orConditions } : { phone: normalizedPhone };
-        const [user, matchCount] = await Promise.all([
-            User.findOne(query),
-            User.countDocuments(query)
-        ]);
+        const user = await User.findOne(query);
         if (!user || user.deletedAt) {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
@@ -150,6 +159,18 @@ export const login = async (req: Request, res: Response) => {
             maxAge: 2 * 60 * 60 * 1000,
             path: '/'
         });
+
+        await logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: 'LOGIN',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: normalizedPhone, role: user.role },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         res.json({ role: user.role });
     } catch (error: any) {
         if (error?.code === 11000) {
@@ -181,7 +202,7 @@ export const registerStaff = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Service assignment is required for staff' });
         }
 
-        const services = await Service.find({ _id: { $in: requestedServiceIds } });
+        const services = await Service.find({ _id: { $in: requestedServiceIds }, deletedAt: null });
         if (services.length !== requestedServiceIds.length) {
             return res.status(404).json({ message: 'Service not found' });
         }
@@ -214,6 +235,18 @@ export const registerStaff = async (req: Request, res: Response) => {
             staffRoleTitle: roleTitle
         });
 
+        const adminUser = (req as any).user;
+        await logAudit({
+            userId: adminUser?.id,
+            userRole: adminUser?.role || 'ADMIN',
+            action: 'STAFF_CREATE',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: normalizedPhone, firstName, serviceIds: requestedServiceIds },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
         res.status(201).json({
             id: user._id,
             firstName: user.firstName,
@@ -224,7 +257,21 @@ export const registerStaff = async (req: Request, res: Response) => {
     }
 };
 
-export const logout = async (_req: Request, res: Response) => {
+export const logout = async (req: Request, res: Response) => {
+    const user = (req as any).user;
+
+    if (user) {
+        await logAudit({
+            userId: user.id,
+            userRole: user.role,
+            action: 'LOGOUT',
+            resource: 'User',
+            resourceId: user.id,
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+    }
+
     res.clearCookie('qf_token', {
         httpOnly: true,
         sameSite: 'lax',

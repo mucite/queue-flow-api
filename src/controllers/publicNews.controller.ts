@@ -9,6 +9,7 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 
 let cachedItems: string[] = [];
 let cachedAt = 0;
+let isRefreshing = false;
 
 const fetchFeed = (url: string, redirectsLeft = 3) => new Promise<string>((resolve, reject) => {
     const client = url.startsWith('https') ? https : http;
@@ -63,12 +64,38 @@ const extractTitles = (xml: string) => {
     return [];
 };
 
+const refreshCache = async () => {
+    if (isRefreshing) return;
+    isRefreshing = true;
+    try {
+        const xml = await fetchFeed(FEED_URL);
+        const items = extractTitles(xml);
+        cachedItems = items.slice(0, 12);
+        cachedAt = Date.now();
+    } catch (error) {
+        console.error('Failed to refresh news cache:', error);
+    } finally {
+        isRefreshing = false;
+    }
+};
+
 export const getPublicNews = async (_req: Request, res: Response) => {
     try {
         const now = Date.now();
-        if (cachedItems.length > 0 && now - cachedAt < CACHE_TTL_MS) {
+        const isCacheExpired = now - cachedAt >= CACHE_TTL_MS;
+
+        // If cache is expired but we have cached items, return them and refresh in background
+        if (cachedItems.length > 0 && isCacheExpired) {
+            refreshCache(); // Don't await - refresh in background
             return res.json({ source: FEED_URL, items: cachedItems, cachedAt });
         }
+
+        // If cache is fresh, return it
+        if (cachedItems.length > 0 && !isCacheExpired) {
+            return res.json({ source: FEED_URL, items: cachedItems, cachedAt });
+        }
+
+        // If no cache exists yet, fetch synchronously
         const xml = await fetchFeed(FEED_URL);
         const items = extractTitles(xml);
         cachedItems = items.slice(0, 12);

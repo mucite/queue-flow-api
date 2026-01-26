@@ -8,11 +8,11 @@ export const getServices = async (req: Request, res: Response) => {
         const skip = (page - 1) * limit;
 
         const [services, total] = await Promise.all([
-            Service.find({ status: 'ACTIVE' })
+            Service.find({ status: 'ACTIVE', deletedAt: null })
                 .skip(skip)
                 .limit(limit)
                 .lean(),
-            Service.countDocuments({ status: 'ACTIVE' })
+            Service.countDocuments({ status: 'ACTIVE', deletedAt: null })
         ]);
 
         res.json({ items: services, total, page, limit });

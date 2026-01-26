@@ -13,6 +13,7 @@ import platformRoutes from './routes/platform.routes';
 import providerRoutes from './routes/provider.routes';
 import eventRoutes from './routes/events.routes';
 import publicRoutes from './routes/public.routes';
+import auditRoutes from './routes/audit.routes';
 import errorHandler from "./middleware/errorHandler";
 import { createApiLimiter } from './middleware/rateLimit';
 import { performanceMonitor } from './middleware/performance';
@@ -62,6 +63,7 @@ app.use('/api/platform', platformRoutes);
 app.use('/api/providers', providerRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/public', publicRoutes);
+app.use('/api/audit', auditRoutes);
 app.use(errorHandler);
 
 export default app;
