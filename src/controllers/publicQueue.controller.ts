@@ -35,10 +35,12 @@ const resolveServiceIds = async (serviceIdParam: unknown, slugParam: unknown) =>
 
 const buildQueuePayload = async (serviceIds: string[]) => {
     const today = new Date().toISOString().split('T')[0];
+    const startOfDay = `${today}T00:00:00.000Z`;
+    const endOfDay = `${today}T23:59:59.999Z`;
     const list = await Appointment.find({
         serviceId: { $in: serviceIds },
         status: { $in: ['WAITING', 'SERVING'] },
-        appointmentDate: { $regex: `^${today}` }
+        appointmentDate: { $gte: startOfDay, $lt: endOfDay }
     })
         .sort({ appointmentDate: 1, queueNumber: 1 })
         .populate('userId', 'firstName fatherName')

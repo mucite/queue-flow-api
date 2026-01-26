@@ -246,9 +246,11 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
     }
 
     const requestedDatePart = appointmentDate.split('T')[0];
+    const startOfDay = `${requestedDatePart}T00:00:00.000Z`;
+    const endOfDay = `${requestedDatePart}T23:59:59.999Z`;
     const existingUserAppointments = await Appointment.find({
         userId: req.user.id,
-        appointmentDate: { $regex: `^${requestedDatePart}` },
+        appointmentDate: { $gte: startOfDay, $lt: endOfDay },
         status: { $in: UNCOMPLETED_STATUSES }
     });
 
@@ -315,8 +317,10 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
     const totalPossibleSlots = Math.floor((slotWindow.endMinutes - slotWindow.startMinutes) / interval) + 1;
 
     const datePart = appointmentDate.split('T')[0];
-    const dayCount = await Appointment.countDocuments({ 
-        appointmentDate: { $regex: `^${datePart}` },
+    const dayStart = `${datePart}T00:00:00.000Z`;
+    const dayEnd = `${datePart}T23:59:59.999Z`;
+    const dayCount = await Appointment.countDocuments({
+        appointmentDate: { $gte: dayStart, $lt: dayEnd },
         serviceId,
         status: { $in: UNCOMPLETED_STATUSES }
     });
@@ -397,7 +401,12 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         const { serviceId, date, activeOnly, page, limit, status, startDate, endDate } = req.query;
         const query: any = {};
         if (serviceId) query.serviceId = serviceId;
-        if (date) query.appointmentDate = { $regex: `^${date}` };
+        if (date) {
+            const dateStr = String(date);
+            const startOfDay = `${dateStr}T00:00:00.000Z`;
+            const endOfDay = `${dateStr}T23:59:59.999Z`;
+            query.appointmentDate = { $gte: startOfDay, $lt: endOfDay };
+        }
         if (startDate || endDate) {
             const start = startDate ? `${startDate}T00:00:00.000Z` : undefined;
             const end = endDate ? `${endDate}T23:59:59.999Z` : undefined;
@@ -463,8 +472,13 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
     try {
         const { date } = req.query;
         const query: any = {};
-        if (date) query.appointmentDate = { $regex: `^${date}` };
-        
+        if (date) {
+            const dateStr = String(date);
+            const startOfDay = `${dateStr}T00:00:00.000Z`;
+            const endOfDay = `${dateStr}T23:59:59.999Z`;
+            query.appointmentDate = { $gte: startOfDay, $lt: endOfDay };
+        }
+
         // If not admin/staff, only show own appointments
         if (req.user.role === 'CUSTOMER') {
             query.userId = req.user.id;

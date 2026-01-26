@@ -25,14 +25,34 @@ export default async (req: AuthRequest, res: Response, next: NextFunction) => {
 
     try {
         req.user = jwt.verify(token, process.env.JWT_SECRET!);
-        const user = await User.findById(req.user.id).select('isActive deletedAt role');
+
+        // Check request-level cache to avoid duplicate DB lookups within same request
+        // Note: Cache is scoped to single request only, not across requests
+        const cachedUser = (req as any)._userCache;
+        if (cachedUser?.id === req.user.id && Date.now() < cachedUser.expiresAt) {
+            req.user = cachedUser.data;
+            return next();
+        }
+
+        // Cache miss - fetch from database
+        const user = await User.findById(req.user.id).select('isActive deletedAt role').lean();
         if (!user || user.deletedAt) {
             return res.status(401).json({ message: 'Unauthorized' });
         }
         if (user.isActive === false) {
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
+
+        // Update req.user with full data and cache it for this request only
+        // Short TTL (30s) to handle edge cases where middleware runs multiple times
         req.user.role = user.role;
+        req.user.isActive = user.isActive;
+        (req as any)._userCache = {
+            id: req.user.id,
+            data: { ...req.user },
+            expiresAt: Date.now() + 30000 // 30 seconds - reduced from 1 minute for safety
+        };
+
         next();
     } catch(err) {
         return res.status(401).json({ message: 'Invalid token' });

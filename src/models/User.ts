@@ -76,4 +76,8 @@ const UserSchema = new Schema<IUser>({
     deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }
 });
 
+// Performance indexes for role-based queries
+UserSchema.index({ role: 1, isActive: 1 });
+UserSchema.index({ role: 1, deletedAt: 1 });
+
 export default model<IUser>('User', UserSchema);

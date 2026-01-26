@@ -371,99 +371,191 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });
         }
+        // Fetch all appointments that need to be cancelled
         const appointments = await Appointment.find({
             serviceId: service._id,
             status: { $in: ['WAITING', 'SERVING'] }
-        });
-        for (const appointment of appointments) {
-            await AppointmentSlot.findOneAndUpdate(
-                { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
-                { $inc: { bookedCount: -1 } }
-            );
+        }).select('_id userId serviceId appointmentDate bookingFeeStatus bookingFee paymentStatus heldAmount');
 
-            if (appointment.bookingFeeStatus === 'PENDING' && appointment.bookingFee && appointment.bookingFee > 0) {
-                const request = await BookingFeeRequest.findOne({ appointmentId: appointment._id, status: 'PENDING' });
-                if (request) {
-                    await User.findByIdAndUpdate(request.userId, {
-                        $inc: { walletBalance: request.amount, walletHold: -request.amount }
-                    });
-                    await WalletTransaction.create({
-                        userId: request.userId,
-                        appointmentId: appointment._id,
-                        type: 'RELEASE',
-                        amount: request.amount
-                    });
-                    request.status = 'DECLINED';
-                    request.reviewedBy = req.user.id;
-                    request.reviewedAt = new Date();
-                    await request.save();
-                    sendToRole('ADMIN', 'booking-fee-request-updated', { id: request._id, status: 'DECLINED' });
-                    sendToUser(String(request.userId), 'wallet-updated', { reason: 'booking-fee-declined' });
+        if (appointments.length > 0) {
+            const appointmentIds = appointments.map(a => a._id);
+
+            // Batch slot updates
+            const slotUpdates = appointments.map(apt => ({
+                updateOne: {
+                    filter: {
+                        serviceId: apt.serviceId,
+                        appointmentDate: apt.appointmentDate,
+                        bookedCount: { $gt: 0 }
+                    },
+                    update: { $inc: { bookedCount: -1 } }
                 }
-                appointment.bookingFeeStatus = 'DECLINED';
-            } else if (appointment.bookingFeeStatus === 'PAID' && appointment.bookingFee && appointment.bookingFee > 0) {
-                await User.findByIdAndUpdate(appointment.userId, {
-                    $inc: { walletBalance: appointment.bookingFee }
-                });
-                await WalletTransaction.create({
-                    userId: appointment.userId,
-                    appointmentId: appointment._id,
-                    type: 'REFUND',
-                    amount: appointment.bookingFee
-                });
-                appointment.bookingFeeStatus = 'DECLINED';
+            }));
+            if (slotUpdates.length > 0) {
+                await AppointmentSlot.bulkWrite(slotUpdates);
             }
 
-            if (appointment.paymentStatus === 'HELD' && appointment.heldAmount && appointment.heldAmount > 0) {
-                await User.findByIdAndUpdate(appointment.userId, {
-                    $inc: { walletBalance: appointment.heldAmount, walletHold: -appointment.heldAmount }
+            // Handle booking fee refunds and releases
+            const pendingBookingFeeRequests = await BookingFeeRequest.find({
+                appointmentId: { $in: appointmentIds },
+                status: 'PENDING'
+            }).select('_id userId appointmentId amount');
+
+            const walletUpdates: any[] = [];
+            const walletTransactions: any[] = [];
+            const bookingFeeRequestUpdates: any[] = [];
+
+            // Process pending booking fee requests
+            for (const request of pendingBookingFeeRequests) {
+                walletUpdates.push({
+                    updateOne: {
+                        filter: { _id: request.userId },
+                        update: { $inc: { walletBalance: request.amount, walletHold: -request.amount } }
+                    }
                 });
-                await WalletTransaction.create({
-                    userId: appointment.userId,
-                    appointmentId: appointment._id,
+                walletTransactions.push({
+                    userId: request.userId,
+                    appointmentId: request.appointmentId,
                     type: 'RELEASE',
-                    amount: appointment.heldAmount
+                    amount: request.amount
                 });
-                appointment.paymentStatus = 'RELEASED';
+                bookingFeeRequestUpdates.push({
+                    updateOne: {
+                        filter: { _id: request._id },
+                        update: {
+                            status: 'DECLINED',
+                            reviewedBy: req.user.id,
+                            reviewedAt: new Date()
+                        }
+                    }
+                });
+                sendToRole('ADMIN', 'booking-fee-request-updated', { id: request._id, status: 'DECLINED' });
+                sendToUser(String(request.userId), 'wallet-updated', { reason: 'booking-fee-declined' });
             }
 
-            appointment.status = 'CANCELLED';
-            appointment.cancellationReason = 'Service removed by provider';
-            appointment.cancelledByRole = 'PROVIDER';
-            appointment.cancelledAt = new Date();
-            await appointment.save();
+            // Process paid booking fees (refunds)
+            const paidBookingFees = appointments.filter(
+                a => a.bookingFeeStatus === 'PAID' && a.bookingFee && a.bookingFee > 0
+            );
+            for (const apt of paidBookingFees) {
+                walletUpdates.push({
+                    updateOne: {
+                        filter: { _id: apt.userId },
+                        update: { $inc: { walletBalance: apt.bookingFee } }
+                    }
+                });
+                walletTransactions.push({
+                    userId: apt.userId,
+                    appointmentId: apt._id,
+                    type: 'REFUND',
+                    amount: apt.bookingFee
+                });
+            }
+
+            // Process held amounts (releases)
+            const heldAppointments = appointments.filter(
+                a => a.paymentStatus === 'HELD' && a.heldAmount && a.heldAmount > 0
+            );
+            for (const apt of heldAppointments) {
+                walletUpdates.push({
+                    updateOne: {
+                        filter: { _id: apt.userId },
+                        update: { $inc: { walletBalance: apt.heldAmount, walletHold: -apt.heldAmount } }
+                    }
+                });
+                walletTransactions.push({
+                    userId: apt.userId,
+                    appointmentId: apt._id,
+                    type: 'RELEASE',
+                    amount: apt.heldAmount
+                });
+            }
+
+            // Execute all bulk operations
+            if (walletUpdates.length > 0) {
+                await User.bulkWrite(walletUpdates);
+            }
+            if (walletTransactions.length > 0) {
+                await WalletTransaction.insertMany(walletTransactions);
+            }
+            if (bookingFeeRequestUpdates.length > 0) {
+                await BookingFeeRequest.bulkWrite(bookingFeeRequestUpdates);
+            }
+
+            // Bulk update all appointments to cancelled
+            await Appointment.updateMany(
+                { _id: { $in: appointmentIds } },
+                {
+                    status: 'CANCELLED',
+                    cancellationReason: 'Service removed by provider',
+                    cancelledByRole: 'PROVIDER',
+                    cancelledAt: new Date()
+                }
+            );
         }
+        // Bulk update staff members who have this service assigned
         const staffMembers = await User.find({
             role: 'STAFF',
+            deletedAt: null,
             $or: [
                 { assignedServiceId: service._id },
                 { assignedServiceIds: service._id }
             ]
-        });
+        }).select('_id assignedServiceId assignedServiceIds assignedDeskNumber');
+
+        // Remove the service from all staff members' assignedServiceIds
+        await User.updateMany(
+            { _id: { $in: staffMembers.map(s => s._id) } },
+            { $pull: { assignedServiceIds: service._id } }
+        );
+
+        // Identify staff who need updates or deletion
+        const staffToDelete: any[] = [];
+        const staffToUpdate: any[] = [];
+
         for (const member of staffMembers) {
             const serviceIds = Array.isArray(member.assignedServiceIds) && member.assignedServiceIds.length > 0
                 ? member.assignedServiceIds
                 : (member.assignedServiceId ? [member.assignedServiceId] : []);
             const remaining = serviceIds.filter(id => String(id) !== String(service._id));
+
             if (remaining.length === 0) {
-                await User.deleteOne({ _id: member._id });
-                continue;
-            }
-            member.assignedServiceIds = remaining;
-            member.assignedServiceId = remaining[0];
-            const primaryService = await Service.findById(remaining[0]).select('subCity woreda');
-            if (primaryService) {
-                member.assignedSubCity = primaryService.subCity;
-                member.assignedWoreda = primaryService.woreda;
-            }
-            if (member.assignedDeskNumber) {
-                const servicesForDesk = await Service.find({ _id: { $in: remaining } }).select('deskCount');
-                const maxDeskCount = servicesForDesk.reduce((max, current) => Math.max(max, current.deskCount || 1), 1);
-                if (member.assignedDeskNumber > maxDeskCount) {
-                    member.assignedDeskNumber = undefined;
+                staffToDelete.push(member._id);
+            } else {
+                // Need to update primary service and location
+                const primaryService = await Service.findById(remaining[0]).select('subCity woreda deskCount');
+                if (primaryService) {
+                    const update: any = {
+                        assignedServiceId: remaining[0],
+                        assignedSubCity: primaryService.subCity,
+                        assignedWoreda: primaryService.woreda
+                    };
+
+                    // Check if desk number needs to be reset
+                    if (member.assignedDeskNumber) {
+                        const servicesForDesk = await Service.find({ _id: { $in: remaining } }).select('deskCount');
+                        const maxDeskCount = servicesForDesk.reduce((max, current) => Math.max(max, current.deskCount || 1), 1);
+                        if (member.assignedDeskNumber > maxDeskCount) {
+                            update.assignedDeskNumber = null;
+                        }
+                    }
+
+                    staffToUpdate.push({
+                        updateOne: {
+                            filter: { _id: member._id },
+                            update: { $set: update }
+                        }
+                    });
                 }
             }
-            await member.save();
+        }
+
+        // Execute bulk operations
+        if (staffToDelete.length > 0) {
+            await User.deleteMany({ _id: { $in: staffToDelete } });
+        }
+        if (staffToUpdate.length > 0) {
+            await User.bulkWrite(staffToUpdate);
         }
         await Service.deleteOne({ _id: service._id });
         sendQueueUpdate(String(service._id));

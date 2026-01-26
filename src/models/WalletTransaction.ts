@@ -18,4 +18,8 @@ const WalletTransactionSchema = new Schema<IWalletTransaction>({
     createdAt: { type: Date, default: Date.now }
 });
 
+// Performance indexes for wallet queries
+WalletTransactionSchema.index({ userId: 1, createdAt: -1 });
+WalletTransactionSchema.index({ type: 1, createdAt: -1 });
+
 export default model<IWalletTransaction>('WalletTransaction', WalletTransactionSchema);

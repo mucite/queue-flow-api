@@ -3,6 +3,7 @@ import Service from '../models/Service';
 import ProviderSubscription from '../models/ProviderSubscription';
 import User from '../models/User';
 import { sendToUser } from '../utils/eventBus';
+import { getProviderStatus, setProviderStatus, invalidateProviderStatus } from '../utils/providerStatusCache';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -13,6 +14,23 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
 
     try {
         if (req.user.role === 'PROVIDER') {
+            // Check cache first to avoid 5+ DB queries on every request
+            const cached = getProviderStatus(req.user.id);
+            if (cached) {
+                // Apply the same logic as the full check
+                const allowSubmit = req.method === 'POST' && req.originalUrl.includes('/subscriptions/invoices/') && req.originalUrl.includes('/submit-payment');
+                const allowGet = req.method === 'GET';
+
+                if (cached.hasOverdue && !allowSubmit && !allowGet) {
+                    return res.status(403).json({ message: 'Account frozen due to unpaid subscription invoices. Please submit payment.' });
+                }
+                if (cached.hasUnpaid && !allowSubmit && !allowGet) {
+                    return res.status(403).json({ message: 'Pending subscription invoices must be settled before continuing.' });
+                }
+                return next();
+            }
+
+            // Cache miss - run full subscription check
             const overdueThreshold = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
             const services = await Service.find({ providerUserId: req.user.id }).select('_id');
             const serviceIds = services.map(s => s._id);
@@ -32,6 +50,9 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
                         declinedBy: req.user.id
                     }
                 );
+                // Invalidate cache since we just auto-declined stale payments
+                invalidateProviderStatus(req.user.id);
+
                 for (const serviceId of serviceIdsForNotice) {
                     const service = await Service.findById(serviceId).select('providerUserId');
                     if (service?.providerUserId) {
@@ -57,11 +78,6 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
                     frozenAt: new Date(),
                     frozenReason: 'Subscription payment overdue'
                 });
-                const allowSubmit = req.method === 'POST' && req.originalUrl.includes('/subscriptions/invoices/') && req.originalUrl.includes('/submit-payment');
-                const allowGet = req.method === 'GET';
-                if (!allowSubmit && !allowGet) {
-                    return res.status(403).json({ message: 'Account frozen due to unpaid subscription invoices. Please submit payment.' });
-                }
             } else {
                 await User.findByIdAndUpdate(req.user.id, {
                     isFrozen: false,
@@ -70,12 +86,17 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
                 });
             }
 
-            if (unpaid) {
-                const allowSubmit = req.method === 'POST' && req.originalUrl.includes('/subscriptions/invoices/') && req.originalUrl.includes('/submit-payment');
-                const allowGet = req.method === 'GET';
-                if (!allowSubmit && !allowGet) {
-                    return res.status(403).json({ message: 'Pending subscription invoices must be settled before continuing.' });
-                }
+            // Cache the result with proper status flags (2-minute TTL to minimize stale data)
+            setProviderStatus(req.user.id, !!unpaid, !!overdue);
+
+            const allowSubmit = req.method === 'POST' && req.originalUrl.includes('/subscriptions/invoices/') && req.originalUrl.includes('/submit-payment');
+            const allowGet = req.method === 'GET';
+
+            if (overdue && !allowSubmit && !allowGet) {
+                return res.status(403).json({ message: 'Account frozen due to unpaid subscription invoices. Please submit payment.' });
+            }
+            if (unpaid && !allowSubmit && !allowGet) {
+                return res.status(403).json({ message: 'Pending subscription invoices must be settled before continuing.' });
             }
         }
 

@@ -6,6 +6,7 @@ import { PROVIDER_SUBSCRIPTION_FLAT, PROVIDER_TRIAL_DAYS, PROVIDER_TRIAL_SERVICE
 import { Request as ExpressRequest } from 'express';
 import SecurityEvent from '../models/SecurityEvent';
 import { sendToUser } from '../utils/eventBus';
+import { invalidateProviderStatus } from '../utils/providerStatusCache';
 
 interface AuthRequest extends ExpressRequest {
     user?: any;
@@ -67,8 +68,20 @@ export const assignProvider = async (req: Request, res: Response) => {
 
 export const listProviderRequests = async (req: Request, res: Response) => {
     try {
-        const services = await Service.find({ status: 'PENDING' }).populate('providerUserId', 'firstName fatherName phone businessName licenseNumber address buildingName');
-        res.json({ services });
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+        const skip = (page - 1) * limit;
+
+        const [services, total] = await Promise.all([
+            Service.find({ status: 'PENDING' })
+                .skip(skip)
+                .limit(limit)
+                .populate('providerUserId', 'firstName fatherName phone businessName licenseNumber address buildingName')
+                .lean(),
+            Service.countDocuments({ status: 'PENDING' })
+        ]);
+
+        res.json({ items: services, total, page, limit });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
@@ -117,6 +130,12 @@ export const approveProviderService = async (req: Request, res: Response) => {
                 });
             }
         }
+
+        // Invalidate provider cache after creating subscriptions
+        if (service.providerUserId) {
+            invalidateProviderStatus(String(service.providerUserId));
+        }
+
         res.json(service);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -126,6 +145,10 @@ export const approveProviderService = async (req: Request, res: Response) => {
 export const listUsers = async (req: AuthRequest, res: Response) => {
     try {
         const { role, status, q } = req.query;
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+        const skip = (page - 1) * limit;
+
         const query: any = {};
         if (role && typeof role === 'string') {
             query.role = role.toUpperCase();
@@ -146,9 +169,17 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
                 ];
             }
         }
-        const users = await User.find(query)
-            .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt');
-        res.json(users);
+
+        const [users, total] = await Promise.all([
+            User.find(query)
+                .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt')
+                .skip(skip)
+                .limit(limit)
+                .lean(),
+            User.countDocuments(query)
+        ]);
+
+        res.json({ items: users, total, page, limit });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

@@ -3,6 +3,7 @@ import ProviderSubscription from '../models/ProviderSubscription';
 import Service from '../models/Service';
 import { PROVIDER_SUBSCRIPTION_FLAT, PROVIDER_TRIAL_SERVICES } from '../config/env';
 import { sendToUser } from '../utils/eventBus';
+import { invalidateProviderStatus } from '../utils/providerStatusCache';
 
 const parsePeriod = (period: string) => {
     const [yearStr, monthStr] = period.split('-');
@@ -81,6 +82,13 @@ export const markSubscriptionPaid = async (req: Request, res: Response) => {
         subscription.paidAt = new Date();
         await subscription.save();
         await subscription.populate('serviceId');
+
+        // Invalidate provider status cache after payment
+        const service = await Service.findById(subscription.serviceId).select('providerUserId');
+        if (service?.providerUserId) {
+            invalidateProviderStatus(String(service.providerUserId));
+        }
+
         res.json(subscription);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -103,6 +111,8 @@ export const declineSubscriptionInvoice = async (req: Request, res: Response) =>
         await subscription.populate('serviceId');
         const service = await Service.findById(subscription.serviceId).select('providerUserId');
         if (service?.providerUserId) {
+            // Invalidate provider status cache after decline
+            invalidateProviderStatus(String(service.providerUserId));
             sendToUser(String(service.providerUserId), 'subscription-invoice-declined', {
                 id: subscription._id,
                 reason: subscription.declineReason
@@ -140,6 +150,12 @@ export const submitSubscriptionPayment = async (req: Request, res: Response) => 
         subscription.declinedBy = undefined;
         await subscription.save();
         await subscription.populate('serviceId');
+
+        // Invalidate provider status cache after payment submission
+        if (service.providerUserId) {
+            invalidateProviderStatus(String(service.providerUserId));
+        }
+
         res.json(subscription);
     } catch (error: any) {
         res.status(500).json({ message: error.message });

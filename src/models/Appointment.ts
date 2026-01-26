@@ -55,5 +55,8 @@ const AppointmentSchema = new Schema<IAppointment>({
 AppointmentSchema.index({ serviceId: 1, status: 1, appointmentDate: 1 });
 AppointmentSchema.index({ userId: 1, appointmentDate: 1 });
 AppointmentSchema.index({ status: 1, appointmentDate: 1 });
+// Additional performance index for appointment queries
+AppointmentSchema.index({ userId: 1, serviceId: 1, status: 1 });
+AppointmentSchema.index({ serviceId: 1, appointmentDate: 1, status: 1 });
 
 export default model<IAppointment>('Appointment', AppointmentSchema);
