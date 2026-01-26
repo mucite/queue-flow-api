@@ -5,6 +5,7 @@ export interface IWalletTransaction extends Document {
     appointmentId?: Types.ObjectId;
     type: 'TOP_UP' | 'HOLD' | 'RELEASE' | 'CHARGE' | 'BOOKING_FEE' | 'REFUND';
     reason?: string;
+    description?: string;
     amount: number;
     createdAt: Date;
 }
@@ -14,6 +15,7 @@ const WalletTransactionSchema = new Schema<IWalletTransaction>({
     appointmentId: { type: Schema.Types.ObjectId, ref: 'Appointment' },
     type: { type: String, enum: ['TOP_UP','HOLD','RELEASE','CHARGE','BOOKING_FEE','REFUND'], required: true },
     reason: { type: String },
+    description: { type: String },
     amount: { type: Number, required: true },
     createdAt: { type: Date, default: Date.now }
 });

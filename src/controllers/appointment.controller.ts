@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import {Request, Response} from 'express';
 import Appointment from '../models/Appointment';
 import Service from '../models/Service';
 import User from '../models/User';
@@ -6,10 +6,17 @@ import WalletTransaction from '../models/WalletTransaction';
 import AppointmentSlot from '../models/AppointmentSlot';
 import BookingFeeRequest from '../models/BookingFeeRequest';
 import PenaltyRequest from '../models/PenaltyRequest';
-import { DEFAULT_PAGE_LIMIT, LAST_MINUTE_CANCEL_FEE, LAST_MINUTE_CANCEL_WINDOW_HOURS, NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE } from '../config/env';
-import { sendToRole } from '../utils/eventBus';
-import { sendQueueUpdate } from '../utils/publicQueueBus';
-import { logAudit } from '../utils/audit';
+import {
+    DEFAULT_PAGE_LIMIT,
+    LAST_MINUTE_CANCEL_FEE,
+    LAST_MINUTE_CANCEL_WINDOW_HOURS,
+    NO_SHOW_FEE,
+    PLATFORM_NO_SHOW_SHARE,
+    PROVIDER_NO_SHOW_SHARE
+} from '../config/env';
+import {sendToRole, sendToUser} from '../utils/eventBus';
+import {sendQueueUpdate} from '../utils/publicQueueBus';
+import {logAudit} from '../utils/audit';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -317,8 +324,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
     }
 
     // Calculate how many slots are possible for this day
-    const interval = requestedSlotInterval;
-    const totalPossibleSlots = Math.floor((slotWindow.endMinutes - slotWindow.startMinutes) / interval) + 1;
+    const totalPossibleSlots = Math.floor((slotWindow.endMinutes - slotWindow.startMinutes) / requestedSlotInterval) + 1;
 
     const datePart = appointmentDate.split('T')[0];
     const dayStart = `${datePart}T00:00:00.000Z`;
@@ -420,6 +426,8 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
     try {
         const { serviceId, date, activeOnly, page, limit, status, startDate, endDate } = req.query;
         const query: any = {};
+        const normalizedLimit = Math.min(100, Math.max(1, Number(limit) || DEFAULT_PAGE_LIMIT));
+
         if (serviceId) query.serviceId = serviceId;
         if (date) {
             const dateStr = String(date);
@@ -437,7 +445,16 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         }
         if (req.user.role === 'CUSTOMER') {
             query.userId = req.user.id;
+        } else if (req.user.role === 'PROVIDER') {
+            // Providers see appointments for their own services
+            const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
+            const serviceIds = services.map(s => s._id);
+            if (serviceIds.length === 0) {
+                return res.json({ items: [], total: 0, page: 1, limit: normalizedLimit });
+            }
+            query.serviceId = { $in: serviceIds };
         } else {
+            // Staff or Admin
             const scope = await loadProviderScope(req.user.id);
             if (!scope) {
                 return res.status(403).json({ message: 'Provider assignment required' });
@@ -460,7 +477,6 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         }
 
         const normalizedPage = Math.max(1, Number(page) || 1);
-        const normalizedLimit = Math.min(100, Math.max(1, Number(limit) || DEFAULT_PAGE_LIMIT));
 
         if (page || limit) {
             const [items, total] = await Promise.all([
@@ -502,7 +518,16 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
         // If not admin/staff, only show own appointments
         if (req.user.role === 'CUSTOMER') {
             query.userId = req.user.id;
+        } else if (req.user.role === 'PROVIDER') {
+            // Providers see appointments for their own services
+            const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
+            const serviceIds = services.map(s => s._id);
+            if (serviceIds.length === 0) {
+                return res.json([]);
+            }
+            query.serviceId = { $in: serviceIds };
         } else {
+            // Staff or Admin
             const scope = await loadProviderScope(req.user.id);
             if (!scope) {
                 return res.status(403).json({ message: 'Provider assignment required' });
@@ -593,9 +618,67 @@ export const requeueAppointment = async (req: AuthRequest, res: Response) => {
 };
 
 export const completeAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id);
+    const appointment = await Appointment.findById(req.params.id)
+        .populate('userId', 'firstName fatherName phone walletBalance')
+        .populate('serviceId', 'name');
     if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
 
+    // Check if this is an offline service override (appointment was auto-refunded)
+    const isOverride = appointment.paymentStatus === 'RELEASED' &&
+        (appointment.status === 'MISSED_TIMEOUT' || appointment.status === 'MISSED_EXPIRED');
+
+    if (isOverride) {
+        // Service was delivered offline but money was refunded
+        const heldAmount = appointment.heldAmount || 0;
+
+        // Mark as completed and charged
+        appointment.status = 'COMPLETED';
+        appointment.paymentStatus = 'CHARGED';
+        await appointment.save();
+
+        // Create a debt transaction (customer owes money)
+        await WalletTransaction.create({
+            userId: appointment.userId._id,
+            appointmentId: appointment._id,
+            type: 'CHARGE',
+            reason: 'OFFLINE_SERVICE_DEBT',
+            amount: -heldAmount, // Negative = customer owes
+            description: 'Service delivered offline - payment required'
+        });
+
+        // Notify customer
+        sendToUser(String(appointment.userId._id), 'offline-service-payment-required', {
+            appointmentId: appointment._id,
+            serviceName: (appointment.serviceId as any)?.name,
+            date: appointment.appointmentDate,
+            amount: heldAmount,
+            message: 'You received service. Payment was initially refunded due to system delay. Amount will be collected from your next wallet transaction.'
+        });
+
+        await logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'APPOINTMENT_COMPLETE',
+            resource: 'Appointment',
+            resourceId: appointment._id,
+            details: {
+                override: true,
+                reason: 'Service delivered offline',
+                amount: heldAmount,
+                previousStatus: appointment.status
+            },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
+        return res.json({
+            ...appointment.toObject(),
+            override: true,
+            message: 'Service confirmed. Customer will be charged on next transaction.'
+        });
+    }
+
+    // Normal completion flow
     await releaseSlotIfNeeded(appointment);
     await releaseHoldIfNeeded(appointment);
 

@@ -5,7 +5,7 @@ export interface IAppointment extends Document {
     serviceId: Types.ObjectId;
     appointmentDate: string;
     queueNumber: number;
-    status: 'WAITING' | 'SERVING' | 'COMPLETED' | 'MISSED' | 'CANCELLED';
+    status: 'WAITING' | 'SERVING' | 'COMPLETED' | 'MISSED' | 'CANCELLED' | 'MISSED_TIMEOUT' | 'MISSED_EXPIRED';
     providerName?: string;
     subCity?: string;
     woreda?: string;
@@ -31,7 +31,7 @@ const AppointmentSchema = new Schema<IAppointment>({
     serviceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     appointmentDate: String,
     queueNumber: Number,
-    status: { type: String, enum: ['WAITING','SERVING','COMPLETED','MISSED','CANCELLED'], default:'WAITING' },
+    status: { type: String, enum: ['WAITING','SERVING','COMPLETED','MISSED','CANCELLED','MISSED_TIMEOUT','MISSED_EXPIRED'], default:'WAITING' },
     providerName: String,
     subCity: String,
     woreda: String,

@@ -37,7 +37,13 @@ export const createRateLimiter = (options: RateLimitOptions) => {
         const bucket = buckets.get(key) || { count: 0, firstAt: now };
 
         if (bucket.blockedUntil && now < bucket.blockedUntil) {
-            return res.status(429).json({ message: 'Too many requests. Please try again later.' });
+            const waitSeconds = Math.ceil((bucket.blockedUntil - now) / 1000);
+            const waitMinutes = Math.ceil(waitSeconds / 60);
+            return res.status(429).json({
+                message: `Too many requests. Please wait ${waitMinutes} ${waitMinutes === 1 ? 'minute' : 'minutes'} and try again.`,
+                retryAfter: waitSeconds,
+                blockedUntil: bucket.blockedUntil
+            });
         }
 
         if (now - bucket.firstAt > options.windowMs) {
@@ -50,7 +56,13 @@ export const createRateLimiter = (options: RateLimitOptions) => {
             bucket.blockedUntil = now + options.blockMs;
             buckets.set(key, bucket);
             options.onLimit?.(req);
-            return res.status(429).json({ message: 'Too many requests. Please try again later.' });
+            const waitSeconds = Math.ceil(options.blockMs / 1000);
+            const waitMinutes = Math.ceil(waitSeconds / 60);
+            return res.status(429).json({
+                message: `Too many requests. Please wait ${waitMinutes} ${waitMinutes === 1 ? 'minute' : 'minutes'} and try again.`,
+                retryAfter: waitSeconds,
+                blockedUntil: bucket.blockedUntil
+            });
         }
 
         buckets.set(key, bucket);
@@ -59,9 +71,9 @@ export const createRateLimiter = (options: RateLimitOptions) => {
 };
 
 export const createLoginLimiter = () => createRateLimiter({
-    windowMs: 10 * 60 * 1000,
-    max: 10,
-    blockMs: 5 * 60 * 1000,
+    windowMs: 15 * 60 * 1000, // 15 minute window
+    max: 8, // Allow 8 attempts in 15 minutes (reasonable for users who forget password)
+    blockMs: 2 * 60 * 1000, // Block for 2 minutes (fair, not too harsh)
     keyPrefix: 'login',
     getKey: req => `${req.ip}:${String(req.body?.phone || '').trim()}`,
     onLimit: req => {

@@ -8,6 +8,7 @@ import ProviderPayout from './models/ProviderPayout';
 import TopUpRequest from './models/TopUpRequest';
 import ProviderSubscription from './models/ProviderSubscription';
 import PlatformWithdrawal from './models/PlatformWithdrawal';
+import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob';
 dotenv.config();
 
 // MongoDB connection options for production scalability
@@ -42,6 +43,9 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
         const server = app.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
             console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+
+            // Start appointment timeout background job
+            startAppointmentTimeoutJob();
         });
 
         // Graceful shutdown

@@ -93,16 +93,27 @@ export const createTopUpRequest = async (req: AuthRequest, res: Response) => {
 export const listTopUpRequests = async (req: AuthRequest, res: Response) => {
     try {
         const { status } = req.query;
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+        const skip = (page - 1) * limit;
+
         const query: any = {};
         if (status) query.status = status;
         if (req.user.role === 'CUSTOMER') {
             query.userId = req.user.id;
         }
-        const list = await TopUpRequest.find(query)
-            .sort({ createdAt: -1 })
-            .populate('userId', 'firstName fatherName phone')
-            .lean();
-        res.json(list);
+
+        const [list, total] = await Promise.all([
+            TopUpRequest.find(query)
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limit)
+                .populate('userId', 'firstName fatherName phone')
+                .lean(),
+            TopUpRequest.countDocuments(query)
+        ]);
+
+        res.json({ items: list, total, page, limit });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
