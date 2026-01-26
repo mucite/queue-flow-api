@@ -1,0 +1,44 @@
+import { Schema, model, Document, Types } from 'mongoose';
+import { DEFAULT_BOOKING_FEE } from '../config/env';
+
+export interface IService extends Document {
+    name: string;
+    subCity: string;
+    woreda: string;
+    providerName?: string;
+    slotInterval?: number;
+    bookingFee?: number;
+    deskCount?: number;
+    status?: 'PENDING' | 'ACTIVE';
+    providerUserId?: Types.ObjectId;
+    address?: string;
+    buildingName?: string;
+    publicSlug?: string;
+    availableDays?: number[];
+    startTime?: string;
+    endTime?: string;
+}
+
+const ServiceSchema = new Schema<IService>({
+    name: String,
+    subCity: String,
+    woreda: String,
+    providerName: String,
+    slotInterval: { type: Number, default: 30 },
+    bookingFee: { type: Number, default: DEFAULT_BOOKING_FEE },
+    deskCount: { type: Number, default: 1 },
+    status: { type: String, enum: ['PENDING', 'ACTIVE'], default: 'PENDING' },
+    providerUserId: { type: Schema.Types.ObjectId, ref: 'User' },
+    address: { type: String },
+    buildingName: { type: String },
+    publicSlug: { type: String, unique: true, sparse: true },
+    availableDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
+    startTime: { type: String, default: '08:00' },
+    endTime: { type: String, default: '17:00' }
+});
+
+ServiceSchema.index({ providerUserId: 1 });
+ServiceSchema.index({ status: 1, subCity: 1, woreda: 1 });
+ServiceSchema.index({ name: 1, providerName: 1 });
+
+export default model<IService>('Service', ServiceSchema);

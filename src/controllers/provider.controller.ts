@@ -1,0 +1,684 @@
+import { Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
+import User from '../models/User';
+import Service from '../models/Service';
+import ProviderSubscription from '../models/ProviderSubscription';
+import Appointment from '../models/Appointment';
+import AppointmentSlot from '../models/AppointmentSlot';
+import BookingFeeRequest from '../models/BookingFeeRequest';
+import WalletTransaction from '../models/WalletTransaction';
+import { sendToRole, sendToUser } from '../utils/eventBus';
+import { sendQueueUpdate } from '../utils/publicQueueBus';
+
+const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
+
+const parseTimeToMinutes = (value?: string) => {
+    if (!value) return null;
+    const match = value.match(/^(\d{2}):(\d{2})$/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+    return hours * 60 + minutes;
+};
+
+interface AuthRequest extends Request { user?: any }
+
+const normalizeSlug = (value: string) => value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)+/g, '')
+    .substring(0, 40);
+
+const buildUniqueSlug = async (base: string) => {
+    const seed = normalizeSlug(base) || 'service';
+    for (let i = 0; i < 10; i += 1) {
+        const suffix = Math.random().toString(36).slice(2, 6);
+        const candidate = `${seed}-${suffix}`;
+        const exists = await Service.exists({ publicSlug: candidate });
+        if (!exists) return candidate;
+    }
+    return `${seed}-${Date.now().toString(36).slice(-4)}`;
+};
+
+const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
+const normalizeEthiopianPhone = (value: unknown) => {
+    const digits = normalizePhone(value);
+    if (digits.length === 12 && digits.startsWith('251')) {
+        return `0${digits.slice(3)}`;
+    }
+    if (digits.length === 9 && (digits.startsWith('9') || digits.startsWith('7'))) {
+        return `0${digits}`;
+    }
+    return digits;
+};
+
+export const registerProvider = async (req: Request, res: Response) => {
+    try {
+        const { firstName, fatherName, grandfatherName, phone, email, password, businessName, licenseNumber, address, buildingName, subCity, woreda, serviceList, deskCount, slotInterval, payoutMethod, payoutAccountName, payoutAccountNumber, payoutMobileName, payoutMobilePhone } = req.body;
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        if (!licenseNumber || !/^\d{10}$/.test(String(licenseNumber))) {
+            return res.status(400).json({ message: 'License number must be exactly 10 digits' });
+        }
+
+        const phoneValue = String(normalizedPhone || '');
+        if (!/^(09|07)\d{8}$/.test(phoneValue)) {
+            return res.status(400).json({ message: 'Phone number must be 10 digits and start with 09 or 07' });
+        }
+
+        if (payoutMethod && !['BANK', 'MOBILE'].includes(String(payoutMethod))) {
+            return res.status(400).json({ message: 'Invalid payout method' });
+        }
+        if (payoutMethod === 'BANK') {
+            if (!payoutAccountName || !payoutAccountNumber) {
+                return res.status(400).json({ message: 'Bank account name and number are required' });
+            }
+        }
+        if (payoutMethod === 'MOBILE') {
+            if (!payoutMobileName || !payoutMobilePhone) {
+                return res.status(400).json({ message: 'Mobile payment name and phone are required' });
+            }
+            if (!/^(09|07)\d{8}$/.test(String(payoutMobilePhone))) {
+                return res.status(400).json({ message: 'Mobile payment phone must be 10 digits and start with 09 or 07' });
+            }
+        }
+
+        const existingUser = await User.findOne({ $or: [{ phone: normalizedPhone }, { licenseNumber }] });
+        if (existingUser) {
+            return res.status(400).json({ message: 'Phone or license number already registered' });
+        }
+
+        const hashed = await bcrypt.hash(password, 10);
+        const provider = await User.create({
+            firstName,
+            fatherName,
+            grandfatherName,
+            phone: normalizedPhone,
+            email,
+            password: hashed,
+            role: 'PROVIDER',
+            businessName,
+            licenseNumber,
+            address,
+            buildingName,
+            providerSubCity: subCity,
+            providerWoreda: woreda,
+            payoutMethod,
+            payoutAccountName,
+            payoutAccountNumber,
+            payoutMobileName,
+            payoutMobilePhone
+        });
+
+        const services = String(serviceList || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+        if (services.length === 0) {
+            return res.status(400).json({ message: 'Service list is required' });
+        }
+
+        if (!subCity || !woreda) {
+            return res.status(400).json({ message: 'Subcity and woreda are required' });
+        }
+
+        const createdPayload = [];
+        for (const name of services) {
+            const publicSlug = await buildUniqueSlug(`${businessName || 'provider'}-${name}`);
+            createdPayload.push({
+                name,
+                subCity,
+                woreda,
+                providerName: businessName,
+                deskCount: Number(deskCount) || 1,
+                slotInterval: Number(slotInterval) || 30,
+                status: 'PENDING',
+                providerUserId: provider._id,
+                address,
+                buildingName,
+                publicSlug
+            });
+        }
+        const created = await Service.insertMany(createdPayload);
+        sendToRole('ADMIN', 'provider-service-created', {
+            count: created.length,
+            services: created.map(service => ({
+                _id: service._id,
+                name: service.name,
+                providerName: service.providerName,
+                subCity: service.subCity,
+                woreda: service.woreda,
+                address: service.address,
+                buildingName: service.buildingName,
+                providerUserId: service.providerUserId
+            }))
+        });
+
+        res.status(201).json({ providerId: provider._id, serviceIds: created.map(s => s._id), status: 'PENDING' });
+    } catch (error: any) {
+        if (error?.code === 11000) {
+            return res.status(400).json({ message: 'Phone or license number already registered' });
+        }
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const getMyServices = async (req: AuthRequest, res: Response) => {
+    try {
+        const services = await Service.find({ providerUserId: req.user.id });
+        const needsSlug = services.filter(service => !service.publicSlug);
+        if (needsSlug.length > 0) {
+            for (const service of needsSlug) {
+                service.publicSlug = await buildUniqueSlug(`${service.providerName || 'provider'}-${service.name}`);
+                await service.save();
+            }
+        }
+        res.json(services);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const getMySubscriptions = async (req: AuthRequest, res: Response) => {
+    try {
+        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        const serviceIds = services.map(s => s._id);
+        const list = await ProviderSubscription.find({ serviceId: { $in: serviceIds } })
+            .sort({ createdAt: -1 })
+            .populate('serviceId');
+        res.json(list);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const getMyProfile = async (req: AuthRequest, res: Response) => {
+    try {
+        const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutMobileName payoutMobilePhone');
+        if (!provider) {
+            return res.status(404).json({ message: 'Provider not found' });
+        }
+        res.json(provider);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const updateMyProfile = async (req: AuthRequest, res: Response) => {
+    try {
+        const { subCity, woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutMobileName, payoutMobilePhone } = req.body;
+        if (!subCity || !woreda) {
+            return res.status(400).json({ message: 'Subcity and woreda are required' });
+        }
+        if (payoutMethod && !['BANK', 'MOBILE'].includes(String(payoutMethod))) {
+            return res.status(400).json({ message: 'Invalid payout method' });
+        }
+        if (payoutMethod === 'BANK') {
+            if (!payoutAccountName || !payoutAccountNumber) {
+                return res.status(400).json({ message: 'Bank account name and number are required' });
+            }
+        }
+        if (payoutMethod === 'MOBILE') {
+            if (!payoutMobileName || !payoutMobilePhone) {
+                return res.status(400).json({ message: 'Mobile payment name and phone are required' });
+            }
+        }
+        const provider = await User.findByIdAndUpdate(
+            req.user.id,
+            { providerSubCity: subCity, providerWoreda: woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutMobileName, payoutMobilePhone },
+            { new: true }
+        ).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutMobileName payoutMobilePhone');
+        if (!provider) {
+            return res.status(404).json({ message: 'Provider not found' });
+        }
+        await Service.updateMany(
+            { providerUserId: req.user.id },
+            { subCity, woreda }
+        );
+        res.json(provider);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const createProviderService = async (req: AuthRequest, res: Response) => {
+    try {
+        const { name, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime } = req.body;
+        const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda');
+        if (!provider) {
+            return res.status(404).json({ message: 'Provider not found' });
+        }
+        if (!name) {
+            return res.status(400).json({ message: 'Service name is required' });
+        }
+        if (!provider.providerSubCity || !provider.providerWoreda) {
+            if (subCity && woreda) {
+                provider.providerSubCity = subCity;
+                provider.providerWoreda = woreda;
+                await provider.save();
+            } else {
+                return res.status(400).json({ message: 'Provider location is required before adding services' });
+            }
+        }
+        const publicSlug = await buildUniqueSlug(`${provider.businessName || 'provider'}-${name}`);
+        const normalizedDays = Array.isArray(availableDays)
+            ? availableDays.map((day: any) => Number(day)).filter((day: number) => Number.isFinite(day) && day >= 0 && day <= 6)
+            : [];
+        const finalDays = normalizedDays.length > 0 ? normalizedDays : DEFAULT_AVAILABLE_DAYS;
+        const finalStartTime = startTime || '08:00';
+        const finalEndTime = endTime || '17:00';
+        const startMinutes = parseTimeToMinutes(finalStartTime);
+        const endMinutes = parseTimeToMinutes(finalEndTime);
+        if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
+            return res.status(400).json({ message: 'Invalid service hours' });
+        }
+        const service = await Service.create({
+            name,
+            subCity: provider.providerSubCity,
+            woreda: provider.providerWoreda,
+            providerName: provider.businessName,
+            deskCount: Number(deskCount) || 1,
+            slotInterval: Number(slotInterval) || 30,
+            status: 'PENDING',
+            providerUserId: req.user.id,
+            address,
+            publicSlug,
+            availableDays: finalDays,
+            startTime: finalStartTime,
+            endTime: finalEndTime
+        });
+        sendToRole('ADMIN', 'provider-service-created', {
+            count: 1,
+            services: [{
+                _id: service._id,
+                name: service.name,
+                providerName: service.providerName,
+                subCity: service.subCity,
+                woreda: service.woreda,
+                address: service.address,
+                buildingName: service.buildingName,
+                providerUserId: service.providerUserId
+            }]
+        });
+        res.status(201).json(service);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const updateProviderService = async (req: AuthRequest, res: Response) => {
+    try {
+        const { id } = req.params;
+        const service = await Service.findOne({ _id: id, providerUserId: req.user.id });
+        if (!service) {
+            return res.status(404).json({ message: 'Service not found' });
+        }
+        const { name, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime } = req.body;
+        if (name) service.name = name;
+        const provider = await User.findById(req.user.id).select('providerSubCity providerWoreda');
+        if (provider?.providerSubCity && provider?.providerWoreda) {
+            service.subCity = provider.providerSubCity;
+            service.woreda = provider.providerWoreda;
+        } else {
+            if (subCity) service.subCity = subCity;
+            if (woreda) service.woreda = woreda;
+        }
+        if (address !== undefined) service.address = address;
+        if (deskCount) {
+            const count = Number(deskCount);
+            if (!Number.isFinite(count) || count < 1) {
+                return res.status(400).json({ message: 'Invalid desk count' });
+            }
+            service.deskCount = count;
+        }
+        if (slotInterval) {
+            const interval = Number(slotInterval);
+            if (!Number.isFinite(interval) || interval < 5) {
+                return res.status(400).json({ message: 'Invalid time gap' });
+            }
+            service.slotInterval = interval;
+        }
+        if (Array.isArray(availableDays)) {
+            const normalizedDays = availableDays
+                .map((day: any) => Number(day))
+                .filter((day: number) => Number.isFinite(day) && day >= 0 && day <= 6);
+            service.availableDays = normalizedDays.length > 0 ? normalizedDays : DEFAULT_AVAILABLE_DAYS;
+        }
+        if (startTime || endTime) {
+            const nextStart = startTime || service.startTime || '08:00';
+            const nextEnd = endTime || service.endTime || '17:00';
+            const startMinutes = parseTimeToMinutes(nextStart);
+            const endMinutes = parseTimeToMinutes(nextEnd);
+            if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
+                return res.status(400).json({ message: 'Invalid service hours' });
+            }
+            service.startTime = nextStart;
+            service.endTime = nextEnd;
+        }
+        await service.save();
+        res.json(service);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const deleteProviderService = async (req: AuthRequest, res: Response) => {
+    try {
+        const { id } = req.params;
+        const service = await Service.findOne({ _id: id, providerUserId: req.user.id });
+        if (!service) {
+            return res.status(404).json({ message: 'Service not found' });
+        }
+        const appointments = await Appointment.find({
+            serviceId: service._id,
+            status: { $in: ['WAITING', 'SERVING'] }
+        });
+        for (const appointment of appointments) {
+            await AppointmentSlot.findOneAndUpdate(
+                { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
+                { $inc: { bookedCount: -1 } }
+            );
+
+            if (appointment.bookingFeeStatus === 'PENDING' && appointment.bookingFee && appointment.bookingFee > 0) {
+                const request = await BookingFeeRequest.findOne({ appointmentId: appointment._id, status: 'PENDING' });
+                if (request) {
+                    await User.findByIdAndUpdate(request.userId, {
+                        $inc: { walletBalance: request.amount, walletHold: -request.amount }
+                    });
+                    await WalletTransaction.create({
+                        userId: request.userId,
+                        appointmentId: appointment._id,
+                        type: 'RELEASE',
+                        amount: request.amount
+                    });
+                    request.status = 'DECLINED';
+                    request.reviewedBy = req.user.id;
+                    request.reviewedAt = new Date();
+                    await request.save();
+                    sendToRole('ADMIN', 'booking-fee-request-updated', { id: request._id, status: 'DECLINED' });
+                    sendToUser(String(request.userId), 'wallet-updated', { reason: 'booking-fee-declined' });
+                }
+                appointment.bookingFeeStatus = 'DECLINED';
+            } else if (appointment.bookingFeeStatus === 'PAID' && appointment.bookingFee && appointment.bookingFee > 0) {
+                await User.findByIdAndUpdate(appointment.userId, {
+                    $inc: { walletBalance: appointment.bookingFee }
+                });
+                await WalletTransaction.create({
+                    userId: appointment.userId,
+                    appointmentId: appointment._id,
+                    type: 'REFUND',
+                    amount: appointment.bookingFee
+                });
+                appointment.bookingFeeStatus = 'DECLINED';
+            }
+
+            if (appointment.paymentStatus === 'HELD' && appointment.heldAmount && appointment.heldAmount > 0) {
+                await User.findByIdAndUpdate(appointment.userId, {
+                    $inc: { walletBalance: appointment.heldAmount, walletHold: -appointment.heldAmount }
+                });
+                await WalletTransaction.create({
+                    userId: appointment.userId,
+                    appointmentId: appointment._id,
+                    type: 'RELEASE',
+                    amount: appointment.heldAmount
+                });
+                appointment.paymentStatus = 'RELEASED';
+            }
+
+            appointment.status = 'CANCELLED';
+            appointment.cancellationReason = 'Service removed by provider';
+            appointment.cancelledByRole = 'PROVIDER';
+            appointment.cancelledAt = new Date();
+            await appointment.save();
+        }
+        const staffMembers = await User.find({
+            role: 'STAFF',
+            $or: [
+                { assignedServiceId: service._id },
+                { assignedServiceIds: service._id }
+            ]
+        });
+        for (const member of staffMembers) {
+            const serviceIds = Array.isArray(member.assignedServiceIds) && member.assignedServiceIds.length > 0
+                ? member.assignedServiceIds
+                : (member.assignedServiceId ? [member.assignedServiceId] : []);
+            const remaining = serviceIds.filter(id => String(id) !== String(service._id));
+            if (remaining.length === 0) {
+                await User.deleteOne({ _id: member._id });
+                continue;
+            }
+            member.assignedServiceIds = remaining;
+            member.assignedServiceId = remaining[0];
+            const primaryService = await Service.findById(remaining[0]).select('subCity woreda');
+            if (primaryService) {
+                member.assignedSubCity = primaryService.subCity;
+                member.assignedWoreda = primaryService.woreda;
+            }
+            if (member.assignedDeskNumber) {
+                const servicesForDesk = await Service.find({ _id: { $in: remaining } }).select('deskCount');
+                const maxDeskCount = servicesForDesk.reduce((max, current) => Math.max(max, current.deskCount || 1), 1);
+                if (member.assignedDeskNumber > maxDeskCount) {
+                    member.assignedDeskNumber = undefined;
+                }
+            }
+            await member.save();
+        }
+        await Service.deleteOne({ _id: service._id });
+        sendQueueUpdate(String(service._id));
+        res.json({ success: true });
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const deleteProviderAccount = async (req: AuthRequest, res: Response) => {
+    try {
+        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        if (services.length > 0) {
+            return res.status(400).json({ message: 'Please remove all services before deleting your account' });
+        }
+        const pending = await ProviderSubscription.countDocuments({
+            status: 'PENDING',
+            serviceId: { $in: services.map(s => s._id) }
+        });
+        if (pending > 0) {
+            return res.status(400).json({ message: 'Pending subscription invoices must be settled first' });
+        }
+
+        await User.deleteOne({ _id: req.user.id, role: 'PROVIDER' });
+        res.json({ success: true });
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const getMyStaff = async (req: AuthRequest, res: Response) => {
+    try {
+        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        const serviceIds = services.map(s => s._id);
+        const staff = await User.find({
+            role: 'STAFF',
+            $or: [
+                { assignedServiceId: { $in: serviceIds } },
+                { assignedServiceIds: { $in: serviceIds } }
+            ]
+        })
+            .populate('assignedServiceId', 'name subCity woreda')
+            .populate('assignedServiceIds', 'name subCity woreda')
+            .select('firstName fatherName grandfatherName phone assignedServiceId assignedServiceIds assignedDeskNumber staffRoleTitle');
+        res.json(staff);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const registerProviderStaff = async (req: AuthRequest, res: Response) => {
+    try {
+        const { firstName, fatherName, grandfatherName, phone, password, serviceId, serviceIds, deskNumber, roleTitle } = req.body;
+        const requestedServiceIds = Array.isArray(serviceIds)
+            ? serviceIds
+            : (serviceId ? [serviceId] : []);
+
+        if (requestedServiceIds.length === 0) {
+            return res.status(400).json({ message: 'Service assignment is required for staff' });
+        }
+        if (!/^(09|07)\d{8}$/.test(String(phone))) {
+            return res.status(400).json({ message: 'Phone number must be 10 digits and start with 09 or 07' });
+        }
+
+        const services = await Service.find({ _id: { $in: requestedServiceIds }, providerUserId: req.user.id });
+        if (services.length !== requestedServiceIds.length) {
+            return res.status(404).json({ message: 'Service not found' });
+        }
+
+        const existingUser = await User.findOne({ phone });
+        if (existingUser) {
+            return res.status(400).json({ message: 'Phone already registered' });
+        }
+
+        if (deskNumber) {
+            const desk = Number(deskNumber);
+            const maxDeskCount = services.reduce((max, service) => Math.max(max, service.deskCount || 1), 1);
+            if (!Number.isFinite(desk) || desk < 1 || desk > maxDeskCount) {
+                return res.status(400).json({ message: 'Invalid desk assignment' });
+            }
+        }
+
+        const primaryService = services[0];
+        const hashed = await bcrypt.hash(password, 10);
+        const user = await User.create({
+            firstName,
+            fatherName,
+            grandfatherName,
+            phone,
+            password: hashed,
+            role: 'STAFF',
+            assignedServiceId: primaryService._id,
+            assignedServiceIds: services.map(service => service._id),
+            assignedSubCity: primaryService.subCity,
+            assignedWoreda: primaryService.woreda,
+            assignedDeskNumber: deskNumber ? Number(deskNumber) : undefined,
+            staffRoleTitle: roleTitle
+        });
+
+        res.status(201).json({
+            id: user._id,
+            firstName: user.firstName,
+            role: user.role
+        });
+    } catch (error: any) {
+        if (error?.code === 11000) {
+            return res.status(400).json({ message: 'Phone or FIN already registered' });
+        }
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const deleteProviderStaff = async (req: AuthRequest, res: Response) => {
+    try {
+        const { id } = req.params;
+        const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+        const serviceIds = services.map(s => s._id);
+        const staff = await User.findOne({
+            _id: id,
+            role: 'STAFF',
+            $or: [
+                { assignedServiceId: { $in: serviceIds } },
+                { assignedServiceIds: { $in: serviceIds } }
+            ]
+        });
+        if (!staff) {
+            return res.status(404).json({ message: 'Staff not found' });
+        }
+        await User.deleteOne({ _id: staff._id });
+        res.json({ success: true });
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+
+export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
+    try {
+        const { id } = req.params;
+        const { firstName, fatherName, grandfatherName, phone, password, serviceId, serviceIds, deskNumber, roleTitle } = req.body;
+        const providerServices = await Service.find({ providerUserId: req.user.id }).select('_id deskCount subCity woreda');
+        const providerServiceIds = providerServices.map(service => service._id);
+        const staff = await User.findOne({
+            _id: id,
+            role: 'STAFF',
+            $or: [
+                { assignedServiceId: { $in: providerServiceIds } },
+                { assignedServiceIds: { $in: providerServiceIds } }
+            ]
+        });
+        if (!staff) {
+            return res.status(404).json({ message: 'Staff not found' });
+        }
+        if (phone && phone !== staff.phone) {
+            if (!/^(09|07)\d{8}$/.test(String(phone))) {
+                return res.status(400).json({ message: 'Phone number must be 10 digits and start with 09 or 07' });
+            }
+            const existing = await User.findOne({ phone });
+            if (existing) {
+                return res.status(400).json({ message: 'Phone already registered' });
+            }
+            staff.phone = phone;
+        }
+        if (firstName) staff.firstName = firstName;
+        if (fatherName) staff.fatherName = fatherName;
+        if (grandfatherName) staff.grandfatherName = grandfatherName;
+        if (roleTitle !== undefined) staff.staffRoleTitle = roleTitle;
+        if (password) {
+            staff.password = await bcrypt.hash(password, 10);
+        }
+
+        let activeServiceIds = Array.isArray(staff.assignedServiceIds) && staff.assignedServiceIds.length > 0
+            ? staff.assignedServiceIds
+            : (staff.assignedServiceId ? [staff.assignedServiceId] : []);
+
+        const requestedServiceIds = Array.isArray(serviceIds)
+            ? serviceIds
+            : (serviceId ? [serviceId] : []);
+
+        if (requestedServiceIds.length > 0) {
+            const services = await Service.find({ _id: { $in: requestedServiceIds }, providerUserId: req.user.id });
+            if (services.length !== requestedServiceIds.length) {
+                return res.status(404).json({ message: 'Service not found' });
+            }
+            const primaryService = services[0];
+            staff.assignedServiceId = primaryService._id;
+            staff.assignedServiceIds = services.map(service => service._id);
+            staff.assignedSubCity = primaryService.subCity;
+            staff.assignedWoreda = primaryService.woreda;
+            activeServiceIds = staff.assignedServiceIds;
+        }
+
+        if (deskNumber) {
+            const desk = Number(deskNumber);
+            const servicesForDesk = await Service.find({ _id: { $in: activeServiceIds } }).select('deskCount');
+            const maxDeskCount = servicesForDesk.reduce((max, service) => Math.max(max, service.deskCount || 1), 1);
+            if (!Number.isFinite(desk) || desk < 1 || desk > maxDeskCount) {
+                return res.status(400).json({ message: 'Invalid desk assignment' });
+            }
+            staff.assignedDeskNumber = desk;
+        } else if (requestedServiceIds.length > 0 && staff.assignedDeskNumber) {
+            const servicesForDesk = await Service.find({ _id: { $in: activeServiceIds } }).select('deskCount');
+            const maxDeskCount = servicesForDesk.reduce((max, service) => Math.max(max, service.deskCount || 1), 1);
+            if (staff.assignedDeskNumber > maxDeskCount) {
+                staff.assignedDeskNumber = undefined;
+            }
+        }
+
+        await staff.save();
+        const updated = await User.findById(staff._id)
+            .populate('assignedServiceId', 'name subCity woreda')
+            .populate('assignedServiceIds', 'name subCity woreda')
+            .select('firstName fatherName grandfatherName phone assignedServiceId assignedServiceIds assignedDeskNumber staffRoleTitle');
+        res.json(updated);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};

@@ -1,0 +1,34 @@
+import { Router } from 'express';
+import auth from '../middleware/auth';
+import role from '../middleware/role';
+import {
+    assignProvider,
+    listProviderRequests,
+    approveProviderService,
+    getMe,
+    listUsers,
+    deactivateUser,
+    activateUser,
+    deleteUser,
+    freezeProvider,
+    unfreezeProvider,
+    remindProviderInvoices,
+    listSecurityEvents
+} from '../controllers/user.controller';
+
+const router = Router();
+
+router.get('/me', auth, getMe);
+router.patch('/:id/assign-provider', auth, role('ADMIN'), assignProvider);
+router.get('/providers/requests', auth, role('ADMIN'), listProviderRequests);
+router.patch('/providers/services/:id/approve', auth, role('ADMIN'), approveProviderService);
+router.get('/', auth, role('ADMIN'), listUsers);
+router.patch('/:id/deactivate', auth, role('ADMIN'), deactivateUser);
+router.patch('/:id/activate', auth, role('ADMIN'), activateUser);
+router.delete('/:id', auth, role('ADMIN'), deleteUser);
+router.patch('/providers/:id/freeze', auth, role('ADMIN'), freezeProvider);
+router.patch('/providers/:id/unfreeze', auth, role('ADMIN'), unfreezeProvider);
+router.post('/providers/:id/remind-invoices', auth, role('ADMIN'), remindProviderInvoices);
+router.get('/security-events', auth, role('ADMIN'), listSecurityEvents);
+
+export default router;

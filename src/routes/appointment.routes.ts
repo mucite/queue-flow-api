@@ -1,0 +1,18 @@
+import { Router } from 'express';
+import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability } from '../controllers/appointment.controller';
+import auth from '../middleware/auth';
+import role from '../middleware/role';
+
+const router = Router();
+router.post('/', auth, createAppointment);
+router.get('/', auth, getAllAppointments);
+router.get('/availability', auth, getAvailability);
+router.get('/today', auth, todayAppointments);
+router.patch('/:id/cancel', auth, role('CUSTOMER'), cancelAppointment);
+router.patch('/:id/serve', auth, role('STAFF'), serveAppointment);
+router.patch('/:id/requeue', auth, role('STAFF'), requeueAppointment);
+router.patch('/:id/complete', auth, role('STAFF'), completeAppointment);
+router.patch('/:id/miss', auth, role('STAFF'), missAppointment);
+router.patch('/:id/release', auth, role('STAFF', 'ADMIN'), releaseAppointment);
+
+export default router;

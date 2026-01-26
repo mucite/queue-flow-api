@@ -1,0 +1,156 @@
+import { Request, Response } from 'express';
+import Appointment from '../models/Appointment';
+import ProviderPayout from '../models/ProviderPayout';
+import Service from '../models/Service';
+import mongoose from 'mongoose';
+
+const parsePeriod = (period: string) => {
+    const [yearStr, monthStr] = period.split('-');
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    if (!year || !month || month < 1 || month > 12) return null;
+    const start = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
+    const end = new Date(Date.UTC(year, month, 1, 0, 0, 0));
+    return { start, end };
+};
+
+export const payoutPreview = async (req: Request, res: Response) => {
+    try {
+        const { period } = req.query;
+        if (!period || typeof period !== 'string') {
+            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
+        }
+        const parsed = parsePeriod(period);
+        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+
+        const results = await Appointment.aggregate([
+            {
+                $match: {
+                    providerShare: { $gt: 0 },
+                    payoutStatus: { $ne: 'PAID' },
+                    appointmentDate: { $gte: parsed.start.toISOString(), $lt: parsed.end.toISOString() }
+                }
+            },
+            {
+                $group: {
+                    _id: '$serviceId',
+                    amount: { $sum: '$providerShare' },
+                    appointmentCount: { $sum: 1 }
+                }
+            }
+        ]);
+
+        const serviceIds = results.map(r => r._id);
+        const services = await Service.find({ _id: { $in: serviceIds } })
+            .populate('providerUserId', 'payoutMethod payoutAccountName payoutAccountNumber payoutMobileName payoutMobilePhone');
+        const serviceMap = new Map(services.map(s => [s._id.toString(), s]));
+
+        const payload = results.map(r => {
+            const service = serviceMap.get(r._id.toString());
+            return {
+                serviceId: r._id,
+                providerName: service?.providerName || 'N/A',
+                serviceName: service?.name || 'N/A',
+                subCity: service?.subCity || '',
+                woreda: service?.woreda || '',
+                payoutMethod: (service as any)?.providerUserId?.payoutMethod,
+                payoutAccountName: (service as any)?.providerUserId?.payoutAccountName,
+                payoutAccountNumber: (service as any)?.providerUserId?.payoutAccountNumber,
+                payoutMobileName: (service as any)?.providerUserId?.payoutMobileName,
+                payoutMobilePhone: (service as any)?.providerUserId?.payoutMobilePhone,
+                amount: r.amount,
+                appointmentCount: r.appointmentCount
+            };
+        });
+
+        res.json({ period, items: payload });
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const payoutMarkPaid = async (req: Request, res: Response) => {
+    try {
+        const { period, serviceId } = req.body;
+        if (!period || !serviceId) {
+            return res.status(400).json({ message: 'period and serviceId are required' });
+        }
+        const parsed = parsePeriod(period);
+        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+
+        const serviceObjectId = new mongoose.Types.ObjectId(String(serviceId));
+        const aggregate = await Appointment.aggregate([
+            {
+                $match: {
+                    serviceId: serviceObjectId,
+                    providerShare: { $gt: 0 },
+                    payoutStatus: { $ne: 'PAID' },
+                    appointmentDate: { $gte: parsed.start.toISOString(), $lt: parsed.end.toISOString() }
+                }
+            },
+            {
+                $group: {
+                    _id: '$serviceId',
+                    amount: { $sum: '$providerShare' },
+                    appointmentCount: { $sum: 1 }
+                }
+            }
+        ]);
+
+        if (aggregate.length === 0) {
+            return res.json({ message: 'No payouts to mark as paid' });
+        }
+
+        const { amount, appointmentCount } = aggregate[0];
+
+        await Appointment.updateMany(
+            {
+                serviceId: serviceObjectId,
+                providerShare: { $gt: 0 },
+                payoutStatus: { $ne: 'PAID' },
+                appointmentDate: { $gte: parsed.start.toISOString(), $lt: parsed.end.toISOString() }
+            },
+            { $set: { payoutStatus: 'PAID' } }
+        );
+
+        const payout = await ProviderPayout.create({
+            serviceId,
+            period,
+            amount,
+            appointmentCount,
+            status: 'PAID',
+            paidBy: (req as any).user?.id
+        });
+
+        res.json(payout);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const payoutLineItems = async (req: Request, res: Response) => {
+    try {
+        const { period, serviceId } = req.query;
+        if (!period || typeof period !== 'string') {
+            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
+        }
+        const parsed = parsePeriod(period);
+        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+
+        const query: any = {
+            providerShare: { $gt: 0 },
+            payoutStatus: { $ne: 'PAID' },
+            appointmentDate: { $gte: parsed.start.toISOString(), $lt: parsed.end.toISOString() }
+        };
+        if (serviceId) query.serviceId = serviceId;
+
+        const list = await Appointment.find(query)
+            .sort({ appointmentDate: 1 })
+            .select('appointmentDate queueNumber providerShare platformShare penaltyType status serviceId')
+            .populate('serviceId', 'name providerName subCity woreda');
+
+        res.json({ period, items: list });
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
