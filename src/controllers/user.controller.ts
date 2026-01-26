@@ -261,8 +261,8 @@ export const unfreezeProvider = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ message: 'Only providers can be unfrozen' });
         }
         provider.isFrozen = false;
-        provider.frozenReason = null;
-        provider.frozenAt = null;
+        provider.frozenReason = undefined;
+        provider.frozenAt = undefined;
         await provider.save();
         sendToUser(String(provider._id), 'provider-unfrozen', { reason: 'Admin unfreeze' });
         res.json({ success: true });

@@ -60,8 +60,8 @@ export const createRateLimiter = (options: RateLimitOptions) => {
 
 export const createLoginLimiter = () => createRateLimiter({
     windowMs: 10 * 60 * 1000,
-    max: 5,
-    blockMs: 15 * 60 * 1000,
+    max: 10,
+    blockMs: 5 * 60 * 1000,
     keyPrefix: 'login',
     getKey: req => `${req.ip}:${String(req.body?.phone || '').trim()}`,
     onLimit: req => {
@@ -80,7 +80,7 @@ export const createLoginLimiter = () => createRateLimiter({
 export const createApiLimiter = () => createRateLimiter({
     windowMs: 5 * 60 * 1000,
     max: 300,
-    blockMs: 10 * 60 * 1000,
+    blockMs: 5 * 60 * 1000,
     keyPrefix: 'api',
     onLimit: req => {
         void logSecurityEvent({

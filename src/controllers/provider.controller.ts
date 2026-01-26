@@ -460,7 +460,7 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
                 walletUpdates.push({
                     updateOne: {
                         filter: { _id: apt.userId },
-                        update: { $inc: { walletBalance: apt.heldAmount, walletHold: -apt.heldAmount } }
+                        update: { $inc: { walletBalance: apt.heldAmount || 0, walletHold: -(apt.heldAmount || 0) } }
                     }
                 });
                 walletTransactions.push({
