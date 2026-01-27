@@ -44,8 +44,14 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
             console.log(`Server running on port ${PORT}`);
             console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
-            // Start appointment timeout background job
-            startAppointmentTimeoutJob();
+            // Start appointment timeout background job (local development only)
+            // On Vercel, use Vercel Cron Jobs instead (see api/cron/appointment-timeout.ts)
+            if (process.env.NODE_ENV !== 'production') {
+                startAppointmentTimeoutJob();
+                console.log('[Dev Mode] node-cron job started');
+            } else {
+                console.log('[Production] Using Vercel Cron Jobs (node-cron disabled)');
+            }
         });
 
         // Graceful shutdown
