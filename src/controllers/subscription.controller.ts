@@ -1,9 +1,11 @@
 import { Request, Response } from 'express';
 import ProviderSubscription from '../models/ProviderSubscription';
+import SubscriptionPayment from '../models/SubscriptionPayment';
 import Service from '../models/Service';
 import { PROVIDER_SUBSCRIPTION_FLAT, PROVIDER_TRIAL_SERVICES } from '../config/env';
 import { sendToUser } from '../utils/eventBus';
 import { invalidateProviderStatus } from '../utils/providerStatusCache';
+import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service';
 
 const parsePeriod = (period: string) => {
     const [yearStr, monthStr] = period.split('-');
@@ -63,104 +65,173 @@ export const listSubscriptions = async (req: Request, res: Response) => {
     }
 };
 
-export const markSubscriptionPaid = async (req: Request, res: Response) => {
+// Initialize Chapa payment for subscription invoice
+export const initializeSubscriptionPayment = async (req: Request, res: Response) => {
     try {
-        const { txId } = req.body;
-        const subscription = await ProviderSubscription.findById(req.params.id);
-        if (!subscription) return res.status(404).json({ message: 'Subscription not found' });
+        const { subscriptionId } = req.body;
+
+        if (!subscriptionId) {
+            return res.status(400).json({ message: 'subscriptionId is required' });
+        }
+
+        const subscription = await ProviderSubscription.findById(subscriptionId).populate('serviceId');
+        if (!subscription) {
+            return res.status(404).json({ message: 'Subscription invoice not found' });
+        }
+
         if (subscription.status === 'PAID') {
-            return res.status(400).json({ message: 'Subscription already paid' });
-        }
-        subscription.declineReason = undefined;
-        subscription.declinedAt = undefined;
-        subscription.declinedBy = undefined;
-        subscription.status = 'PAID';
-        if (txId) {
-            subscription.txId = txId;
-        }
-        subscription.paidBy = (req as any).user?.id;
-        subscription.paidAt = new Date();
-        await subscription.save();
-        await subscription.populate('serviceId');
-
-        // Invalidate provider status cache after payment
-        const service = await Service.findById(subscription.serviceId).select('providerUserId');
-        if (service?.providerUserId) {
-            invalidateProviderStatus(String(service.providerUserId));
+            return res.status(400).json({ message: 'Invoice already paid' });
         }
 
-        res.json(subscription);
-    } catch (error: any) {
-        res.status(500).json({ message: error.message });
-    }
-};
+        const service = subscription.serviceId as any;
+        if (!service) {
+            return res.status(404).json({ message: 'Service not found' });
+        }
 
-export const declineSubscriptionInvoice = async (req: Request, res: Response) => {
-    try {
-        const { reason } = req.body;
-        const subscription = await ProviderSubscription.findById(req.params.id);
-        if (!subscription) return res.status(404).json({ message: 'Subscription not found' });
-        if (subscription.status === 'PAID') {
-            return res.status(400).json({ message: 'Cannot decline a paid invoice' });
-        }
-        subscription.status = 'DECLINED';
-        subscription.declineReason = typeof reason === 'string' ? reason.trim() : 'Transaction mismatch';
-        subscription.declinedAt = new Date();
-        subscription.declinedBy = (req as any).user?.id;
-        await subscription.save();
-        await subscription.populate('serviceId');
-        const service = await Service.findById(subscription.serviceId).select('providerUserId');
-        if (service?.providerUserId) {
-            // Invalidate provider status cache after decline
-            invalidateProviderStatus(String(service.providerUserId));
-            sendToUser(String(service.providerUserId), 'subscription-invoice-declined', {
-                id: subscription._id,
-                reason: subscription.declineReason
-            });
-        }
-        res.json(subscription);
-    } catch (error: any) {
-        res.status(500).json({ message: error.message });
-    }
-};
-
-export const submitSubscriptionPayment = async (req: Request, res: Response) => {
-    try {
-        const { txId, method } = req.body;
-        if (!txId || typeof txId !== 'string') {
-            return res.status(400).json({ message: 'txId is required' });
-        }
-        const subscription = await ProviderSubscription.findById(req.params.id);
-        if (!subscription) return res.status(404).json({ message: 'Subscription not found' });
-        if (subscription.status === 'PAID') {
-            return res.status(400).json({ message: 'Subscription already paid' });
-        }
-        const service = await Service.findById(subscription.serviceId).select('providerUserId');
-        if (!service) return res.status(404).json({ message: 'Service not found' });
+        // Verify provider owns this service
         if (String(service.providerUserId) !== String((req as any).user?.id)) {
+            return res.status(403).json({ message: 'Forbidden: You can only pay for your own services' });
+        }
+
+        const amount = subscription.amount;
+        const txRef = generateTxRef();
+        const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+        // Create subscription payment record
+        const subscriptionPayment = await SubscriptionPayment.create({
+            userId: (req as any).user.id,
+            subscriptionId: subscription._id,
+            serviceId: service._id,
+            period: subscription.period,
+            amount,
+            chapaReference: txRef,
+            status: 'PENDING',
+            expiresAt
+        });
+
+        // Initialize Chapa payment
+        const chapaResponse = await initializePayment({
+            amount,
+            email: (req as any).user.email || `provider_${(req as any).user.id}@queueflow.com`,
+            firstName: (req as any).user.firstName || 'Provider',
+            lastName: (req as any).user.fatherName || 'User',
+            txRef,
+            customization: {
+                title: 'Subscription', // Max 16 chars for Chapa
+                description: sanitizeChapaDescription(`${subscription.period} - ${service.name}`)
+            }
+        });
+
+        if (chapaResponse.status !== 'success' || !chapaResponse.data?.checkout_url) {
+            subscriptionPayment.status = 'FAILED';
+            subscriptionPayment.failedAt = new Date();
+            await subscriptionPayment.save();
+            return res.status(500).json({ message: 'Failed to initialize payment with Chapa' });
+        }
+
+        res.json({
+            paymentId: subscriptionPayment._id,
+            subscriptionId: subscription._id,
+            period: subscription.period,
+            amount,
+            chapaCheckoutUrl: chapaResponse.data.checkout_url,
+            txRef,
+            message: `Subscription payment for ${subscription.period}: ${amount}br`
+        });
+    } catch (error: any) {
+        console.error('Initialize subscription payment error:', error);
+        res.status(500).json({ message: error.message });
+    }
+};
+
+// Check subscription payment status
+export const checkSubscriptionPaymentStatus = async (req: Request, res: Response) => {
+    try {
+        const { paymentId } = req.params;
+
+        const payment = await SubscriptionPayment.findById(paymentId);
+        if (!payment) {
+            return res.status(404).json({ message: 'Payment not found' });
+        }
+
+        // Verify user owns this payment
+        if (String(payment.userId) !== String((req as any).user?.id)) {
             return res.status(403).json({ message: 'Forbidden' });
         }
 
-        subscription.txId = txId;
-        subscription.paymentMethod = method === 'BANK' || method === 'CASH' ? method : 'TELEBIRR';
-        subscription.paymentSubmittedAt = new Date();
-        subscription.status = 'PENDING';
-        subscription.declineReason = undefined;
-        subscription.declinedAt = undefined;
-        subscription.declinedBy = undefined;
-        await subscription.save();
-        await subscription.populate('serviceId');
-
-        // Invalidate provider status cache after payment submission
-        if (service.providerUserId) {
-            invalidateProviderStatus(String(service.providerUserId));
+        // If already completed, return status
+        if (payment.status === 'COMPLETED') {
+            const subscription = await ProviderSubscription.findById(payment.subscriptionId);
+            return res.json({
+                status: 'COMPLETED',
+                subscriptionId: subscription?._id,
+                period: payment.period,
+                amount: payment.amount,
+                completedAt: payment.completedAt
+            });
         }
 
-        res.json(subscription);
+        // If pending, try to verify with Chapa
+        if (payment.status === 'PENDING') {
+            try {
+                const verification = await verifyPayment(payment.chapaReference);
+
+                if (verification.status === 'success') {
+                    // Update payment status
+                    payment.status = 'COMPLETED';
+                    payment.chapaResponse = verification;
+                    payment.completedAt = new Date();
+                    await payment.save();
+
+                    // Update subscription invoice
+                    const subscription = await ProviderSubscription.findById(payment.subscriptionId);
+                    if (subscription) {
+                        subscription.status = 'PAID';
+                        subscription.paymentId = payment._id;
+                        subscription.txId = payment.chapaReference;  // Store Chapa reference for invoice display
+                        subscription.paidAt = new Date();
+                        await subscription.save();
+
+                        // Invalidate provider status cache
+                        const service = await Service.findById(subscription.serviceId).select('providerUserId');
+                        if (service?.providerUserId) {
+                            invalidateProviderStatus(String(service.providerUserId));
+
+                            // Notify provider
+                            sendToUser(String(service.providerUserId), 'subscription-paid', {
+                                subscriptionId: subscription._id,
+                                period: subscription.period,
+                                amount: payment.amount
+                            });
+                        }
+
+                        return res.json({
+                            status: 'COMPLETED',
+                            subscriptionId: subscription._id,
+                            period: payment.period,
+                            amount: payment.amount,
+                            completedAt: payment.completedAt
+                        });
+                    }
+                }
+            } catch (verifyError) {
+                console.error('Chapa verification error:', verifyError);
+            }
+        }
+
+        // Return current status
+        res.json({
+            status: payment.status,
+            period: payment.period,
+            amount: payment.amount,
+            expiresAt: payment.expiresAt
+        });
     } catch (error: any) {
+        console.error('Check subscription payment status error:', error);
         res.status(500).json({ message: error.message });
     }
 };
+
 
 export const createFreeTrial = async (req: Request, res: Response) => {
     try {

@@ -5,15 +5,10 @@ export interface IProviderSubscription extends Document {
     period: string;
     amount: number;
     status: 'PENDING' | 'PAID' | 'DECLINED';
-    txId?: string;
-    paymentMethod?: 'TELEBIRR' | 'BANK' | 'CASH';
-    paymentSubmittedAt?: Date;
-    paidBy?: Types.ObjectId;
+    paymentId?: Types.ObjectId;  // Links to SubscriptionPayment record
+    txId?: string;  // Chapa transaction reference
     paidAt?: Date;
     freeTrial?: boolean;
-    declineReason?: string;
-    declinedAt?: Date;
-    declinedBy?: Types.ObjectId;
     createdAt: Date;
 }
 
@@ -22,15 +17,10 @@ const ProviderSubscriptionSchema = new Schema<IProviderSubscription>({
     period: { type: String, required: true },
     amount: { type: Number, required: true },
     status: { type: String, enum: ['PENDING', 'PAID', 'DECLINED'], default: 'PENDING' },
-    txId: { type: String },
-    paymentMethod: { type: String, enum: ['TELEBIRR', 'BANK', 'CASH'] },
-    paymentSubmittedAt: { type: Date },
-    paidBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    paymentId: { type: Schema.Types.ObjectId, ref: 'SubscriptionPayment' },
+    txId: { type: String },  // Chapa transaction reference
     paidAt: { type: Date },
     freeTrial: { type: Boolean, default: false },
-    declineReason: { type: String },
-    declinedAt: { type: Date },
-    declinedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     createdAt: { type: Date, default: Date.now }
 });
 

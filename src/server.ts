@@ -5,10 +5,12 @@ import User from './models/User';
 import Appointment from './models/Appointment';
 import AppointmentSlot from './models/AppointmentSlot';
 import ProviderPayout from './models/ProviderPayout';
-import TopUpRequest from './models/TopUpRequest';
 import ProviderSubscription from './models/ProviderSubscription';
 import PlatformWithdrawal from './models/PlatformWithdrawal';
+import Payment from './models/Payment';
+import Dispute from './models/Dispute';
 import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob';
+import { startPaymentReservationJob } from './jobs/paymentReservationJob';
 dotenv.config();
 
 // MongoDB connection options for production scalability
@@ -34,9 +36,10 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
             Appointment.syncIndexes(),
             AppointmentSlot.syncIndexes(),
             ProviderPayout.syncIndexes(),
-            TopUpRequest.syncIndexes(),
             ProviderSubscription.syncIndexes(),
             PlatformWithdrawal.syncIndexes(),
+            Payment.syncIndexes(),
+            Dispute.syncIndexes(),
         ]);
 
         const PORT = process.env.PORT || 5000;
@@ -44,9 +47,12 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
             console.log(`Server running on port ${PORT}`);
             console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
-            // Start appointment timeout background job
+            // Start background jobs
             startAppointmentTimeoutJob();
             console.log('[Cron Job] Appointment timeout job started (runs every 15 minutes)');
+
+            startPaymentReservationJob();
+            console.log('[Cron Job] Payment reservation expiry job started (runs every 2 minutes)');
         });
 
         // Graceful shutdown

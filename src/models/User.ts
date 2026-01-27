@@ -9,8 +9,7 @@ export interface IUser extends Document {
     fin?: string; // Fayda ID
     password: string;
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
-    walletBalance: number;
-    walletHold: number;
+    walletDebt: number;
     assignedServiceId?: Types.ObjectId;
     assignedServiceIds?: Types.ObjectId[];
     assignedSubCity?: string;
@@ -47,8 +46,7 @@ const UserSchema = new Schema<IUser>({
     fin: { type: String, unique: true, sparse: true },
     password: { type: String, required: true },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
-    walletBalance: { type: Number, default: 0 },
-    walletHold: { type: Number, default: 0 },
+    walletDebt: { type: Number, default: 0 },
     assignedServiceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     assignedServiceIds: [{ type: Schema.Types.ObjectId, ref: 'Service' }],
     assignedSubCity: { type: String },

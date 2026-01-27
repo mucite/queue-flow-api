@@ -17,14 +17,14 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
             // Check cache first to avoid 5+ DB queries on every request
             const cached = getProviderStatus(req.user.id);
             if (cached) {
-                // Apply the same logic as the full check
-                const allowSubmit = req.method === 'POST' && req.originalUrl.includes('/subscriptions/invoices/') && req.originalUrl.includes('/submit-payment');
+                // Allow payment and GET requests even if frozen/unpaid
+                const allowPayment = req.method === 'POST' && req.originalUrl.includes('/subscriptions/pay');
                 const allowGet = req.method === 'GET';
 
-                if (cached.hasOverdue && !allowSubmit && !allowGet) {
-                    return res.status(403).json({ message: 'Account frozen due to unpaid subscription invoices. Please submit payment.' });
+                if (cached.hasOverdue && !allowPayment && !allowGet) {
+                    return res.status(403).json({ message: 'Account frozen due to unpaid subscription invoices. Please pay your invoices.' });
                 }
-                if (cached.hasUnpaid && !allowSubmit && !allowGet) {
+                if (cached.hasUnpaid && !allowPayment && !allowGet) {
                     return res.status(403).json({ message: 'Pending subscription invoices must be settled before continuing.' });
                 }
                 return next();
@@ -34,44 +34,21 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
             const overdueThreshold = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
             const services = await Service.find({ providerUserId: req.user.id }).select('_id');
             const serviceIds = services.map(s => s._id);
-            const stalePayments = await ProviderSubscription.find({
-                serviceId: { $in: serviceIds },
-                status: 'PENDING',
-                paymentSubmittedAt: { $lte: overdueThreshold }
-            }).select('_id serviceId paymentSubmittedAt');
-            if (stalePayments.length > 0) {
-                const serviceIdsForNotice = Array.from(new Set(stalePayments.map(item => String(item.serviceId))));
-                await ProviderSubscription.updateMany(
-                    { _id: { $in: stalePayments.map(item => item._id) } },
-                    {
-                        status: 'DECLINED',
-                        declineReason: 'Payment not verified within 14 days',
-                        declinedAt: new Date(),
-                        declinedBy: req.user.id
-                    }
-                );
-                // Invalidate cache since we just auto-declined stale payments
-                invalidateProviderStatus(req.user.id);
 
-                for (const serviceId of serviceIdsForNotice) {
-                    const service = await Service.findById(serviceId).select('providerUserId');
-                    if (service?.providerUserId) {
-                        sendToUser(String(service.providerUserId), 'subscription-invoice-declined', {
-                            reason: 'Payment not verified within 14 days'
-                        });
-                    }
-                }
-            }
+            // Check for unpaid invoices (PENDING or DECLINED status)
             const unpaid = await ProviderSubscription.exists({
                 serviceId: { $in: serviceIds },
                 status: { $in: ['PENDING', 'DECLINED'] }
             });
+
+            // Check for overdue invoices (PENDING for more than 14 days)
             const overdue = await ProviderSubscription.exists({
                 serviceId: { $in: serviceIds },
                 status: 'PENDING',
                 createdAt: { $lte: overdueThreshold }
             });
 
+            // Update provider frozen status based on overdue invoices
             if (overdue) {
                 await User.findByIdAndUpdate(req.user.id, {
                     isFrozen: true,
@@ -86,16 +63,17 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
                 });
             }
 
-            // Cache the result with proper status flags (2-minute TTL to minimize stale data)
+            // Cache the result (2-minute TTL to minimize stale data)
             setProviderStatus(req.user.id, !!unpaid, !!overdue);
 
-            const allowSubmit = req.method === 'POST' && req.originalUrl.includes('/subscriptions/invoices/') && req.originalUrl.includes('/submit-payment');
+            // Allow payment and GET requests even if frozen/unpaid
+            const allowPayment = req.method === 'POST' && req.originalUrl.includes('/subscriptions/pay');
             const allowGet = req.method === 'GET';
 
-            if (overdue && !allowSubmit && !allowGet) {
-                return res.status(403).json({ message: 'Account frozen due to unpaid subscription invoices. Please submit payment.' });
+            if (overdue && !allowPayment && !allowGet) {
+                return res.status(403).json({ message: 'Account frozen due to unpaid subscription invoices. Please pay your invoices.' });
             }
-            if (unpaid && !allowSubmit && !allowGet) {
+            if (unpaid && !allowPayment && !allowGet) {
                 return res.status(403).json({ message: 'Pending subscription invoices must be settled before continuing.' });
             }
         }

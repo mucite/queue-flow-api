@@ -19,3 +19,10 @@ export const PROVIDER_NO_SHOW_SHARE = Number(process.env.PROVIDER_NO_SHOW_SHARE 
 export const PROVIDER_SUBSCRIPTION_FLAT = Number(process.env.PROVIDER_SUBSCRIPTION_FLAT || 1200);
 export const PROVIDER_TRIAL_DAYS = Number(process.env.PROVIDER_TRIAL_DAYS || 30);
 export const PROVIDER_TRIAL_SERVICES = Number(process.env.PROVIDER_TRIAL_SERVICES || 3);
+
+// Chapa Payment Gateway
+export const CHAPA_SECRET_KEY = process.env.CHAPA_SECRET_KEY || '';
+export const CHAPA_PUBLIC_KEY = process.env.CHAPA_PUBLIC_KEY || '';
+export const CHAPA_WEBHOOK_SECRET = process.env.CHAPA_WEBHOOK_SECRET || '';
+export const CHAPA_CALLBACK_URL = process.env.CHAPA_CALLBACK_URL || 'http://localhost:5000/api/webhooks/chapa';
+export const CHAPA_RETURN_URL = process.env.CHAPA_RETURN_URL || 'http://localhost:3000/payment-success';

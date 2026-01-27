@@ -10,10 +10,9 @@ export interface IAppointment extends Document {
     subCity?: string;
     woreda?: string;
     slotInterval?: number;
-    heldAmount?: number;
-    paymentStatus?: 'NONE' | 'HELD' | 'CHARGED' | 'RELEASED';
     bookingFee?: number;
-    bookingFeeStatus?: 'NONE' | 'PENDING' | 'PAID' | 'DECLINED';
+    bookingFeeStatus?: 'NONE' | 'PAID' | 'FAILED';
+    paymentId?: Types.ObjectId;
     penaltyType?: 'NO_SHOW' | 'LATE_CANCEL';
     providerShare?: number;
     platformShare?: number;
@@ -21,7 +20,7 @@ export interface IAppointment extends Document {
     platformWithdrawalStatus?: 'PENDING' | 'PAID';
     assignedDeskNumber?: number;
     cancellationReason?: string;
-    cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN' | 'SYSTEM';
+    cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN' | 'SYSTEM' | 'STAFF';
     cancelledAt?: Date;
     createdAt: Date;
 }
@@ -36,10 +35,9 @@ const AppointmentSchema = new Schema<IAppointment>({
     subCity: String,
     woreda: String,
     slotInterval: Number,
-    heldAmount: { type: Number, default: 0 },
-    paymentStatus: { type: String, enum: ['NONE','HELD','CHARGED','RELEASED'], default: 'NONE' },
     bookingFee: { type: Number, default: 0 },
-    bookingFeeStatus: { type: String, enum: ['NONE', 'PENDING', 'PAID', 'DECLINED'], default: 'PAID' },
+    bookingFeeStatus: { type: String, enum: ['NONE', 'PAID', 'FAILED'], default: 'PAID' },
+    paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
     penaltyType: { type: String, enum: ['NO_SHOW', 'LATE_CANCEL'] },
     providerShare: { type: Number, default: 0 },
     platformShare: { type: Number, default: 0 },

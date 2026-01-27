@@ -19,7 +19,7 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
         const daysAgo = new Date();
         daysAgo.setDate(daysAgo.getDate() - Number(days));
 
-        // 1. Total wallet balances and holds across all users
+        // 1. Total wallet debt across all users (new debt-based system)
         const walletStats = await User.aggregate([
             {
                 $match: { deletedAt: null }
@@ -27,8 +27,7 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
             {
                 $group: {
                     _id: null,
-                    totalWalletBalance: { $sum: '$walletBalance' },
-                    totalWalletHold: { $sum: '$walletHold' },
+                    totalWalletDebt: { $sum: '$walletDebt' },
                     totalCustomers: {
                         $sum: { $cond: [{ $eq: ['$role', 'CUSTOMER'] }, 1, 0] }
                     },
@@ -40,8 +39,7 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
         ]);
 
         const walletData = walletStats[0] || {
-            totalWalletBalance: 0,
-            totalWalletHold: 0,
+            totalWalletDebt: 0,
             totalCustomers: 0,
             totalProviders: 0
         };
@@ -160,8 +158,10 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
         const recentHighValueTxns = await WalletTransaction.find({
             createdAt: { $gte: daysAgo },
             $or: [
-                { type: 'TOP_UP', amount: { $gte: 1000 } },
-                { type: 'REFUND', amount: { $gte: 500 } }
+                { type: 'PAYMENT', amount: { $gte: 500 } },
+                { type: 'DEBT', amount: { $gte: 100 } },
+                { type: 'DEBT_PAYMENT', amount: { $gte: 500 } },
+                { type: 'REFUND', amount: { $gte: 100 } }
             ]
         })
             .populate('userId', 'firstName fatherName phone role')
@@ -182,22 +182,19 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
             period: `Last ${days} days`,
             timestamp: new Date().toISOString(),
 
-            // Total money in system
+            // Total money in system (debt-based system)
             walletTotals: {
-                availableBalance: walletData.totalWalletBalance,
-                heldAmount: walletData.totalWalletHold,
-                totalInSystem: walletData.totalWalletBalance + walletData.totalWalletHold,
+                totalDebt: walletData.totalWalletDebt,
                 customerCount: walletData.totalCustomers,
                 providerCount: walletData.totalProviders
             },
 
-            // Transaction breakdown
+            // Transaction breakdown (new debt-based system)
             transactions: {
-                topUps: txnBreakdown.TOP_UP || { count: 0, totalAmount: 0 },
-                holds: txnBreakdown.HOLD || { count: 0, totalAmount: 0 },
-                releases: txnBreakdown.RELEASE || { count: 0, totalAmount: 0 },
-                charges: txnBreakdown.CHARGE || { count: 0, totalAmount: 0 },
-                bookingFees: txnBreakdown.BOOKING_FEE || { count: 0, totalAmount: 0 },
+                payments: txnBreakdown.PAYMENT || { count: 0, totalAmount: 0 },
+                debt: txnBreakdown.DEBT || { count: 0, totalAmount: 0 },
+                debtPayments: txnBreakdown.DEBT_PAYMENT || { count: 0, totalAmount: 0 },
+                debtForgiveness: txnBreakdown.DEBT_FORGIVENESS || { count: 0, totalAmount: 0 },
                 refunds: txnBreakdown.REFUND || { count: 0, totalAmount: 0 }
             },
 
@@ -288,7 +285,7 @@ export const getTransactionHistory = async (req: AuthRequest, res: Response) => 
 
         const [transactions, total] = await Promise.all([
             WalletTransaction.find(query)
-                .populate('userId', 'firstName fatherName phone role walletBalance')
+                .populate('userId', 'firstName fatherName phone role walletDebt')
                 .populate('appointmentId', 'queueNumber appointmentDate')
                 .sort({ createdAt: -1 })
                 .skip(skip)
@@ -305,7 +302,7 @@ export const getTransactionHistory = async (req: AuthRequest, res: Response) => 
                     name: `${txn.userId.firstName} ${txn.userId.fatherName}`,
                     phone: txn.userId.phone,
                     role: txn.userId.role,
-                    currentBalance: txn.userId.walletBalance
+                    currentDebt: txn.userId.walletDebt || 0
                 } : null,
                 appointment: txn.appointmentId ? {
                     id: txn.appointmentId._id,

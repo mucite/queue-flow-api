@@ -3,9 +3,7 @@ import Appointment from '../models/Appointment';
 import Service from '../models/Service';
 import User from '../models/User';
 import WalletTransaction from '../models/WalletTransaction';
-import AppointmentSlot from '../models/AppointmentSlot';
-import BookingFeeRequest from '../models/BookingFeeRequest';
-import PenaltyRequest from '../models/PenaltyRequest';
+import Payment from '../models/Payment';
 import {
     DEFAULT_PAGE_LIMIT,
     LAST_MINUTE_CANCEL_FEE,
@@ -14,14 +12,14 @@ import {
     PLATFORM_NO_SHOW_SHARE,
     PROVIDER_NO_SHOW_SHARE
 } from '../config/env';
-import {sendToRole, sendToUser} from '../utils/eventBus';
+import {sendToUser} from '../utils/eventBus';
 import {sendQueueUpdate} from '../utils/publicQueueBus';
 import {logAudit} from '../utils/audit';
+import {refundPayment} from '../services/chapa.service';
 
 interface AuthRequest extends Request { user?: any }
 
 const UNCOMPLETED_STATUSES = ['WAITING', 'SERVING'];
-const MIN_WALLET_BALANCE = 50;
 const ADDIS_WEEKDAY_MAP: Record<string, number> = {
     Sun: 0,
     Mon: 1,
@@ -108,65 +106,9 @@ const loadProviderScope = async (userId: string) => {
     };
 };
 
-const reserveSlot = async (serviceId: any, appointmentDate: string, capacity: number) => {
-    const normalizedCapacity = Math.max(1, capacity);
-    const updated = await AppointmentSlot.findOneAndUpdate(
-        { serviceId, appointmentDate, bookedCount: { $lt: normalizedCapacity } },
-        { $inc: { bookedCount: 1 }, $set: { capacity: normalizedCapacity } },
-        { new: true }
-    );
-
-    if (updated) return true;
-
-    const existing = await AppointmentSlot.findOne({ serviceId, appointmentDate });
-    if (existing) return false;
-
-    try {
-        await AppointmentSlot.create({
-            serviceId,
-            appointmentDate,
-            capacity: normalizedCapacity,
-            bookedCount: 1
-        });
-        return true;
-    } catch (error: any) {
-        if (error?.code === 11000) {
-            const retry = await AppointmentSlot.findOneAndUpdate(
-                { serviceId, appointmentDate, bookedCount: { $lt: normalizedCapacity } },
-                { $inc: { bookedCount: 1 }, $set: { capacity: normalizedCapacity } },
-                { new: true }
-            );
-            return Boolean(retry);
-        }
-        throw error;
-    }
-};
-
-const releaseSlotIfNeeded = async (appointment: any) => {
-    if (!UNCOMPLETED_STATUSES.includes(appointment.status)) return;
-    await AppointmentSlot.findOneAndUpdate(
-        { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
-        { $inc: { bookedCount: -1 } }
-    );
-};
-
-const releaseHoldIfNeeded = async (appointment: any) => {
-    if (appointment.paymentStatus === 'HELD' && appointment.heldAmount && appointment.heldAmount > 0) {
-        await User.findByIdAndUpdate(appointment.userId, {
-            $inc: { walletBalance: appointment.heldAmount, walletHold: -appointment.heldAmount }
-        });
-
-        await WalletTransaction.create({
-            userId: appointment.userId,
-            appointmentId: appointment._id,
-            type: 'RELEASE',
-            reason: 'NO_SHOW_RELEASE',
-            amount: appointment.heldAmount
-        });
-
-        appointment.paymentStatus = 'RELEASED';
-    }
-};
+// @deprecated - reserveSlot and releaseSlotIfNeeded removed.
+// Capacity checking now happens in payment.controller.ts before payment initialization.
+// We count Appointment documents directly instead of maintaining a separate AppointmentSlot collection.
 
 const applyNoShowSplit = (totalFee: number) => {
     const platformShare = Math.max(0, Math.min(totalFee, PLATFORM_NO_SHOW_SHARE));
@@ -176,56 +118,8 @@ const applyNoShowSplit = (totalFee: number) => {
     return { platformShare, providerShare };
 };
 
-const createPenaltyRequest = async (appointment: any, amount: number, type: 'NO_SHOW' | 'LATE_CANCEL') => {
-    if (amount <= 0) return null;
-    const { platformShare, providerShare } = applyNoShowSplit(amount);
-    const request = await PenaltyRequest.create({
-        userId: appointment.userId,
-        appointmentId: appointment._id,
-        type,
-        amount,
-        platformShare,
-        providerShare
-    });
-    sendToRole('ADMIN', 'penalty-request-created', {
-        id: request._id,
-        userId: request.userId,
-        appointmentId: request.appointmentId,
-        amount: request.amount,
-        type: request.type,
-        platformShare: request.platformShare,
-        providerShare: request.providerShare
-    });
-    return request;
-};
-
-const releaseHoldWithFee = async (appointment: any, feeAmount: number) => {
-    if (appointment.paymentStatus !== 'HELD' || !appointment.heldAmount || appointment.heldAmount <= 0) {
-        return;
-    }
-    const normalizedFee = Math.max(0, Math.min(feeAmount, appointment.heldAmount));
-    const refundAmount = appointment.heldAmount - normalizedFee;
-
-    if (refundAmount > 0) {
-        await User.findByIdAndUpdate(appointment.userId, {
-            $inc: { walletBalance: refundAmount, walletHold: -refundAmount }
-        });
-        await WalletTransaction.create({
-            userId: appointment.userId,
-            appointmentId: appointment._id,
-            type: 'RELEASE',
-            reason: 'LATE_CANCEL_RELEASE',
-            amount: refundAmount
-        });
-    }
-
-    if (normalizedFee > 0) {
-        await createPenaltyRequest(appointment, normalizedFee, 'LATE_CANCEL');
-    }
-};
-
 export const createAppointment = async (req: AuthRequest, res: Response) => {
-    const { appointmentDate, serviceId, providerName, subCity, woreda, slotInterval } = req.body;
+    const { appointmentDate, serviceId, slotInterval } = req.body;
     
     // Prevent user from booking the same service twice in upcoming days
     const nowIso = new Date().toISOString();
@@ -293,133 +187,14 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         return res.status(400).json({ message: 'Selected time is outside service hours' });
     }
 
-    const bookingFee = service.bookingFee || 0;
-    const noShowHold = NO_SHOW_FEE;
-    const totalHold = bookingFee + noShowHold;
-    const walletCheck = await User.findById(req.user.id).select('walletBalance');
-    if (!walletCheck || (walletCheck.walletBalance ?? 0) < MIN_WALLET_BALANCE) {
-        return res.status(400).json({ message: `Minimum wallet balance is ${MIN_WALLET_BALANCE}. Please top up your wallet.` });
-    }
-    const capacity = service.deskCount || 1;
-    const slotReserved = await reserveSlot(service._id, appointmentDate, capacity);
-    if (!slotReserved) {
-        return res.status(400).json({ message: 'This slot is already fully booked.' });
-    }
-
-    let walletReserved = false;
-    if (totalHold > 0) {
-        const updatedUser = await User.findOneAndUpdate(
-            { _id: req.user.id, walletBalance: { $gte: totalHold } },
-            { $inc: { walletBalance: -totalHold, walletHold: totalHold } },
-            { new: true }
-        );
-        if (!updatedUser) {
-            await AppointmentSlot.findOneAndUpdate(
-                { serviceId: service._id, appointmentDate, bookedCount: { $gt: 0 } },
-                { $inc: { bookedCount: -1 } }
-            );
-            return res.status(400).json({ message: 'Insufficient wallet balance' });
-        }
-        walletReserved = true;
-    }
-
-    // Calculate how many slots are possible for this day
-    const totalPossibleSlots = Math.floor((slotWindow.endMinutes - slotWindow.startMinutes) / requestedSlotInterval) + 1;
-
-    const datePart = appointmentDate.split('T')[0];
-    const dayStart = `${datePart}T00:00:00.000Z`;
-    const dayEnd = `${datePart}T23:59:59.999Z`;
-    const dayCount = await Appointment.countDocuments({
-        appointmentDate: { $gte: dayStart, $lt: dayEnd },
-        serviceId,
-        status: { $in: UNCOMPLETED_STATUSES }
+    // @deprecated - This endpoint is deprecated in favor of POST /payments/initialize-payment
+    // which handles payment via Chapa before creating the appointment.
+    return res.status(410).json({
+        error: 'ENDPOINT_DEPRECATED',
+        message: 'This endpoint is deprecated. Please use POST /payments/initialize-payment to book appointments.',
+        migrationNote: 'All bookings now go through Chapa payment gateway with debt tracking.',
+        newEndpoint: '/api/payments/initialize-payment'
     });
-
-    if (dayCount >= totalPossibleSlots * capacity) {
-        return res.status(400).json({ message: 'This day is already fully booked for this service.' });
-    }
-
-    try {
-        const appointment = await Appointment.create({
-            userId: req.user.id,
-            serviceId,
-            appointmentDate,
-            queueNumber: dayCount + 1,
-            providerName,
-            subCity,
-            woreda,
-            slotInterval,
-            heldAmount: noShowHold,
-            paymentStatus: noShowHold > 0 ? 'HELD' : 'NONE',
-            bookingFee,
-            bookingFeeStatus: bookingFee > 0 ? 'PENDING' : 'NONE'
-        });
-
-        if (bookingFee > 0) {
-            const request = await BookingFeeRequest.create({
-                userId: req.user.id,
-                appointmentId: appointment._id,
-                amount: bookingFee
-            });
-            sendToRole('ADMIN', 'booking-fee-request-created', {
-                id: request._id,
-                userId: request.userId,
-                appointmentId: request.appointmentId,
-                amount: request.amount
-            });
-        }
-        if (noShowHold > 0) {
-            await WalletTransaction.create({
-                userId: req.user.id,
-                appointmentId: appointment._id,
-                type: 'HOLD',
-                reason: 'NO_SHOW_HOLD',
-                amount: noShowHold
-            });
-        }
-        if (bookingFee > 0) {
-            await WalletTransaction.create({
-                userId: req.user.id,
-                appointmentId: appointment._id,
-                type: 'HOLD',
-                reason: 'BOOKING_FEE_HOLD',
-                amount: bookingFee
-            });
-        }
-
-        await logAudit({
-            userId: req.user.id,
-            userRole: req.user.role,
-            action: 'APPOINTMENT_CREATE',
-            resource: 'Appointment',
-            resourceId: appointment._id,
-            details: {
-                serviceId,
-                serviceName: service.name,
-                appointmentDate,
-                queueNumber: appointment.queueNumber
-            },
-            ip: req.ip,
-            userAgent: req.headers['user-agent']
-        });
-
-        sendQueueUpdate(String(service._id));
-        res.json(appointment);
-    } catch (error: any) {
-        if (walletReserved) {
-            await User.findByIdAndUpdate(req.user.id, {
-                $inc: { walletBalance: totalHold, walletHold: -totalHold }
-            });
-        }
-        await AppointmentSlot.findOneAndUpdate(
-            { serviceId: service._id, appointmentDate, bookedCount: { $gt: 0 } },
-            { $inc: { bookedCount: -1 } }
-        );
-        if (error?.code === 11000) {
-            return res.status(400).json({ message: 'This slot is already booked.' });
-        }
-        throw error;
-    }
 };
 
 export const getAllAppointments = async (req: AuthRequest, res: Response) => {
@@ -484,7 +259,8 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                     .sort({ appointmentDate: 1 })
                     .skip((normalizedPage - 1) * normalizedLimit)
                     .limit(normalizedLimit)
-                    .populate('serviceId'),
+                    .populate('serviceId')
+                    .populate('userId', 'firstName fatherName grandfatherName phone fin'),
                 Appointment.countDocuments(query)
             ]);
             return res.json({
@@ -497,7 +273,8 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
 
         const list = await Appointment.find(query)
             .sort({ appointmentDate: 1 })
-            .populate('serviceId');
+            .populate('serviceId')
+            .populate('userId', 'firstName fatherName grandfatherName phone fin');
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -562,12 +339,27 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        const list = await Appointment.find({
+        // Get confirmed appointments
+        const appointments = await Appointment.find({
             serviceId,
             status: { $in: UNCOMPLETED_STATUSES }
         }).select('appointmentDate');
 
-        res.json(list);
+        // Get active payment reservations (pending payments with active locks)
+        const now = new Date();
+        const reservedPayments = await Payment.find({
+            'appointmentData.serviceId': serviceId,
+            status: 'PENDING',
+            reservedUntil: { $gt: now }
+        }).select('appointmentData.appointmentDate');
+
+        // Combine both lists - include reserved slots so frontend shows them as taken
+        const reserved = reservedPayments.map(p => ({
+            appointmentDate: p.appointmentData.appointmentDate,
+            _reserved: true  // Mark as reserved (not confirmed yet)
+        }));
+
+        res.json([...appointments, ...reserved]);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
@@ -618,69 +410,10 @@ export const requeueAppointment = async (req: AuthRequest, res: Response) => {
 };
 
 export const completeAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id)
-        .populate('userId', 'firstName fatherName phone walletBalance')
-        .populate('serviceId', 'name');
+    const appointment = await Appointment.findById(req.params.id);
     if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
 
-    // Check if this is an offline service override (appointment was auto-refunded)
-    const isOverride = appointment.paymentStatus === 'RELEASED' &&
-        (appointment.status === 'MISSED_TIMEOUT' || appointment.status === 'MISSED_EXPIRED');
-
-    if (isOverride) {
-        // Service was delivered offline but money was refunded
-        const heldAmount = appointment.heldAmount || 0;
-
-        // Mark as completed and charged
-        appointment.status = 'COMPLETED';
-        appointment.paymentStatus = 'CHARGED';
-        await appointment.save();
-
-        // Create a debt transaction (customer owes money)
-        await WalletTransaction.create({
-            userId: appointment.userId._id,
-            appointmentId: appointment._id,
-            type: 'CHARGE',
-            reason: 'OFFLINE_SERVICE_DEBT',
-            amount: -heldAmount, // Negative = customer owes
-            description: 'Service delivered offline - payment required'
-        });
-
-        // Notify customer
-        sendToUser(String(appointment.userId._id), 'offline-service-payment-required', {
-            appointmentId: appointment._id,
-            serviceName: (appointment.serviceId as any)?.name,
-            date: appointment.appointmentDate,
-            amount: heldAmount,
-            message: 'You received service. Payment was initially refunded due to system delay. Amount will be collected from your next wallet transaction.'
-        });
-
-        await logAudit({
-            userId: req.user.id,
-            userRole: req.user.role,
-            action: 'APPOINTMENT_COMPLETE',
-            resource: 'Appointment',
-            resourceId: appointment._id,
-            details: {
-                override: true,
-                reason: 'Service delivered offline',
-                amount: heldAmount,
-                previousStatus: appointment.status
-            },
-            ip: req.ip,
-            userAgent: req.headers['user-agent']
-        });
-
-        return res.json({
-            ...appointment.toObject(),
-            override: true,
-            message: 'Service confirmed. Customer will be charged on next transaction.'
-        });
-    }
-
-    // Normal completion flow
-    await releaseSlotIfNeeded(appointment);
-    await releaseHoldIfNeeded(appointment);
+    // Booking fee already charged upfront, no refund needed
 
     appointment.status = 'COMPLETED';
     await appointment.save();
@@ -703,14 +436,38 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
     const appointment = await Appointment.findById(req.params.id);
     if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
 
-    await releaseSlotIfNeeded(appointment);
-    if (appointment.paymentStatus === 'HELD' && appointment.heldAmount && appointment.heldAmount > 0) {
-        await createPenaltyRequest(appointment, appointment.heldAmount, 'NO_SHOW');
-    }
 
+    // Add no-show debt directly to user
+    await User.findByIdAndUpdate(appointment.userId, {
+        $inc: { walletDebt: NO_SHOW_FEE }
+    });
+
+    // Create debt transaction
+    await WalletTransaction.create({
+        userId: appointment.userId,
+        appointmentId: appointment._id,
+        type: 'DEBT',
+        reason: 'NO_SHOW_PENALTY',
+        amount: NO_SHOW_FEE,
+        debtAmount: NO_SHOW_FEE
+    });
+
+    // Calculate shares for provider payout
+    const { platformShare, providerShare } = applyNoShowSplit(NO_SHOW_FEE);
+    appointment.penaltyType = 'NO_SHOW';
+    appointment.platformShare = platformShare;
+    appointment.providerShare = providerShare;
     appointment.status = 'MISSED';
     await appointment.save();
+
     sendQueueUpdate(String(appointment.serviceId));
+
+    // Notify user of debt added
+    sendToUser(String(appointment.userId), 'debt-added', {
+        appointmentId: appointment._id,
+        amount: NO_SHOW_FEE,
+        reason: 'No-show penalty'
+    });
 
     await logAudit({
         userId: req.user.id,
@@ -718,7 +475,7 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
         action: 'APPOINTMENT_MISS',
         resource: 'Appointment',
         resourceId: appointment._id,
-        details: { penaltyAmount: appointment.heldAmount },
+        details: { debtAdded: NO_SHOW_FEE },
         ip: req.ip,
         userAgent: req.headers['user-agent']
     });
@@ -730,14 +487,36 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     const appointment = await Appointment.findById(req.params.id);
     if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
 
-    await releaseSlotIfNeeded(appointment);
-    await releaseHoldIfNeeded(appointment);
 
+    // Staff release - no penalty added
     appointment.status = 'CANCELLED';
+    appointment.cancelledByRole = 'STAFF';
+    appointment.cancelledAt = new Date();
+    appointment.cancellationReason = req.body.reason || 'Released by staff without penalty';
     await appointment.save();
+
     sendQueueUpdate(String(appointment.serviceId));
 
-    res.json(appointment);
+    await logAudit({
+        userId: req.user.id,
+        userRole: req.user.role,
+        action: 'APPOINTMENT_CANCEL',
+        resource: 'Appointment',
+        resourceId: appointment._id,
+        details: { reason: appointment.cancellationReason, noPenalty: true, releasedByStaff: true },
+        ip: req.ip,
+        userAgent: req.headers['user-agent']
+    });
+
+    sendToUser(String(appointment.userId), 'appointment-released', {
+        appointmentId: appointment._id,
+        message: 'Your appointment was released without penalty'
+    });
+
+    res.json({
+        ...appointment.toObject(),
+        message: 'Appointment released without penalty'
+    });
 };
 
 export const cancelAppointment = async (req: AuthRequest, res: Response) => {
@@ -750,17 +529,103 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         return res.status(400).json({ message: 'Appointment cannot be cancelled' });
     }
 
-    await releaseSlotIfNeeded(appointment);
     const appointmentTime = new Date(appointment.appointmentDate).getTime();
     const nowTime = Date.now();
     const hoursUntil = (appointmentTime - nowTime) / (1000 * 60 * 60);
     const isLastMinute = Number.isFinite(hoursUntil) && hoursUntil <= LAST_MINUTE_CANCEL_WINDOW_HOURS;
-    const fee = isLastMinute ? LAST_MINUTE_CANCEL_FEE : 0;
-    await releaseHoldWithFee(appointment, fee);
-    if (appointment.paymentStatus === 'HELD') {
-        appointment.paymentStatus = fee > 0 ? 'HELD' : 'RELEASED';
+
+    if (isLastMinute) {
+        // Late cancellation - add debt, keep booking fee
+        await User.findByIdAndUpdate(req.user.id, {
+            $inc: { walletDebt: LAST_MINUTE_CANCEL_FEE }
+        });
+
+        await WalletTransaction.create({
+            userId: req.user.id,
+            appointmentId: appointment._id,
+            type: 'DEBT',
+            reason: 'LATE_CANCEL_FEE',
+            amount: LAST_MINUTE_CANCEL_FEE,
+            debtAmount: LAST_MINUTE_CANCEL_FEE
+        });
+
+        // Calculate shares for provider payout
+        const { platformShare, providerShare } = applyNoShowSplit(LAST_MINUTE_CANCEL_FEE);
+        appointment.penaltyType = 'LATE_CANCEL';
+        appointment.platformShare = platformShare;
+        appointment.providerShare = providerShare;
+
+        sendToUser(String(req.user.id), 'debt-added', {
+            appointmentId: appointment._id,
+            amount: LAST_MINUTE_CANCEL_FEE,
+            reason: 'Late cancellation fee (less than 12 hours notice)',
+            bookingFeeKept: appointment.bookingFee
+        });
+    } else {
+        // Early cancellation - process Chapa refund
+        const payment = await Payment.findOne({
+            appointmentId: appointment._id,
+            status: 'COMPLETED'
+        });
+
+        if (payment && payment.bookingFee > 0) {
+            try {
+                // Call Chapa refund API
+                const refundResponse = await refundPayment(
+                    payment.chapaReference,
+                    payment.bookingFee,
+                    'Early cancellation - more than 12 hours notice'
+                );
+
+                // Update payment status
+                payment.status = 'REFUNDED';
+                payment.refundedAt = new Date();
+                payment.refundReference = refundResponse.data.refund_id || refundResponse.data.tx_ref;
+                await payment.save();
+
+                // Create wallet transaction record
+                await WalletTransaction.create({
+                    userId: req.user.id,
+                    appointmentId: appointment._id,
+                    type: 'REFUND',
+                    reason: 'EARLY_CANCEL_REFUND',
+                    amount: payment.bookingFee,
+                    chapaReference: payment.chapaReference,
+                    description: 'Booking fee refunded via Chapa'
+                });
+
+                sendToUser(String(req.user.id), 'refund-processed', {
+                    appointmentId: appointment._id,
+                    amount: payment.bookingFee,
+                    message: `Your refund of ${payment.bookingFee}br has been processed via Chapa`
+                });
+
+                console.log(`Refund processed for appointment ${appointment._id}: ${payment.bookingFee}br`);
+            } catch (error: any) {
+                console.error('Chapa refund error:', error.message);
+
+                // If Chapa refund fails, create pending refund record
+                await WalletTransaction.create({
+                    userId: req.user.id,
+                    appointmentId: appointment._id,
+                    type: 'REFUND',
+                    reason: 'EARLY_CANCEL_REFUND',
+                    amount: payment.bookingFee,
+                    description: `Refund pending - Chapa API error: ${error.message}`
+                });
+
+                sendToUser(String(req.user.id), 'refund-pending', {
+                    appointmentId: appointment._id,
+                    amount: payment.bookingFee,
+                    message: 'Your refund is being processed. It may take 3-5 business days.'
+                });
+            }
+        }
     }
+
     appointment.status = 'CANCELLED';
+    appointment.cancelledByRole = 'CUSTOMER';
+    appointment.cancelledAt = new Date();
     await appointment.save();
     sendQueueUpdate(String(appointment.serviceId));
 
@@ -770,10 +635,14 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         action: 'APPOINTMENT_CANCEL',
         resource: 'Appointment',
         resourceId: appointment._id,
-        details: { isLastMinute, feeCharged: fee },
+        details: { isLastMinute, feeCharged: isLastMinute ? LAST_MINUTE_CANCEL_FEE : 0, refunded: !isLastMinute },
         ip: req.ip,
         userAgent: req.headers['user-agent']
     });
 
-    res.json({ appointment, feeCharged: fee });
+    res.json({
+        appointment,
+        feeCharged: isLastMinute ? LAST_MINUTE_CANCEL_FEE : 0,
+        refunded: !isLastMinute ? (appointment.bookingFee || 0) : 0
+    });
 };

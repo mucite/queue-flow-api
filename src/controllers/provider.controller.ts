@@ -4,7 +4,6 @@ import User from '../models/User';
 import Service from '../models/Service';
 import ProviderSubscription from '../models/ProviderSubscription';
 import Appointment from '../models/Appointment';
-import AppointmentSlot from '../models/AppointmentSlot';
 import BookingFeeRequest from '../models/BookingFeeRequest';
 import WalletTransaction from '../models/WalletTransaction';
 import { sendToRole, sendToUser } from '../utils/eventBus';
