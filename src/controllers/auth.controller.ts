@@ -154,7 +154,7 @@ export const login = async (req: Request, res: Response) => {
         const token = jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET!, { expiresIn: '2h' });
         res.cookie('qf_token', token, {
             httpOnly: true,
-            sameSite: 'lax',
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
             secure: process.env.NODE_ENV === 'production',
             maxAge: 2 * 60 * 60 * 1000,
             path: '/'
@@ -274,7 +274,7 @@ export const logout = async (req: Request, res: Response) => {
 
     res.clearCookie('qf_token', {
         httpOnly: true,
-        sameSite: 'lax',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
         secure: process.env.NODE_ENV === 'production',
         path: '/'
     });
