@@ -22,6 +22,8 @@ export interface IAppointment extends Document {
     cancellationReason?: string;
     cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN' | 'SYSTEM' | 'STAFF';
     cancelledAt?: Date;
+    // SMS tracking - Only "2-Hour Reminder" SMS is sent
+    sms2HourReminderSent?: boolean;
     createdAt: Date;
 }
 
@@ -47,6 +49,8 @@ const AppointmentSchema = new Schema<IAppointment>({
     cancellationReason: { type: String },
     cancelledByRole: { type: String, enum: ['CUSTOMER', 'PROVIDER', 'ADMIN', 'SYSTEM'] },
     cancelledAt: { type: Date },
+    // SMS tracking - Only "2-Hour Reminder" SMS is sent
+    sms2HourReminderSent: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now }
 });
 

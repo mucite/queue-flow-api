@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import * as bcrypt from 'bcryptjs';
+import * as jwt from 'jsonwebtoken';
 import User, { IUser } from '../models/User';
 import Service from '../models/Service';
 import { logSecurityEvent } from '../utils/security';
@@ -116,10 +116,10 @@ export const login = async (req: Request, res: Response) => {
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
-                message: 'Login failed',
+                message: 'Login failed - user not found',
                 meta: { phone: String(phone || '') }
             });
-            return res.status(400).json({ message: 'Incorrect phone number' });
+            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
         }
 
         if (user.isActive === false) {
@@ -135,10 +135,10 @@ export const login = async (req: Request, res: Response) => {
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
-                message: 'Login failed',
+                message: 'Login failed - incorrect password',
                 meta: { phone: String(phone || '') }
             });
-            return res.status(400).json({ message: 'Incorrect password' });
+            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
         }
 
         if (role) {

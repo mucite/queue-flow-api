@@ -5,6 +5,8 @@ export type AuditAction =
     | 'LOGIN' | 'LOGOUT' | 'REGISTER' | 'PASSWORD_CHANGE'
     // FIN/VeriFayda Authentication
     | 'FIN_LOGIN' | 'FIN_REGISTRATION_INITIATED' | 'FIN_REGISTRATION_COMPLETED' | 'FIN_AUTH_FAILED' | 'FIN_LINKED'
+    // Two-Factor Authentication
+    | 'BUSINESS_LOGIN_INITIATED' | '2FA_SETUP_INITIATED' | '2FA_ENABLED' | 'LOGIN_WITH_2FA' | 'LOGIN_WITH_BACKUP_CODE' | '2FA_RESET_BY_ADMIN'
     // Service Management
     | 'SERVICE_CREATE' | 'SERVICE_UPDATE' | 'SERVICE_DELETE'
     // Appointment Management

@@ -25,17 +25,17 @@ export const removeClient = (id: string) => {
 };
 
 export const sendToRole = (role: string, event: string, payload: any) => {
-    for (const client of clients.values()) {
+    Array.from(clients.values()).forEach((client) => {
         if (client.role === role) {
             writeEvent(client, event, payload);
         }
-    }
+    });
 };
 
 export const sendToUser = (userId: string, event: string, payload: any) => {
-    for (const client of clients.values()) {
+    Array.from(clients.values()).forEach((client) => {
         if (client.userId === userId) {
             writeEvent(client, event, payload);
         }
-    }
+    });
 };

@@ -11,6 +11,7 @@ import Payment from './models/Payment';
 import Dispute from './models/Dispute';
 import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob';
 import { startPaymentReservationJob } from './jobs/paymentReservationJob';
+import { start2HourReminderJob } from './jobs/sms2HourReminder.job';
 dotenv.config();
 
 // MongoDB connection options for production scalability
@@ -53,6 +54,9 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
 
             startPaymentReservationJob();
             console.log('[Cron Job] Payment reservation expiry job started (runs every 2 minutes)');
+
+            start2HourReminderJob();
+            console.log('[Cron Job] SMS 2-hour reminder job started (runs every 15 minutes)');
         });
 
         // Graceful shutdown

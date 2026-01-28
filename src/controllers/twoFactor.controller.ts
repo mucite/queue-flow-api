@@ -1,0 +1,591 @@
+import { Request, Response } from 'express';
+import * as bcrypt from 'bcryptjs';
+import * as jwt from 'jsonwebtoken';
+import * as speakeasy from 'speakeasy';
+import * as QRCode from 'qrcode';
+import User from '../models/User';
+import { encrypt, decrypt, generateBackupCodes } from '../utils/crypto';
+import { logSecurityEvent } from '../utils/security';
+import { logAudit, getClientIp } from '../utils/audit';
+
+const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
+
+const normalizeEthiopianPhone = (value: unknown) => {
+    const digits = normalizePhone(value);
+    if (digits.length === 12 && digits.startsWith('251')) {
+        return `0${digits.slice(3)}`;
+    }
+    if (digits.length === 9 && (digits.startsWith('9') || digits.startsWith('7'))) {
+        return `0${digits}`;
+    }
+    return digits;
+};
+
+// In-memory store for temporary 2FA setup secrets (replace with Redis in production)
+const setupSecrets = new Map<string, { secret: string, expiry: number }>();
+
+// Clean up expired secrets every 5 minutes
+setInterval(() => {
+    const now = Date.now();
+    Array.from(setupSecrets.entries()).forEach(([userId, data]) => {
+        if (data.expiry < now) {
+            setupSecrets.delete(userId);
+        }
+    });
+}, 5 * 60 * 1000);
+
+/**
+ * Business Login - Step 1
+ * Validates credentials for ADMIN, STAFF, and PROVIDER accounts
+ * Determines if 2FA setup is needed
+ * POST /auth/business-login
+ */
+export const adminLogin = async (req: Request, res: Response) => {
+    try {
+        const { phone, password, role } = req.body;
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        // Find user
+        const user = await User.findOne({ phone: normalizedPhone });
+        if (!user || user.deletedAt) {
+            await logSecurityEvent({
+                type: 'LOGIN_FAILED',
+                ip: req.ip,
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: 'Business login failed - user not found',
+                meta: { phone: String(phone || '') }
+            });
+            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
+        }
+
+        // Check if account is active
+        if (user.isActive === false) {
+            return res.status(403).json({ message: 'Account deactivated. Contact administrator.' });
+        }
+
+        // Verify password
+        const match = await bcrypt.compare(password, user.password);
+        if (!match) {
+            await logSecurityEvent({
+                type: 'LOGIN_FAILED',
+                userId: String(user._id),
+                ip: req.ip,
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: 'Business login failed - incorrect password',
+                meta: { phone: String(phone || '') }
+            });
+            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
+        }
+
+        // Verify role matches
+        if (role) {
+            const normalizedRole = String(role).toUpperCase();
+            if (!['ADMIN', 'STAFF', 'PROVIDER'].includes(normalizedRole)) {
+                return res.status(400).json({ message: 'Invalid role' });
+            }
+            if (user.role !== normalizedRole) {
+                return res.status(403).json({ message: 'Incorrect account role' });
+            }
+        }
+
+        // Only allow business accounts (privileged roles)
+        if (!['ADMIN', 'STAFF', 'PROVIDER'].includes(user.role)) {
+            return res.status(403).json({
+                message: 'This account is not authorized for business login. Please use customer login.'
+            });
+        }
+
+        // Generate temporary token (5-minute expiry)
+        const tempToken = jwt.sign(
+            {
+                id: user._id,
+                userId: user._id,
+                phone: user.phone,
+                role: user.role,
+                type: 'temp'
+            },
+            process.env.JWT_SECRET!,
+            { expiresIn: '5m' }
+        );
+
+        await logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: 'BUSINESS_LOGIN_INITIATED',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: normalizedPhone, role: user.role, requires2FA: true },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        // Check if 2FA is set up
+        if (user.twoFactorEnabled && user.twoFactorSecret) {
+            // User has 2FA - require TOTP verification
+            return res.json({
+                requires2FA: true,
+                requiresTOTP: true,
+                tempToken,
+                role: user.role
+            });
+        } else {
+            // User needs to set up 2FA
+            return res.json({
+                requires2FA: true,
+                needs2FASetup: true,
+                needsSetup: true,
+                tempToken,
+                role: user.role
+            });
+        }
+    } catch (error: any) {
+        console.error('Business login error:', error);
+        return res.status(500).json({ message: 'Login failed. Please try again.' });
+    }
+};
+
+/**
+ * Setup 2FA - Step 2 (First-time only)
+ * Generates QR code and secret for authenticator app
+ * POST /auth/setup-2fa
+ */
+export const setup2FA = async (req: Request, res: Response) => {
+    try {
+        const { tempToken } = req.body;
+
+        // Verify temp token
+        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        if (decoded.type !== 'temp') {
+            return res.status(401).json({ message: 'Invalid token' });
+        }
+
+        const user = await User.findById(decoded.userId || decoded.id);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        // Generate secret
+        const secret = speakeasy.generateSecret({
+            name: `ተራ - Tera (${user.phone})`,
+            issuer: 'Tera Queue Management',
+            length: 32
+        });
+
+        // Generate QR code as data URL
+        const qrCodeUrl = await QRCode.toDataURL(secret.otpauth_url!);
+
+        // Store secret temporarily (5 minutes expiry)
+        setupSecrets.set(String(user._id), {
+            secret: secret.base32!,
+            expiry: Date.now() + 5 * 60 * 1000
+        });
+
+        await logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: '2FA_SETUP_INITIATED',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: user.phone },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        return res.json({
+            qrCodeUrl,
+            secret: secret.base32,
+            otpauthUrl: secret.otpauth_url
+        });
+    } catch (error: any) {
+        console.error('Setup 2FA error:', error);
+        return res.status(500).json({ message: 'Failed to generate QR code' });
+    }
+};
+
+/**
+ * Verify 2FA Setup - Step 3 (First-time only)
+ * Verifies TOTP code during initial setup and enables 2FA
+ * POST /auth/verify-2fa-setup
+ */
+export const verify2FASetup = async (req: Request, res: Response) => {
+    try {
+        const { tempToken, code } = req.body;
+
+        // Verify temp token
+        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        if (decoded.type !== 'temp') {
+            return res.status(401).json({ message: 'Invalid token' });
+        }
+
+        const user = await User.findById(decoded.userId || decoded.id);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        // Retrieve temporary secret
+        const setupData = setupSecrets.get(String(user._id));
+        if (!setupData) {
+            return res.status(400).json({
+                message: 'Setup session expired. Please try again.'
+            });
+        }
+
+        // Check if expired
+        if (setupData.expiry < Date.now()) {
+            setupSecrets.delete(String(user._id));
+            return res.status(400).json({
+                message: 'Setup session expired. Please try again.'
+            });
+        }
+
+        // Verify TOTP code
+        const isValid = speakeasy.totp.verify({
+            secret: setupData.secret,
+            encoding: 'base32',
+            token: code,
+            window: 2 // Allow ±60 seconds drift
+        });
+
+        if (!isValid) {
+            await logSecurityEvent({
+                type: '2FA_SETUP_FAILED',
+                userId: String(user._id),
+                ip: req.ip,
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: '2FA setup verification failed',
+                meta: { phone: user.phone }
+            });
+            return res.status(400).json({
+                message: 'Invalid verification code. Please try again.'
+            });
+        }
+
+        // ✅ Code is valid - Enable 2FA permanently
+        user.twoFactorSecret = encrypt(setupData.secret);
+        user.twoFactorEnabled = true;
+
+        // Generate backup codes (optional)
+        const backupCodes = generateBackupCodes(10);
+        user.twoFactorBackupCodes = await Promise.all(
+            backupCodes.map(code => bcrypt.hash(code, 10))
+        );
+
+        await user.save();
+
+        // Clear temporary secret
+        setupSecrets.delete(String(user._id));
+
+        // Generate full auth token
+        const tokenExpiry = user.role === 'ADMIN' ? '1h' : '8h';
+        const token = jwt.sign(
+            { id: user._id, role: user.role },
+            process.env.JWT_SECRET!,
+            { expiresIn: tokenExpiry }
+        );
+
+        // Set cookie
+        res.cookie('qf_token', token, {
+            httpOnly: true,
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            maxAge: user.role === 'ADMIN' ? 60 * 60 * 1000 : 8 * 60 * 60 * 1000,
+            path: '/'
+        });
+
+        await logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: '2FA_ENABLED',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: user.phone, role: user.role },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        return res.json({
+            token,
+            role: user.role,
+            user: {
+                id: user._id,
+                phone: user.phone,
+                role: user.role,
+                firstName: user.firstName
+            },
+            backupCodes // Show ONCE to user - they should save these securely
+        });
+    } catch (error: any) {
+        console.error('Verify 2FA setup error:', error);
+        return res.status(500).json({ message: 'Verification failed' });
+    }
+};
+
+/**
+ * Verify TOTP - Regular Login
+ * Verifies TOTP code during regular login (after password auth)
+ * POST /auth/verify-totp
+ */
+export const verifyTOTP = async (req: Request, res: Response) => {
+    try {
+        const { tempToken, code } = req.body;
+
+        // Verify temp token
+        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        if (decoded.type !== 'temp') {
+            return res.status(401).json({ message: 'Invalid token' });
+        }
+
+        const user = await User.findById(decoded.userId || decoded.id);
+        if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+            return res.status(400).json({ message: 'Invalid request' });
+        }
+
+        // Decrypt secret
+        const secret = decrypt(user.twoFactorSecret);
+
+        // Verify TOTP code
+        const isValid = speakeasy.totp.verify({
+            secret,
+            encoding: 'base32',
+            token: code,
+            window: 2 // Allow ±60 seconds drift
+        });
+
+        if (!isValid) {
+            await logSecurityEvent({
+                type: '2FA_LOGIN_FAILED',
+                userId: String(user._id),
+                ip: req.ip,
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: '2FA verification failed',
+                meta: { phone: user.phone }
+            });
+            return res.status(400).json({
+                message: 'Invalid authentication code'
+            });
+        }
+
+        // ✅ Code is valid - Generate full auth token
+        const tokenExpiry = user.role === 'ADMIN' ? '1h' : '8h';
+        const token = jwt.sign(
+            { id: user._id, role: user.role },
+            process.env.JWT_SECRET!,
+            { expiresIn: tokenExpiry }
+        );
+
+        // Set cookie
+        res.cookie('qf_token', token, {
+            httpOnly: true,
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            maxAge: user.role === 'ADMIN' ? 60 * 60 * 1000 : 8 * 60 * 60 * 1000,
+            path: '/'
+        });
+
+        await logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: 'LOGIN_WITH_2FA',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: user.phone, role: user.role },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        return res.json({
+            token,
+            role: user.role,
+            user: {
+                id: user._id,
+                phone: user.phone,
+                role: user.role,
+                firstName: user.firstName
+            }
+        });
+    } catch (error: any) {
+        console.error('Verify TOTP error:', error);
+        return res.status(500).json({ message: 'Verification failed' });
+    }
+};
+
+/**
+ * Use Backup Code (Optional - for account recovery)
+ * POST /auth/use-backup-code
+ */
+export const useBackupCode = async (req: Request, res: Response) => {
+    try {
+        const { tempToken, backupCode } = req.body;
+
+        // Verify temp token
+        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        if (decoded.type !== 'temp') {
+            return res.status(401).json({ message: 'Invalid token' });
+        }
+
+        const user = await User.findById(decoded.userId || decoded.id);
+        if (!user || !user.twoFactorBackupCodes?.length) {
+            return res.status(400).json({ message: 'No backup codes available' });
+        }
+
+        // Check if any backup code matches
+        let matchIndex = -1;
+        for (let i = 0; i < user.twoFactorBackupCodes.length; i++) {
+            const match = await bcrypt.compare(backupCode, user.twoFactorBackupCodes[i]);
+            if (match) {
+                matchIndex = i;
+                break;
+            }
+        }
+
+        if (matchIndex === -1) {
+            await logSecurityEvent({
+                type: 'BACKUP_CODE_FAILED',
+                userId: String(user._id),
+                ip: req.ip,
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: 'Invalid backup code used',
+                meta: { phone: user.phone }
+            });
+            return res.status(400).json({ message: 'Invalid backup code' });
+        }
+
+        // Remove used backup code
+        user.twoFactorBackupCodes.splice(matchIndex, 1);
+        await user.save();
+
+        // Generate full auth token (short session with backup code)
+        const token = jwt.sign(
+            { id: user._id, role: user.role },
+            process.env.JWT_SECRET!,
+            { expiresIn: '1h' }
+        );
+
+        res.cookie('qf_token', token, {
+            httpOnly: true,
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            maxAge: 60 * 60 * 1000, // 1 hour
+            path: '/'
+        });
+
+        await logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: 'LOGIN_WITH_BACKUP_CODE',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: user.phone, remainingCodes: user.twoFactorBackupCodes.length },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        return res.json({
+            token,
+            role: user.role,
+            user: {
+                id: user._id,
+                phone: user.phone,
+                role: user.role,
+                firstName: user.firstName
+            },
+            remainingBackupCodes: user.twoFactorBackupCodes.length,
+            warning: 'Please set up a new authenticator app immediately'
+        });
+    } catch (error: any) {
+        console.error('Backup code error:', error);
+        return res.status(500).json({ message: 'Verification failed' });
+    }
+};
+
+/**
+ * Admin Reset 2FA (ADMIN ONLY)
+ * Resets 2FA for a user who is completely locked out
+ * POST /auth/admin/reset-2fa
+ */
+export const adminReset2FA = async (req: Request, res: Response) => {
+    try {
+        const { userId } = req.body;
+        const adminUser = (req as any).user;
+
+        // Verify admin role
+        if (!adminUser || adminUser.role !== 'ADMIN') {
+            return res.status(403).json({ message: 'Admin access required' });
+        }
+
+        // Find target user
+        const targetUser = await User.findById(userId);
+        if (!targetUser) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        // Don't allow resetting 2FA for another ADMIN (security measure)
+        if (targetUser.role === 'ADMIN') {
+            return res.status(403).json({
+                message: 'Cannot reset 2FA for admin accounts. Contact system administrator.'
+            });
+        }
+
+        // Reset 2FA settings
+        targetUser.twoFactorSecret = undefined;
+        targetUser.twoFactorEnabled = false;
+        targetUser.twoFactorBackupCodes = [];
+        await targetUser.save();
+
+        // Log audit trail
+        await logAudit({
+            userId: adminUser.id,
+            userRole: 'ADMIN',
+            action: '2FA_RESET_BY_ADMIN',
+            resource: 'User',
+            resourceId: targetUser._id,
+            details: {
+                targetUserPhone: targetUser.phone,
+                targetUserRole: targetUser.role,
+                adminPhone: adminUser.phone,
+                reason: 'Admin reset - user locked out'
+            },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        await logSecurityEvent({
+            type: '2FA_RESET',
+            userId: String(targetUser._id),
+            ip: req.ip,
+            userAgent: req.headers['user-agent'],
+            path: req.originalUrl,
+            method: req.method,
+            message: '2FA reset by admin',
+            meta: {
+                adminId: String(adminUser.id),
+                targetPhone: targetUser.phone
+            }
+        });
+
+        return res.json({
+            message: '2FA has been reset successfully',
+            user: {
+                id: targetUser._id,
+                phone: targetUser.phone,
+                role: targetUser.role,
+                firstName: targetUser.firstName,
+                twoFactorEnabled: false
+            },
+            note: 'User will be required to set up 2FA again on next login'
+        });
+    } catch (error: any) {
+        console.error('Admin reset 2FA error:', error);
+        return res.status(500).json({ message: 'Failed to reset 2FA' });
+    }
+};

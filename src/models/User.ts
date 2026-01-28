@@ -36,6 +36,10 @@ export interface IUser extends Document {
     deactivatedBy?: Types.ObjectId;
     deletedAt?: Date;
     deletedBy?: Types.ObjectId;
+    // Two-Factor Authentication fields
+    twoFactorSecret?: string; // Encrypted TOTP secret
+    twoFactorEnabled: boolean; // Whether 2FA is active
+    twoFactorBackupCodes?: string[]; // Hashed backup codes (optional)
 }
 
 const UserSchema = new Schema<IUser>({
@@ -73,7 +77,11 @@ const UserSchema = new Schema<IUser>({
     deactivatedAt: { type: Date },
     deactivatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     deletedAt: { type: Date },
-    deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    // Two-Factor Authentication fields
+    twoFactorSecret: { type: String }, // Encrypted TOTP secret
+    twoFactorEnabled: { type: Boolean, default: false }, // Whether 2FA is active
+    twoFactorBackupCodes: [{ type: String }] // Hashed backup codes (optional)
 });
 
 // Performance indexes for role-based queries

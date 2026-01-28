@@ -198,14 +198,18 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
  */
 export const chapaWebhook = async (req: Request, res: Response) => {
     try {
-        const { tx_ref, status } = req.body;
+        // Chapa sends 'trx_ref' (with extra 'r'), not 'tx_ref'
+        const { trx_ref, tx_ref, status } = req.body;
+        const txRef = trx_ref || tx_ref; // Support both field names
 
-        if (!tx_ref) {
+        console.log('Webhook received:', { txRef, status, body: req.body });
+
+        if (!txRef) {
             return res.status(400).json({ message: 'Transaction reference missing' });
         }
 
         // Check if it's a booking payment
-        const bookingPayment = await Payment.findOne({ chapaReference: tx_ref });
+        const bookingPayment = await Payment.findOne({ chapaReference: txRef });
         if (bookingPayment) {
             // Skip if already processed
             if (bookingPayment.status === 'COMPLETED') {
@@ -213,7 +217,7 @@ export const chapaWebhook = async (req: Request, res: Response) => {
             }
 
             // Verify payment with Chapa API
-            const verification = await verifyPayment(tx_ref);
+            const verification = await verifyPayment(txRef);
 
             if (verification.data.status === 'success' && status === 'success') {
                 await processSuccessfulPayment(bookingPayment);
@@ -228,7 +232,7 @@ export const chapaWebhook = async (req: Request, res: Response) => {
         }
 
         // Check if it's a subscription payment
-        const subscriptionPayment = await SubscriptionPayment.findOne({ chapaReference: tx_ref });
+        const subscriptionPayment = await SubscriptionPayment.findOne({ chapaReference: txRef });
         if (subscriptionPayment) {
             // Skip if already processed
             if (subscriptionPayment.status === 'COMPLETED') {
@@ -236,7 +240,7 @@ export const chapaWebhook = async (req: Request, res: Response) => {
             }
 
             // Verify payment with Chapa API
-            const verification = await verifyPayment(tx_ref);
+            const verification = await verifyPayment(txRef);
 
             if (verification.data.status === 'success' && status === 'success') {
                 await processSuccessfulSubscriptionPayment(subscriptionPayment, verification);
@@ -273,20 +277,37 @@ export const checkPaymentStatus = async (req: AuthRequest, res: Response) => {
             return res.status(403).json({ message: 'Forbidden' });
         }
 
-        // If pending, try to verify with Chapa
+        // If pending, try to verify with Chapa (with timeout protection)
         if (payment.status === 'PENDING') {
             try {
                 const verification = await verifyPayment(payment.chapaReference);
                 if (verification.data.status === 'success') {
                     await processSuccessfulPayment(payment);
+                    // Reload payment after successful processing
+                    const updatedPayment = await Payment.findById(paymentId).populate('appointmentId');
+                    if (updatedPayment) {
+                        return res.json({
+                            status: updatedPayment.status,
+                            appointmentId: updatedPayment.appointmentId,
+                            totalAmount: updatedPayment.totalAmount,
+                            debtCleared: updatedPayment.debtAmount,
+                            bookingFeePaid: updatedPayment.bookingFee,
+                            completedAt: updatedPayment.completedAt,
+                            refundedAt: updatedPayment.refundedAt,
+                            refundReference: updatedPayment.refundReference
+                        });
+                    }
                 }
-            } catch (error) {
-                console.error('Payment verification error:', error);
+            } catch (error: any) {
+                console.error('Payment verification error:', error.message || error);
+                // Continue to return current payment status even if verification fails
             }
         }
 
-        // Reload payment after potential update
-        await payment.populate('appointmentId');
+        // Return current payment status
+        if (payment.appointmentId) {
+            await payment.populate('appointmentId');
+        }
 
         res.json({
             status: payment.status,

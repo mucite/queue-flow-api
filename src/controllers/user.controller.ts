@@ -196,7 +196,7 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
 
         const [users, total] = await Promise.all([
             User.find(query)
-                .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt')
+                .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt twoFactorEnabled')
                 .skip(skip)
                 .limit(limit)
                 .lean(),

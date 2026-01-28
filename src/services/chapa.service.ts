@@ -76,7 +76,8 @@ export const initializePayment = async (params: InitializePaymentParams): Promis
                 headers: {
                     Authorization: `Bearer ${CHAPA_SECRET_KEY}`,
                     'Content-Type': 'application/json'
-                }
+                },
+                timeout: 15000 // 15 second timeout
             }
         );
 
@@ -122,7 +123,8 @@ export const verifyPayment = async (txRef: string): Promise<ChapaVerifyResponse>
             {
                 headers: {
                     Authorization: `Bearer ${CHAPA_SECRET_KEY}`
-                }
+                },
+                timeout: 10000 // 10 second timeout
             }
         );
 
