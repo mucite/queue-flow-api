@@ -3,6 +3,8 @@ import { Schema, model, Document, Types } from 'mongoose';
 export type AuditAction =
     // Authentication
     | 'LOGIN' | 'LOGOUT' | 'REGISTER' | 'PASSWORD_CHANGE'
+    // FIN/VeriFayda Authentication
+    | 'FIN_LOGIN' | 'FIN_REGISTRATION_INITIATED' | 'FIN_REGISTRATION_COMPLETED' | 'FIN_AUTH_FAILED' | 'FIN_LINKED'
     // Service Management
     | 'SERVICE_CREATE' | 'SERVICE_UPDATE' | 'SERVICE_DELETE'
     // Appointment Management
