@@ -17,6 +17,7 @@ import publicRoutes from './routes/public.routes';
 import auditRoutes from './routes/audit.routes';
 import adminRoutes from './routes/admin.routes';
 import disputeRoutes from './routes/dispute.routes';
+import verifaydaRoutes from './routes/verifayda.routes';
 import errorHandler from "./middleware/errorHandler";
 import { createApiLimiter } from './middleware/rateLimit';
 import { performanceMonitor } from './middleware/performance';
@@ -70,6 +71,7 @@ app.use('/api/public', publicRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', disputeRoutes);
+app.use('/api/verifayda', verifaydaRoutes);
 app.use(errorHandler);
 
 export default app;

@@ -26,3 +26,12 @@ export const CHAPA_PUBLIC_KEY = process.env.CHAPA_PUBLIC_KEY || '';
 export const CHAPA_WEBHOOK_SECRET = process.env.CHAPA_WEBHOOK_SECRET || '';
 export const CHAPA_CALLBACK_URL = process.env.CHAPA_CALLBACK_URL || 'http://localhost:5000/api/webhooks/chapa';
 export const CHAPA_RETURN_URL = process.env.CHAPA_RETURN_URL || 'http://localhost:3000/payment-success';
+
+// VeriFayda/eSignet OIDC Configuration
+export const VERIFAYDA_CLIENT_ID = process.env.VERIFAYDA_CLIENT_ID || '';
+export const VERIFAYDA_AUTHORIZATION_ENDPOINT = process.env.VERIFAYDA_AUTHORIZATION_ENDPOINT || '';
+export const VERIFAYDA_TOKEN_ENDPOINT = process.env.VERIFAYDA_TOKEN_ENDPOINT || '';
+export const VERIFAYDA_USERINFO_ENDPOINT = process.env.VERIFAYDA_USERINFO_ENDPOINT || '';
+export const VERIFAYDA_REDIRECT_URI = process.env.VERIFAYDA_REDIRECT_URI || 'http://localhost:3000/fin-verify/callback';
+export const VERIFAYDA_CLIENT_ASSERTION_TYPE = process.env.VERIFAYDA_CLIENT_ASSERTION_TYPE || 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
+export const VERIFAYDA_PRIVATE_KEY_BASE64 = process.env.VERIFAYDA_PRIVATE_KEY_BASE64 || '';
