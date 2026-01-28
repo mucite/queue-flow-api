@@ -16,6 +16,7 @@ import {sendToUser} from '../utils/eventBus';
 import {sendQueueUpdate} from '../utils/publicQueueBus';
 import {logAudit} from '../utils/audit';
 import {refundPayment} from '../services/chapa.service';
+import {queueService} from '../services/queue.service';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -260,7 +261,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                     .skip((normalizedPage - 1) * normalizedLimit)
                     .limit(normalizedLimit)
                     .populate('serviceId')
-                    .populate('userId', 'firstName fatherName grandfatherName phone fin'),
+                    .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture'),
                 Appointment.countDocuments(query)
             ]);
             return res.json({
@@ -274,7 +275,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         const list = await Appointment.find(query)
             .sort({ appointmentDate: 1 })
             .populate('serviceId')
-            .populate('userId', 'firstName fatherName grandfatherName phone fin');
+            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture');
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -316,7 +317,7 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
 
         const list = await Appointment.find(query)
             .populate('serviceId')
-            .populate('userId', 'firstName fatherName grandfatherName phone fin');
+            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture');
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -366,127 +367,124 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
 };
 
 export const serveAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
-    const appointmentTime = new Date(appointment.appointmentDate).getTime();
-    if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
-        return res.status(400).json({ message: 'Cannot serve before scheduled time' });
-    }
-    const staff = await User.findById(req.user.id).select('assignedDeskNumber');
-    const updates: Record<string, any> = { status: 'SERVING' };
-    if (staff?.assignedDeskNumber) {
-        updates.assignedDeskNumber = staff.assignedDeskNumber;
-    }
-    const updated = await Appointment.findByIdAndUpdate(req.params.id, updates, { new:true });
-    if (updated?.serviceId) {
-        sendQueueUpdate(String(updated.serviceId));
-    }
+    try {
+        // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        if (!hasAccess) {
+            return res.status(403).json({ message: 'You do not have access to this appointment' });
+        }
 
-    await logAudit({
-        userId: req.user.id,
-        userRole: req.user.role,
-        action: 'APPOINTMENT_SERVE',
-        resource: 'Appointment',
-        resourceId: updated?._id,
-        details: { deskNumber: staff?.assignedDeskNumber },
-        ip: req.ip,
-        userAgent: req.headers['user-agent']
-    });
+        // Get staff desk number
+        const staff = await User.findById(req.user.id).select('assignedDeskNumber');
 
-    res.json(updated);
+        // Use service layer for business logic
+        const updated = await queueService.serveAppointment(
+            req.params.id,
+            req.user.id,
+            staff?.assignedDeskNumber
+        );
+
+        // Log audit trail
+        await logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'APPOINTMENT_SERVE',
+            resource: 'Appointment',
+            resourceId: updated._id,
+            details: { deskNumber: staff?.assignedDeskNumber },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
+
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
+    }
 };
 
 export const requeueAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
-    if (!['WAITING', 'SERVING'].includes(appointment.status)) {
-        return res.status(400).json({ message: 'Appointment cannot be requeued' });
+    try {
+        // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        if (!hasAccess) {
+            return res.status(403).json({ message: 'You do not have access to this appointment' });
+        }
+
+        // Use service layer for business logic
+        const updated = await queueService.requeueAppointment(req.params.id);
+
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
     }
-    appointment.status = 'WAITING';
-    appointment.assignedDeskNumber = undefined;
-    await appointment.save();
-    sendQueueUpdate(String(appointment.serviceId));
-    res.json(appointment);
 };
 
 export const completeAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
+    try {
+        // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        if (!hasAccess) {
+            return res.status(403).json({ message: 'You do not have access to this appointment' });
+        }
 
-    // Booking fee already charged upfront, no refund needed
+        // Use service layer for business logic
+        const updated = await queueService.completeAppointment(req.params.id);
 
-    appointment.status = 'COMPLETED';
-    await appointment.save();
-    sendQueueUpdate(String(appointment.serviceId));
+        // Log audit trail
+        await logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'APPOINTMENT_COMPLETE',
+            resource: 'Appointment',
+            resourceId: updated._id,
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
 
-    await logAudit({
-        userId: req.user.id,
-        userRole: req.user.role,
-        action: 'APPOINTMENT_COMPLETE',
-        resource: 'Appointment',
-        resourceId: appointment._id,
-        ip: req.ip,
-        userAgent: req.headers['user-agent']
-    });
-
-    res.json(appointment);
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
+    }
 };
 
 export const missAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
+    try {
+        // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        if (!hasAccess) {
+            return res.status(403).json({ message: 'You do not have access to this appointment' });
+        }
 
+        // Use service layer for business logic (includes transaction, debt, notifications)
+        const updated = await queueService.missAppointment(req.params.id);
 
-    // Add no-show debt directly to user
-    await User.findByIdAndUpdate(appointment.userId, {
-        $inc: { walletDebt: NO_SHOW_FEE }
-    });
+        // Log audit trail
+        await logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'APPOINTMENT_MISS',
+            resource: 'Appointment',
+            resourceId: updated._id,
+            details: { debtAdded: NO_SHOW_FEE },
+            ip: req.ip,
+            userAgent: req.headers['user-agent']
+        });
 
-    // Create debt transaction
-    await WalletTransaction.create({
-        userId: appointment.userId,
-        appointmentId: appointment._id,
-        type: 'DEBT',
-        reason: 'NO_SHOW_PENALTY',
-        amount: NO_SHOW_FEE,
-        debtAmount: NO_SHOW_FEE
-    });
-
-    // Calculate shares for provider payout
-    const { platformShare, providerShare } = applyNoShowSplit(NO_SHOW_FEE);
-    appointment.penaltyType = 'NO_SHOW';
-    appointment.platformShare = platformShare;
-    appointment.providerShare = providerShare;
-    appointment.status = 'MISSED';
-    await appointment.save();
-
-    sendQueueUpdate(String(appointment.serviceId));
-
-    // Notify user of debt added
-    sendToUser(String(appointment.userId), 'debt-added', {
-        appointmentId: appointment._id,
-        amount: NO_SHOW_FEE,
-        reason: 'No-show penalty'
-    });
-
-    await logAudit({
-        userId: req.user.id,
-        userRole: req.user.role,
-        action: 'APPOINTMENT_MISS',
-        resource: 'Appointment',
-        resourceId: appointment._id,
-        details: { debtAdded: NO_SHOW_FEE },
-        ip: req.ip,
-        userAgent: req.headers['user-agent']
-    });
-
-    res.json(appointment);
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
+    }
 };
 
 export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     const appointment = await Appointment.findById(req.params.id);
     if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
 
+    // Validate timing - cannot release before appointment time
+    const appointmentTime = new Date(appointment.appointmentDate).getTime();
+    if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
+        return res.status(400).json({ message: 'Cannot release appointment before appointment time' });
+    }
 
     // Staff release - no penalty added
     appointment.status = 'CANCELLED';

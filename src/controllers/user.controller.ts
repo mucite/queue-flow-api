@@ -15,9 +15,33 @@ interface AuthRequest extends ExpressRequest {
 export const getMe = async (req: AuthRequest, res: Response) => {
     try {
         const user = await User.findById(req.user?.id)
-            .select('firstName fatherName role assignedServiceId assignedServiceIds assignedSubCity assignedWoreda assignedDeskNumber staffRoleTitle')
+            .select('firstName fatherName grandfatherName role assignedServiceId assignedServiceIds assignedSubCity assignedWoreda assignedDeskNumber staffRoleTitle profilePicture phone email fin')
             .populate('assignedServiceId', 'name subCity woreda publicSlug')
             .populate('assignedServiceIds', 'name subCity woreda publicSlug');
+        if (!user) return res.status(404).json({ message: 'User not found' });
+        res.json(user);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const updateMyProfile = async (req: AuthRequest, res: Response) => {
+    try {
+        const { firstName, fatherName, grandfatherName, email } = req.body;
+
+        const updateData: any = {};
+        if (firstName) updateData.firstName = firstName;
+        if (fatherName) updateData.fatherName = fatherName;
+        if (grandfatherName) updateData.grandfatherName = grandfatherName;
+        if (email) updateData.email = email;
+        // Note: profilePicture is set at registration only and cannot be updated by users
+
+        const user = await User.findByIdAndUpdate(
+            req.user?.id,
+            updateData,
+            { new: true }
+        ).select('firstName fatherName grandfatherName email profilePicture phone fin');
+
         if (!user) return res.status(404).json({ message: 'User not found' });
         res.json(user);
     } catch (error: any) {

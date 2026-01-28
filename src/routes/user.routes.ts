@@ -6,6 +6,7 @@ import {
     listProviderRequests,
     approveProviderService,
     getMe,
+    updateMyProfile,
     listUsers,
     deactivateUser,
     activateUser,
@@ -19,6 +20,7 @@ import {
 const router = Router();
 
 router.get('/me', auth, getMe);
+router.patch('/me/profile', auth, updateMyProfile);
 router.patch('/:id/assign-provider', auth, role('ADMIN'), assignProvider);
 router.get('/providers/requests', auth, role('ADMIN'), listProviderRequests);
 router.patch('/providers/services/:id/approve', auth, role('ADMIN'), approveProviderService);

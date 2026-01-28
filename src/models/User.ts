@@ -8,6 +8,7 @@ export interface IUser extends Document {
     email?: string;
     fin?: string; // Fayda ID
     password: string;
+    profilePicture?: string;
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
     walletDebt: number;
     assignedServiceId?: Types.ObjectId;
@@ -45,6 +46,7 @@ const UserSchema = new Schema<IUser>({
     email: { type: String },
     fin: { type: String, unique: true, sparse: true },
     password: { type: String, required: true },
+    profilePicture: { type: String },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
     walletDebt: { type: Number, default: 0 },
     assignedServiceId: { type: Schema.Types.ObjectId, ref: 'Service' },
