@@ -158,20 +158,28 @@ export const verifyPayment = async (txRef: string): Promise<ChapaVerifyResponse>
 
 /**
  * Refund a payment with Chapa
+ * @param txRef - Transaction reference from Chapa
+ * @param amount - Amount to refund (optional, full refund if omitted)
+ * @param reason - Reason for refund (optional)
  */
-export const refundPayment = async (txRef: string, amount: number, reason?: string): Promise<ChapaRefundResponse> => {
+export const refundPayment = async (txRef: string, amount?: number, reason?: string): Promise<ChapaRefundResponse> => {
     try {
+        // Build form-encoded body
+        const formData = new URLSearchParams();
+        if (reason) {
+            formData.append('reason', reason);
+        }
+        if (amount !== undefined) {
+            formData.append('amount', amount.toString());
+        }
+
         const response = await axios.post<ChapaRefundResponse>(
-            `${CHAPA_BASE_URL}/transaction/refund`,
-            {
-                tx_ref: txRef,
-                amount: amount,
-                reason: reason || 'Early cancellation refund'
-            },
+            `${CHAPA_BASE_URL}/refund/${txRef}`,
+            formData.toString(),
             {
                 headers: {
                     Authorization: `Bearer ${CHAPA_SECRET_KEY}`,
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/x-www-form-urlencoded'
                 }
             }
         );

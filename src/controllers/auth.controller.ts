@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import User, { IUser } from '../models/User';
 import Service from '../models/Service';
 import { logSecurityEvent } from '../utils/security';
-import { logAudit } from '../utils/audit';
+import { logAudit, getClientIp } from '../utils/audit';
 
 const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
 
@@ -80,7 +80,7 @@ export const register = async (req: Request, res: Response) => {
             resource: 'User',
             resourceId: user._id,
             details: { phone: normalizedPhone, firstName, fatherName },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -167,7 +167,7 @@ export const login = async (req: Request, res: Response) => {
             resource: 'User',
             resourceId: user._id,
             details: { phone: normalizedPhone, role: user.role },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -243,7 +243,7 @@ export const registerStaff = async (req: Request, res: Response) => {
             resource: 'User',
             resourceId: user._id,
             details: { phone: normalizedPhone, firstName, serviceIds: requestedServiceIds },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -267,7 +267,7 @@ export const logout = async (req: Request, res: Response) => {
             action: 'LOGOUT',
             resource: 'User',
             resourceId: user.id,
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
     }

@@ -14,7 +14,7 @@ import {
 } from '../config/env';
 import {sendToUser} from '../utils/eventBus';
 import {sendQueueUpdate} from '../utils/publicQueueBus';
-import {logAudit} from '../utils/audit';
+import {logAudit, getClientIp} from '../utils/audit';
 import {refundPayment} from '../services/chapa.service';
 import {queueService} from '../services/queue.service';
 
@@ -107,9 +107,16 @@ const loadProviderScope = async (userId: string) => {
     };
 };
 
-// @deprecated - reserveSlot and releaseSlotIfNeeded removed.
-// Capacity checking now happens in payment.controller.ts before payment initialization.
-// We count Appointment documents directly instead of maintaining a separate AppointmentSlot collection.
+const getUserAgent = (req: Request) => {
+    const value = req.headers['user-agent'];
+    return typeof value === 'string' ? value : Array.isArray(value) ? value[0] : undefined;
+};
+
+const getParamAsString = (value: string | string[] | undefined) => {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) return value[0];
+    return undefined;
+};
 
 const applyNoShowSplit = (totalFee: number) => {
     const platformShare = Math.max(0, Math.min(totalFee, PLATFORM_NO_SHOW_SHARE));
@@ -188,8 +195,6 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         return res.status(400).json({ message: 'Selected time is outside service hours' });
     }
 
-    // @deprecated - This endpoint is deprecated in favor of POST /payments/initialize-payment
-    // which handles payment via Chapa before creating the appointment.
     return res.status(410).json({
         error: 'ENDPOINT_DEPRECATED',
         message: 'This endpoint is deprecated. Please use POST /payments/initialize-payment to book appointments.',
@@ -368,8 +373,12 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
 
 export const serveAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        const appointmentId = getParamAsString(req.params.id);
+        if (!appointmentId) {
+            return res.status(400).json({ message: 'Appointment ID is required' });
+        }
+         // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
         if (!hasAccess) {
             return res.status(403).json({ message: 'You do not have access to this appointment' });
         }
@@ -379,10 +388,10 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
 
         // Use service layer for business logic
         const updated = await queueService.serveAppointment(
-            req.params.id,
-            req.user.id,
-            staff?.assignedDeskNumber
-        );
+            appointmentId,
+             req.user.id,
+             staff?.assignedDeskNumber
+         );
 
         // Log audit trail
         await logAudit({
@@ -392,8 +401,8 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
             resource: 'Appointment',
             resourceId: updated._id,
             details: { deskNumber: staff?.assignedDeskNumber },
-            ip: req.ip,
-            userAgent: req.headers['user-agent']
+            ip: getClientIp(req),
+            userAgent: getUserAgent(req)
         });
 
         res.json(updated);
@@ -404,14 +413,18 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
 
 export const requeueAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        const appointmentId = getParamAsString(req.params.id);
+        if (!appointmentId) {
+            return res.status(400).json({ message: 'Appointment ID is required' });
+        }
+         // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
         if (!hasAccess) {
             return res.status(403).json({ message: 'You do not have access to this appointment' });
         }
 
         // Use service layer for business logic
-        const updated = await queueService.requeueAppointment(req.params.id);
+        const updated = await queueService.requeueAppointment(appointmentId);
 
         res.json(updated);
     } catch (error: any) {
@@ -421,14 +434,18 @@ export const requeueAppointment = async (req: AuthRequest, res: Response) => {
 
 export const completeAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        const appointmentId = getParamAsString(req.params.id);
+        if (!appointmentId) {
+            return res.status(400).json({ message: 'Appointment ID is required' });
+        }
+         // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
         if (!hasAccess) {
             return res.status(403).json({ message: 'You do not have access to this appointment' });
         }
 
         // Use service layer for business logic
-        const updated = await queueService.completeAppointment(req.params.id);
+        const updated = await queueService.completeAppointment(appointmentId);
 
         // Log audit trail
         await logAudit({
@@ -437,8 +454,8 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
             action: 'APPOINTMENT_COMPLETE',
             resource: 'Appointment',
             resourceId: updated._id,
-            ip: req.ip,
-            userAgent: req.headers['user-agent']
+            ip: getClientIp(req),
+            userAgent: getUserAgent(req)
         });
 
         res.json(updated);
@@ -449,14 +466,18 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
 
 export const missAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, req.params.id);
+        const appointmentId = getParamAsString(req.params.id);
+        if (!appointmentId) {
+            return res.status(400).json({ message: 'Appointment ID is required' });
+        }
+         // Validate staff access
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
         if (!hasAccess) {
             return res.status(403).json({ message: 'You do not have access to this appointment' });
         }
 
         // Use service layer for business logic (includes transaction, debt, notifications)
-        const updated = await queueService.missAppointment(req.params.id);
+        const updated = await queueService.missAppointment(appointmentId);
 
         // Log audit trail
         await logAudit({
@@ -466,8 +487,8 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
             resource: 'Appointment',
             resourceId: updated._id,
             details: { debtAdded: NO_SHOW_FEE },
-            ip: req.ip,
-            userAgent: req.headers['user-agent']
+            ip: getClientIp(req),
+            userAgent: getUserAgent(req)
         });
 
         res.json(updated);
@@ -477,7 +498,12 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
 };
 
 export const releaseAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id);
+    const appointmentId = getParamAsString(req.params.id);
+    if (!appointmentId) {
+        return res.status(400).json({ message: 'Appointment ID is required' });
+    }
+
+    const appointment = await Appointment.findById(appointmentId);
     if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
 
     // Validate timing - cannot release before appointment time
@@ -502,8 +528,8 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
         resource: 'Appointment',
         resourceId: appointment._id,
         details: { reason: appointment.cancellationReason, noPenalty: true, releasedByStaff: true },
-        ip: req.ip,
-        userAgent: req.headers['user-agent']
+        ip: getClientIp(req),
+        userAgent: getUserAgent(req)
     });
 
     sendToUser(String(appointment.userId), 'appointment-released', {
@@ -518,7 +544,12 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
 };
 
 export const cancelAppointment = async (req: AuthRequest, res: Response) => {
-    const appointment = await Appointment.findById(req.params.id);
+    const appointmentId = getParamAsString(req.params.id);
+    if (!appointmentId) {
+        return res.status(400).json({ message: 'Appointment ID is required' });
+    }
+
+    const appointment = await Appointment.findById(appointmentId);
     if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
     if (appointment.userId.toString() !== req.user.id) {
         return res.status(403).json({ message: 'Forbidden' });
@@ -634,8 +665,8 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         resource: 'Appointment',
         resourceId: appointment._id,
         details: { isLastMinute, feeCharged: isLastMinute ? LAST_MINUTE_CANCEL_FEE : 0, refunded: !isLastMinute },
-        ip: req.ip,
-        userAgent: req.headers['user-agent']
+        ip: getClientIp(req),
+        userAgent: getUserAgent(req)
     });
 
     res.json({
@@ -644,3 +675,5 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         refunded: !isLastMinute ? (appointment.bookingFee || 0) : 0
     });
 };
+
+

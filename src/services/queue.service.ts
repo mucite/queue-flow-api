@@ -1,9 +1,8 @@
 import mongoose from 'mongoose';
 import Appointment from '../models/Appointment';
-import Service from '../models/Service';
 import User from '../models/User';
 import WalletTransaction from '../models/WalletTransaction';
-import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE } from '../config/env';
+import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE } from '../config/env';
 import { sendToUser } from '../utils/eventBus';
 import { sendQueueUpdate } from '../utils/publicQueueBus';
 
@@ -48,48 +47,6 @@ export class QueueService {
             this.useTransactions = false;
             return null;
         }
-    }
-
-    /**
-     * Generate next queue number atomically using MongoDB's findOneAndUpdate
-     * This prevents race conditions when multiple bookings happen simultaneously
-     */
-    async generateQueueNumber(serviceId: string, appointmentDate: string): Promise<number> {
-        const dateStr = appointmentDate.split('T')[0];
-
-        // Find the highest queue number for this service+date combo
-        const lastAppointment = await Appointment.findOne({
-            serviceId,
-            appointmentDate: {
-                $gte: `${dateStr}T00:00:00.000Z`,
-                $lt: `${dateStr}T23:59:59.999Z`
-            }
-        })
-        .sort({ queueNumber: -1 })
-        .select('queueNumber')
-        .lean();
-
-        return (lastAppointment?.queueNumber || 0) + 1;
-    }
-
-    /**
-     * Check if a time slot is available with proper locking
-     * Uses MongoDB atomic operations to prevent double-booking
-     */
-    async isSlotAvailable(serviceId: string, appointmentDate: string): Promise<boolean> {
-        const service = await Service.findById(serviceId).select('desks');
-        if (!service) return false;
-
-        const maxDesks = service.desks || 1;
-
-        // Count confirmed bookings at this exact time
-        const confirmedCount = await Appointment.countDocuments({
-            serviceId,
-            appointmentDate,
-            status: { $in: ['WAITING', 'SERVING'] }
-        });
-
-        return confirmedCount < maxDesks;
     }
 
     /**
@@ -342,56 +299,6 @@ export class QueueService {
     }
 
     /**
-     * Get next appointment in queue for a service
-     * Used for auto-next functionality
-     */
-    async getNextInQueue(serviceId: string, dateStr: string): Promise<any | null> {
-        return Appointment.findOne({
-            serviceId,
-            status: 'WAITING',
-            appointmentDate: {
-                $gte: `${dateStr}T00:00:00.000Z`,
-                $lt: `${dateStr}T23:59:59.999Z`
-            }
-        })
-        .sort({ queueNumber: 1 })
-        .populate('userId', 'firstName fatherName grandfatherName phone fin')
-        .lean();
-    }
-
-    /**
-     * Get queue statistics for a service
-     * Returns counts by status for monitoring
-     */
-    async getQueueStats(serviceId: string, dateStr: string): Promise<{
-        total: number;
-        waiting: number;
-        serving: number;
-        completed: number;
-        missed: number;
-        cancelled: number;
-    }> {
-        const query = {
-            serviceId,
-            appointmentDate: {
-                $gte: `${dateStr}T00:00:00.000Z`,
-                $lt: `${dateStr}T23:59:59.999Z`
-            }
-        };
-
-        const [total, waiting, serving, completed, missed, cancelled] = await Promise.all([
-            Appointment.countDocuments(query),
-            Appointment.countDocuments({ ...query, status: 'WAITING' }),
-            Appointment.countDocuments({ ...query, status: 'SERVING' }),
-            Appointment.countDocuments({ ...query, status: 'COMPLETED' }),
-            Appointment.countDocuments({ ...query, status: 'MISSED' }),
-            Appointment.countDocuments({ ...query, status: 'CANCELLED' })
-        ]);
-
-        return { total, waiting, serving, completed, missed, cancelled };
-    }
-
-    /**
      * Validate if staff can access this appointment
      * Checks service assignment and location scope
      */
@@ -420,11 +327,7 @@ export class QueueService {
             return false;
         }
 
-        if (staff.assignedWoreda && String(staff.assignedWoreda) !== String(appointment.woreda)) {
-            return false;
-        }
-
-        return true;
+        return !(staff.assignedWoreda && String(staff.assignedWoreda) !== String(appointment.woreda));
     }
 }
 

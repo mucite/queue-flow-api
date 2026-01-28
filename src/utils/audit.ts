@@ -39,6 +39,17 @@ export const logAudit = async (params: AuditParams): Promise<void> => {
     }
 };
 
+export const getClientIp = (req: Request): string | undefined => {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
+        return forwarded.split(',')[0].trim();
+    }
+    if (Array.isArray(forwarded) && forwarded.length > 0) {
+        return forwarded[0];
+    }
+    return req.ip || req.socket?.remoteAddress || undefined;
+};
+
 /**
  * Log an audit event from an Express request
  */
@@ -64,7 +75,7 @@ export const logAuditFromRequest = async (
         details: options?.details,
         status: options?.status,
         errorMessage: options?.errorMessage,
-        ip: req.ip,
+        ip: getClientIp(req),
         userAgent: req.headers['user-agent']
     });
 };
