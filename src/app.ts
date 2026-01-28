@@ -21,25 +21,18 @@ import verifaydaRoutes from './routes/verifayda.routes';
 import errorHandler from "./middleware/errorHandler";
 import { createApiLimiter } from './middleware/rateLimit';
 import { performanceMonitor } from './middleware/performance';
+import maintenanceMode, { healthCheck } from './middleware/maintenance';
 
 const app = express();
 const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
 app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 
-// Health check endpoint (no rate limiting for monitoring)
-app.get('/health', (req, res) => {
-    const health = {
-        status: 'ok',
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-        mongodb: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
-        memory: process.memoryUsage(),
-        environment: process.env.NODE_ENV || 'development',
-    };
-    const httpCode = health.mongodb === 'connected' ? 200 : 503;
-    res.status(httpCode).json(health);
-});
+// Health check endpoint (no rate limiting, no maintenance mode)
+app.get('/health', healthCheck);
+
+// Status endpoint (for maintenance mode info)
+app.get('/api/status', healthCheck);
 
 // Readiness probe (for k8s/docker)
 app.get('/ready', (req, res) => {
@@ -49,6 +42,9 @@ app.get('/ready', (req, res) => {
         res.status(503).json({ status: 'not ready' });
     }
 });
+
+// Maintenance mode - must be before routes
+app.use('/api', maintenanceMode);
 
 app.use('/api', createApiLimiter());
 
