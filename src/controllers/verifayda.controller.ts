@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { exchangeCodeForToken, fetchUserInfo } from '../services/verifayda.service';
 import User from '../models/User';
-import { logAudit } from '../utils/audit';
+import { logAudit, getClientIp } from '../utils/audit';
 import { JWT_SECRET } from '../config/env';
 
 interface AuthRequest extends Request {
@@ -66,7 +66,7 @@ export const handleFINAuth = async (req: Request, res: Response) => {
                     fin: userInfo.sub,
                     method: 'VERIFAYDA_OIDC'
                 },
-                ipAddress: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.get('user-agent')
             });
 
@@ -104,7 +104,7 @@ export const handleFINAuth = async (req: Request, res: Response) => {
                     fin: userInfo.sub,
                     method: 'VERIFAYDA_OIDC'
                 },
-                ipAddress: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.get('user-agent')
             });
 
@@ -137,7 +137,7 @@ export const handleFINAuth = async (req: Request, res: Response) => {
             details: {
                 error: error.message
             },
-            ipAddress: req.ip,
+            ip: getClientIp(req),
             userAgent: req.get('user-agent')
         });
 
@@ -205,7 +205,7 @@ export const completeRegistration = async (req: Request, res: Response) => {
                 fin: newUser.fin,
                 method: 'VERIFAYDA_OIDC'
             },
-            ipAddress: req.ip,
+            ip: getClientIp(req),
             userAgent: req.get('user-agent')
         });
 
@@ -278,7 +278,7 @@ export const linkFINToAccount = async (req: AuthRequest, res: Response) => {
                 fin: userInfo.sub,
                 method: 'VERIFAYDA_OIDC'
             },
-            ipAddress: req.ip,
+            ip: getClientIp(req),
             userAgent: req.get('user-agent')
         });
 
