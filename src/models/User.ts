@@ -22,8 +22,10 @@ export interface IUser extends Document {
     payoutMethod?: 'BANK' | 'MOBILE';
     payoutAccountName?: string;
     payoutAccountNumber?: string;
+    payoutBankName?: string;
     payoutMobileName?: string;
     payoutMobilePhone?: string;
+    payoutMobileProvider?: string;
     businessName?: string;
     licenseNumber?: string;
     address?: string;
@@ -64,8 +66,10 @@ const UserSchema = new Schema<IUser>({
     payoutMethod: { type: String, enum: ['BANK', 'MOBILE'] },
     payoutAccountName: { type: String },
     payoutAccountNumber: { type: String },
+    payoutBankName: { type: String },
     payoutMobileName: { type: String },
     payoutMobilePhone: { type: String },
+    payoutMobileProvider: { type: String },
     businessName: { type: String },
     licenseNumber: { type: String, unique: true, sparse: true },
     address: { type: String },

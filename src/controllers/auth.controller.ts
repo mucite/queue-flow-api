@@ -147,7 +147,16 @@ export const login = async (req: Request, res: Response) => {
                 return res.status(400).json({ message: 'Invalid role' });
             }
             if (user.role !== normalizedRole) {
-                return res.status(400).json({ message: 'Incorrect account role' });
+                // Provide specific message based on role mismatch
+                let message = 'Wrong account type. ';
+                if (normalizedRole === 'CUSTOMER' && user.role !== 'CUSTOMER') {
+                    message += 'Use business login instead.';
+                } else if (normalizedRole !== 'CUSTOMER' && user.role === 'CUSTOMER') {
+                    message += 'Use customer login instead.';
+                } else {
+                    message += 'Please use the correct login page.';
+                }
+                return res.status(400).json({ message });
             }
         }
 

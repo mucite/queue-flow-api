@@ -56,7 +56,7 @@ const normalizeEthiopianPhone = (value: unknown) => {
 
 export const registerProvider = async (req: Request, res: Response) => {
     try {
-        const { firstName, fatherName, grandfatherName, phone, email, password, businessName, licenseNumber, address, buildingName, subCity, woreda, serviceList, deskCount, slotInterval, payoutMethod, payoutAccountName, payoutAccountNumber, payoutMobileName, payoutMobilePhone } = req.body;
+        const { firstName, fatherName, grandfatherName, phone, email, password, businessName, licenseNumber, address, buildingName, subCity, woreda, serviceList, deskCount, slotInterval, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider } = req.body;
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
         if (!licenseNumber || !/^\d{10}$/.test(String(licenseNumber))) {
@@ -108,8 +108,10 @@ export const registerProvider = async (req: Request, res: Response) => {
             payoutMethod,
             payoutAccountName,
             payoutAccountNumber,
+            payoutBankName,
             payoutMobileName,
-            payoutMobilePhone
+            payoutMobilePhone,
+            payoutMobileProvider
         });
 
         const services = String(serviceList || '')
@@ -207,7 +209,7 @@ export const getMySubscriptions = async (req: AuthRequest, res: Response) => {
 
 export const getMyProfile = async (req: AuthRequest, res: Response) => {
     try {
-        const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutMobileName payoutMobilePhone');
+        const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider');
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
         }
@@ -219,7 +221,7 @@ export const getMyProfile = async (req: AuthRequest, res: Response) => {
 
 export const updateMyProfile = async (req: AuthRequest, res: Response) => {
     try {
-        const { subCity, woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutMobileName, payoutMobilePhone } = req.body;
+        const { subCity, woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider } = req.body;
         if (!subCity || !woreda) {
             return res.status(400).json({ message: 'Subcity and woreda are required' });
         }
@@ -238,9 +240,9 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
         }
         const provider = await User.findByIdAndUpdate(
             req.user.id,
-            { providerSubCity: subCity, providerWoreda: woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutMobileName, payoutMobilePhone },
+            { providerSubCity: subCity, providerWoreda: woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider },
             { new: true }
-        ).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutMobileName payoutMobilePhone');
+        ).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider');
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
         }
