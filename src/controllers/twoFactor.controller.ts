@@ -50,7 +50,7 @@ export const adminLogin = async (req: Request, res: Response) => {
         if (!user || user.deletedAt) {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
@@ -71,7 +71,7 @@ export const adminLogin = async (req: Request, res: Response) => {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
                 userId: String(user._id),
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
@@ -254,7 +254,7 @@ export const verify2FASetup = async (req: Request, res: Response) => {
             await logSecurityEvent({
                 type: '2FA_SETUP_FAILED',
                 userId: String(user._id),
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
@@ -361,7 +361,7 @@ export const verifyTOTP = async (req: Request, res: Response) => {
             await logSecurityEvent({
                 type: '2FA_LOGIN_FAILED',
                 userId: String(user._id),
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
@@ -450,7 +450,7 @@ export const useBackupCode = async (req: Request, res: Response) => {
             await logSecurityEvent({
                 type: 'BACKUP_CODE_FAILED',
                 userId: String(user._id),
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
@@ -562,7 +562,7 @@ export const adminReset2FA = async (req: Request, res: Response) => {
         await logSecurityEvent({
             type: '2FA_RESET',
             userId: String(targetUser._id),
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent'],
             path: req.originalUrl,
             method: req.method,

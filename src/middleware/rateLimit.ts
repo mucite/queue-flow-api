@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { logSecurityEvent } from '../utils/security';
+import { getClientIp } from '../utils/audit';
 
 type RateLimitOptions = {
     windowMs: number;
@@ -79,7 +80,7 @@ export const createLoginLimiter = () => createRateLimiter({
     onLimit: req => {
         void logSecurityEvent({
             type: 'LOGIN_RATE_LIMIT',
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent'],
             path: req.originalUrl,
             method: req.method,
@@ -97,7 +98,7 @@ export const createApiLimiter = () => createRateLimiter({
     onLimit: req => {
         void logSecurityEvent({
             type: 'API_RATE_LIMIT',
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent'],
             path: req.originalUrl,
             method: req.method,

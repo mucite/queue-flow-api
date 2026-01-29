@@ -24,6 +24,10 @@ import { performanceMonitor } from './middleware/performance';
 import maintenanceMode, { healthCheck } from './middleware/maintenance';
 
 const app = express();
+
+// Trust proxy to get real IP addresses (for nginx, load balancers, etc.)
+app.set('trust proxy', true);
+
 const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
 app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '10mb' }));

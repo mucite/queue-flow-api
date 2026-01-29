@@ -8,7 +8,7 @@ import BookingFeeRequest from '../models/BookingFeeRequest';
 import WalletTransaction from '../models/WalletTransaction';
 import { sendToRole, sendToUser } from '../utils/eventBus';
 import { sendQueueUpdate } from '../utils/publicQueueBus';
-import { logAudit } from '../utils/audit';
+import { logAudit, getClientIp } from '../utils/audit';
 
 const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
 
@@ -163,7 +163,7 @@ export const registerProvider = async (req: Request, res: Response) => {
             resource: 'User',
             resourceId: provider._id,
             details: { businessName, serviceCount: created.length, phone: normalizedPhone },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -321,7 +321,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             resource: 'Service',
             resourceId: service._id,
             details: { name, subCity: service.subCity, woreda: service.woreda },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -389,7 +389,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
             resource: 'Service',
             resourceId: service._id,
             details: { name: service.name, changes: { name, subCity, woreda, deskCount, slotInterval } },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -515,7 +515,7 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
             resource: 'Service',
             resourceId: service._id,
             details: { name: service.name, subCity: service.subCity, woreda: service.woreda },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -636,7 +636,7 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
             resource: 'User',
             resourceId: user._id,
             details: { staffName: `${firstName} ${fatherName}`, phone, serviceIds: requestedServiceIds },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -677,7 +677,7 @@ export const deleteProviderStaff = async (req: AuthRequest, res: Response) => {
             resource: 'User',
             resourceId: staff._id,
             details: { staffName: `${staff.firstName} ${staff.fatherName}`, phone: staff.phone },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
@@ -773,7 +773,7 @@ export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
                 staffName: `${staff.firstName} ${staff.fatherName}`,
                 changes: { firstName, fatherName, phone, serviceIds: requestedServiceIds, deskNumber }
             },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 

@@ -6,7 +6,7 @@ import User from '../models/User';
 import WalletTransaction from '../models/WalletTransaction';
 import { refundPayment } from '../services/chapa.service';
 import { sendToUser } from '../utils/eventBus';
-import { logAudit } from '../utils/audit';
+import { logAudit, getClientIp } from '../utils/audit';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -59,7 +59,7 @@ export const createDispute = async (req: AuthRequest, res: Response) => {
             resource: 'Dispute',
             resourceId: dispute._id,
             details: { appointmentId, type, reason },
-            ip: req.ip,
+            ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 

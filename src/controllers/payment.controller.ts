@@ -10,7 +10,7 @@ import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescripti
 import { DEFAULT_BOOKING_FEE } from '../config/env';
 import { sendToUser } from '../utils/eventBus';
 import { sendQueueUpdate } from '../utils/publicQueueBus';
-import { logAudit } from '../utils/audit';
+import { logAudit, getClientIp } from '../utils/audit';
 import { invalidateProviderStatus } from '../utils/providerStatusCache';
 
 interface AuthRequest extends Request {
@@ -156,7 +156,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
                     bookingFee,
                     serviceId
                 },
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent']
         });
 

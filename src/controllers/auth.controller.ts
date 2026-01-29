@@ -112,7 +112,7 @@ export const login = async (req: Request, res: Response) => {
         if (!user || user.deletedAt) {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,
@@ -131,7 +131,7 @@ export const login = async (req: Request, res: Response) => {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
                 userId: String(user._id),
-                ip: req.ip,
+                ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
                 path: req.originalUrl,
                 method: req.method,

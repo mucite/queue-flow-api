@@ -40,14 +40,34 @@ export const logAudit = async (params: AuditParams): Promise<void> => {
 };
 
 export const getClientIp = (req: Request): string | undefined => {
+    // Try x-forwarded-for header first (for proxies/load balancers)
     const forwarded = req.headers['x-forwarded-for'];
     if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
-        return forwarded.split(',')[0].trim();
+        const ip = forwarded.split(',')[0].trim();
+        return normalizeIp(ip);
     }
     if (Array.isArray(forwarded) && forwarded.length > 0) {
-        return forwarded[0];
+        return normalizeIp(forwarded[0]);
     }
-    return req.ip || req.socket?.remoteAddress || undefined;
+
+    // Fall back to req.ip or socket address
+    const ip = req.ip || req.socket?.remoteAddress;
+    return ip ? normalizeIp(ip) : undefined;
+};
+
+/**
+ * Normalize IP address (convert IPv6 localhost to IPv4)
+ */
+const normalizeIp = (ip: string): string => {
+    // Convert IPv6 localhost to IPv4
+    if (ip === '::1' || ip === '::ffff:127.0.0.1') {
+        return '127.0.0.1';
+    }
+    // Remove IPv6 prefix if present
+    if (ip.startsWith('::ffff:')) {
+        return ip.substring(7);
+    }
+    return ip;
 };
 
 /**
