@@ -118,6 +118,16 @@ export const approveProviderService = async (req: Request, res: Response) => {
         if (!service) return res.status(404).json({ message: 'Service not found' });
         service.status = 'ACTIVE';
         await service.save();
+
+        // Activate provider user account when their first service is approved
+        if (service.providerUserId) {
+            const provider = await User.findById(service.providerUserId);
+            if (provider && provider.isActive === false) {
+                provider.isActive = true;
+                await provider.save();
+            }
+        }
+
         const now = new Date();
         const trialEnd = new Date(now.getTime() + PROVIDER_TRIAL_DAYS * 24 * 60 * 60 * 1000);
         const trialStartPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -161,6 +171,56 @@ export const approveProviderService = async (req: Request, res: Response) => {
         }
 
         res.json(service);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const declineProviderService = async (req: Request, res: Response) => {
+    try {
+        const { id } = req.params;
+        const { reason } = req.body;
+
+        if (!reason || !String(reason).trim()) {
+            return res.status(400).json({ message: 'Decline reason is required' });
+        }
+
+        const service = await Service.findById(id);
+        if (!service) return res.status(404).json({ message: 'Service not found' });
+
+        if (service.status !== 'PENDING') {
+            return res.status(400).json({ message: 'Only pending services can be declined' });
+        }
+
+        // Mark service as declined
+        service.status = 'DECLINED';
+        await service.save();
+
+        // Mark provider account with rejection reason
+        if (service.providerUserId) {
+            const provider = await User.findById(service.providerUserId);
+            if (provider) {
+                // Store rejection reason - will be shown at login
+                provider.frozenReason = String(reason).trim();
+                provider.isFrozen = true;
+                provider.frozenAt = new Date();
+                await provider.save();
+
+                // Notify provider about rejection
+                sendToUser(String(provider._id), 'service-declined', {
+                    serviceName: service.name,
+                    reason: reason
+                });
+            }
+
+            // Invalidate provider cache
+            invalidateProviderStatus(String(service.providerUserId));
+        }
+
+        res.json({
+            message: 'Service declined successfully',
+            service
+        });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

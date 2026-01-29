@@ -52,132 +52,158 @@ export class QueueService {
     /**
      * Transition appointment to SERVING state
      * Validates preconditions and applies business rules
+     * Uses atomic update to prevent race conditions
      */
     async serveAppointment(
         appointmentId: string,
         staffUserId: string,
         deskNumber?: number
     ): Promise<any> {
-        const session = await this.startSessionWithTransaction();
+        // First check timing without transaction to fail fast
+        const appt = await Appointment.findById(appointmentId);
+        if (!appt) {
+            throw new Error('Appointment not found');
+        }
 
-        try {
-            const appointment = session
-                ? await Appointment.findById(appointmentId).session(session)
-                : await Appointment.findById(appointmentId);
+        const appointmentTime = new Date(appt.appointmentDate).getTime();
+        if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
+            throw new Error('Cannot serve before scheduled time');
+        }
 
-            if (!appointment) {
+        // Use atomic findOneAndUpdate with status condition to prevent race conditions
+        // This ensures only ONE staff can successfully transition from WAITING to SERVING
+        const updateData: any = {
+            status: 'SERVING'
+        };
+        if (deskNumber) {
+            updateData.assignedDeskNumber = deskNumber;
+        }
+
+        const appointment = await Appointment.findOneAndUpdate(
+            {
+                _id: appointmentId,
+                status: 'WAITING'  // Only update if status is WAITING
+            },
+            updateData,
+            {
+                new: true,  // Return the updated document
+                runValidators: true
+            }
+        );
+
+        if (!appointment) {
+            // If null, it means the appointment was not found OR status was not WAITING
+            const existing = await Appointment.findById(appointmentId);
+            if (!existing) {
                 throw new Error('Appointment not found');
             }
-
-            // Validate state transition
-            if (!['WAITING'].includes(appointment.status)) {
-                throw new Error(`Cannot serve appointment with status: ${appointment.status}`);
-            }
-
-            // Validate timing (cannot serve before scheduled time)
-            const appointmentTime = new Date(appointment.appointmentDate).getTime();
-            if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
-                throw new Error('Cannot serve before scheduled time');
-            }
-
-            // Apply state transition
-            appointment.status = 'SERVING';
-            if (deskNumber) {
-                appointment.assignedDeskNumber = deskNumber;
-            }
-
-            if (session) {
-                await appointment.save({ session });
-                await session.commitTransaction();
-            } else {
-                await appointment.save();
-            }
-
-            // Publish event for real-time updates
-            sendQueueUpdate(String(appointment.serviceId));
-
-            return appointment;
-        } catch (error) {
-            if (session) {
-                await session.abortTransaction();
-            }
-            throw error;
-        } finally {
-            if (session) {
-                session.endSession();
-            }
+            throw new Error(`Cannot serve appointment with status: ${existing.status}. It may have been served by another staff member.`);
         }
+
+        // Publish event for real-time updates
+        sendQueueUpdate(String(appointment.serviceId));
+
+        return appointment;
     }
 
     /**
      * Complete appointment - final state
      * No refunds or penalties since booking fee already charged
+     * Uses atomic update to prevent race conditions
      */
     async completeAppointment(appointmentId: string): Promise<any> {
-        const session = await this.startSessionWithTransaction();
+        // Use atomic update with status condition
+        const appointment = await Appointment.findOneAndUpdate(
+            {
+                _id: appointmentId,
+                status: { $in: ['SERVING', 'WAITING'] }  // Can complete from SERVING or WAITING
+            },
+            { status: 'COMPLETED' },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
 
-        try {
-            const appointment = session
-                ? await Appointment.findById(appointmentId).session(session)
-                : await Appointment.findById(appointmentId);
-
-            if (!appointment) {
+        if (!appointment) {
+            const existing = await Appointment.findById(appointmentId);
+            if (!existing) {
                 throw new Error('Appointment not found');
             }
-
-            // Validate state transition
-            if (!['SERVING', 'WAITING'].includes(appointment.status)) {
-                throw new Error(`Cannot complete appointment with status: ${appointment.status}`);
-            }
-
-            appointment.status = 'COMPLETED';
-
-            if (session) {
-                await appointment.save({ session });
-                await session.commitTransaction();
-            } else {
-                await appointment.save();
-            }
-
-            sendQueueUpdate(String(appointment.serviceId));
-
-            return appointment;
-        } catch (error) {
-            if (session) {
-                await session.abortTransaction();
-            }
-            throw error;
-        } finally {
-            if (session) {
-                session.endSession();
-            }
+            throw new Error(`Cannot complete appointment with status: ${existing.status}`);
         }
+
+        sendQueueUpdate(String(appointment.serviceId));
+
+        return appointment;
     }
 
     /**
      * Mark appointment as missed - adds no-show debt
-     * Uses transaction to ensure atomic debt addition (if available)
+     * Uses atomic update and transaction to prevent race conditions
      */
     async missAppointment(appointmentId: string): Promise<any> {
+        // First, get appointment to validate timing
+        const appt = await Appointment.findById(appointmentId).populate('userId');
+        if (!appt) {
+            throw new Error('Appointment not found');
+        }
+
+        // Validate timing - cannot mark as missed before appointment time
+        const appointmentTime = new Date(appt.appointmentDate).getTime();
+        if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
+            throw new Error('Cannot mark as missed before appointment time');
+        }
+
         const session = await this.startSessionWithTransaction();
 
         try {
-            const query = Appointment.findById(appointmentId).populate('userId');
-            const appointment = session ? await query.session(session) : await query;
+            // Use atomic update to claim the appointment (prevents race condition)
+            // This ensures only ONE staff can successfully mark it as missed
+            const platformShare = Math.round(NO_SHOW_FEE * PLATFORM_NO_SHOW_SHARE);
+            const providerShare = NO_SHOW_FEE - platformShare;
+
+            const appointment = session
+                ? await Appointment.findOneAndUpdate(
+                    {
+                        _id: appointmentId,
+                        status: { $in: ['WAITING', 'SERVING'] }
+                    },
+                    {
+                        status: 'MISSED',
+                        penaltyType: 'NO_SHOW',
+                        platformShare,
+                        providerShare
+                    },
+                    {
+                        new: true,
+                        runValidators: true,
+                        session
+                    }
+                ).populate('userId')
+                : await Appointment.findOneAndUpdate(
+                    {
+                        _id: appointmentId,
+                        status: { $in: ['WAITING', 'SERVING'] }
+                    },
+                    {
+                        status: 'MISSED',
+                        penaltyType: 'NO_SHOW',
+                        platformShare,
+                        providerShare
+                    },
+                    {
+                        new: true,
+                        runValidators: true
+                    }
+                ).populate('userId');
 
             if (!appointment) {
-                throw new Error('Appointment not found');
-            }
-
-            // Validate state transition
-            if (!['WAITING', 'SERVING'].includes(appointment.status)) {
-                throw new Error(`Cannot mark as missed with status: ${appointment.status}`);
-            }
-
-            // Validate timing - cannot mark as missed before appointment time
-            const appointmentTime = new Date(appointment.appointmentDate).getTime();
-            if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
-                throw new Error('Cannot mark as missed before appointment time');
+                const existing = await Appointment.findById(appointmentId);
+                if (!existing) {
+                    throw new Error('Appointment not found');
+                }
+                throw new Error(`Cannot mark as missed with status: ${existing.status}. It may have been updated by another staff member.`);
             }
 
             // Add no-show debt atomically
@@ -197,6 +223,8 @@ export class QueueService {
                     amount: NO_SHOW_FEE,
                     debtAmount: NO_SHOW_FEE
                 }], { session });
+
+                await session.commitTransaction();
             } else {
                 // Without transaction, use atomic operations
                 await User.findByIdAndUpdate(
@@ -212,22 +240,6 @@ export class QueueService {
                     amount: NO_SHOW_FEE,
                     debtAmount: NO_SHOW_FEE
                 });
-            }
-
-            // Calculate provider payout shares
-            const platformShare = Math.round(NO_SHOW_FEE * PLATFORM_NO_SHOW_SHARE);
-            const providerShare = NO_SHOW_FEE - platformShare;
-
-            appointment.penaltyType = 'NO_SHOW';
-            appointment.platformShare = platformShare;
-            appointment.providerShare = providerShare;
-            appointment.status = 'MISSED';
-
-            if (session) {
-                await appointment.save({ session });
-                await session.commitTransaction();
-            } else {
-                await appointment.save();
             }
 
             // Notify user and update queue
@@ -254,47 +266,46 @@ export class QueueService {
     /**
      * Requeue appointment - move from SERVING back to WAITING
      * Used when customer needs more time or there's an issue
+     * Uses atomic update to prevent race conditions
      */
     async requeueAppointment(appointmentId: string): Promise<any> {
-        const session = await this.startSessionWithTransaction();
+        // Use atomic update with status condition
+        const appointment = await Appointment.findOneAndUpdate(
+            {
+                _id: appointmentId,
+                status: { $in: ['WAITING', 'SERVING'] }
+            },
+            {
+                status: 'WAITING',
+                $unset: { assignedDeskNumber: 1 }  // Remove desk assignment
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
 
-        try {
-            const appointment = session
-                ? await Appointment.findById(appointmentId).session(session)
-                : await Appointment.findById(appointmentId);
-
-            if (!appointment) {
+        if (!appointment) {
+            const existing = await Appointment.findById(appointmentId);
+            if (!existing) {
                 throw new Error('Appointment not found');
             }
+            throw new Error('Appointment cannot be requeued from this status');
+        }
 
-            // Validate state transition
-            if (!['WAITING', 'SERVING'].includes(appointment.status)) {
-                throw new Error('Appointment cannot be requeued from this status');
-            }
+        sendQueueUpdate(String(appointment.serviceId));
 
-            // Reset to waiting state
-            appointment.status = 'WAITING';
-            appointment.assignedDeskNumber = undefined;
+        return appointment;
+    }
 
-            if (session) {
-                await appointment.save({ session });
-                await session.commitTransaction();
-            } else {
-                await appointment.save();
-            }
-
-            sendQueueUpdate(String(appointment.serviceId));
-
-            return appointment;
-        } catch (error) {
-            if (session) {
-                await session.abortTransaction();
-            }
-            throw error;
-        } finally {
+    async _legacyCleanup(): Promise<void> {
+        const session = await this.startSessionWithTransaction();
+        try {
             if (session) {
                 session.endSession();
             }
+        } catch (error) {
+            console.error('[QueueService] Legacy cleanup failed:', error);
         }
     }
 

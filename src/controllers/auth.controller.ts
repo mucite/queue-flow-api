@@ -122,7 +122,21 @@ export const login = async (req: Request, res: Response) => {
             return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
         }
 
+        // Check if account is frozen (declined/rejected)
+        if (user.isFrozen) {
+            const reason = user.frozenReason || 'No reason provided';
+            return res.status(403).json({
+                message: `Your provider registration has been declined. Reason: ${reason}`
+            });
+        }
+
         if (user.isActive === false) {
+            // Provide specific message for providers waiting approval
+            if (user.role === 'PROVIDER') {
+                return res.status(403).json({
+                    message: 'Your provider registration is pending admin approval. You will be notified once approved.'
+                });
+            }
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
 

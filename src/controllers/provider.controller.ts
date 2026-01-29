@@ -111,7 +111,8 @@ export const registerProvider = async (req: Request, res: Response) => {
             payoutBankName,
             payoutMobileName,
             payoutMobilePhone,
-            payoutMobileProvider
+            payoutMobileProvider,
+            isActive: false // Provider must be approved by admin before login
         });
 
         const services = String(serviceList || '')

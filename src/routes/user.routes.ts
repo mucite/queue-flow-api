@@ -5,6 +5,7 @@ import {
     assignProvider,
     listProviderRequests,
     approveProviderService,
+    declineProviderService,
     getMe,
     updateMyProfile,
     listUsers,
@@ -24,6 +25,7 @@ router.patch('/me/profile', auth, updateMyProfile);
 router.patch('/:id/assign-provider', auth, role('ADMIN'), assignProvider);
 router.get('/providers/requests', auth, role('ADMIN'), listProviderRequests);
 router.patch('/providers/services/:id/approve', auth, role('ADMIN'), approveProviderService);
+router.patch('/providers/services/:id/decline', auth, role('ADMIN'), declineProviderService);
 router.get('/', auth, role('ADMIN'), listUsers);
 router.patch('/:id/deactivate', auth, role('ADMIN'), deactivateUser);
 router.patch('/:id/activate', auth, role('ADMIN'), activateUser);

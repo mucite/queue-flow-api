@@ -9,7 +9,7 @@ export interface IService extends Document {
     slotInterval?: number;
     bookingFee?: number;
     deskCount?: number;
-    status?: 'PENDING' | 'ACTIVE';
+    status?: 'PENDING' | 'ACTIVE' | 'DECLINED';
     providerUserId?: Types.ObjectId;
     address?: string;
     buildingName?: string;
@@ -29,7 +29,7 @@ const ServiceSchema = new Schema<IService>({
     slotInterval: { type: Number, default: 30 },
     bookingFee: { type: Number, default: DEFAULT_BOOKING_FEE },
     deskCount: { type: Number, default: 1 },
-    status: { type: String, enum: ['PENDING', 'ACTIVE'], default: 'PENDING' },
+    status: { type: String, enum: ['PENDING', 'ACTIVE', 'DECLINED'], default: 'PENDING' },
     providerUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     address: { type: String },
     buildingName: { type: String },
