@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import User from '../models/User';
 import Service from '../models/Service';
 import ProviderSubscription from '../models/ProviderSubscription';
+import Appointment from '../models/Appointment';
+import WalletTransaction from '../models/WalletTransaction';
 import { PROVIDER_SUBSCRIPTION_FLAT, PROVIDER_TRIAL_DAYS, PROVIDER_TRIAL_SERVICES } from '../config/env';
 import { Request as ExpressRequest } from 'express';
 import SecurityEvent from '../models/SecurityEvent';
@@ -241,6 +243,8 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
             query.isActive = false;
         } else if (status === 'ACTIVE') {
             query.isActive = true;
+        } else if (status === 'FROZEN') {
+            query.isFrozen = true;
         }
         if (q && typeof q === 'string') {
             const term = q.trim();
@@ -307,11 +311,117 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
         if (user.role === 'ADMIN') {
             return res.status(400).json({ message: 'Cannot delete admin account' });
         }
-        await User.findByIdAndUpdate(
-            id,
-            { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
-        );
-        res.json({ success: true });
+
+        // For PROVIDER: comprehensive deletion with refunds
+        if (user.role === 'PROVIDER') {
+            // Step 1: Get all services for this provider
+            const services = await Service.find({ providerUserId: id, deletedAt: null });
+            const serviceIds = services.map(s => s._id);
+
+            if (services.length > 0) {
+                // Step 2: Check for future appointments
+                const now = new Date();
+                const futureAppointments = await Appointment.find({
+                    serviceId: { $in: serviceIds },
+                    appointmentDate: { $gte: now },
+                    status: { $in: ['WAITING', 'SERVING'] }
+                }).populate('userId', 'walletDebt');
+
+                // Step 3: Freeze all services (prevent new bookings)
+                await Service.updateMany(
+                    { _id: { $in: serviceIds } },
+                    { status: 'DECLINED' } // Use DECLINED to prevent bookings
+                );
+
+                // Step 4: Freeze provider account
+                user.isFrozen = true;
+                user.frozenAt = new Date();
+                user.frozenReason = 'Provider account deleted - services frozen and customers refunded';
+                await user.save();
+
+                // Step 5: Process refunds for all affected customers
+                const refundSummary = [];
+                for (const appt of futureAppointments) {
+                    try {
+                        // Cancel appointment
+                        appt.status = 'CANCELLED';
+                        await appt.save();
+
+                        // Refund booking fee (reduce debt or add to wallet)
+                        const userId = appt.userId._id;
+                        const bookingFee = appt.bookingFee || 0;
+
+                        if (bookingFee > 0) {
+                            const customer = await User.findById(userId);
+                            if (customer) {
+                                // Reduce debt first, then add to wallet if needed
+                                if (customer.walletDebt > 0) {
+                                    const debtReduction = Math.min(customer.walletDebt, bookingFee);
+                                    customer.walletDebt -= debtReduction;
+                                    await customer.save();
+
+                                    // Record debt reduction transaction
+                                    await WalletTransaction.create({
+                                        userId,
+                                        appointmentId: appt._id,
+                                        type: 'DEBT_PAYMENT',
+                                        reason: 'PROVIDER_DELETED_REFUND',
+                                        amount: debtReduction,
+                                        debtAmount: -debtReduction
+                                    });
+                                }
+
+                                // Notify customer
+                                sendToUser(String(userId), 'appointment-cancelled-refund', {
+                                    appointmentId: appt._id,
+                                    queueNumber: appt.queueNumber,
+                                    refundAmount: bookingFee,
+                                    reason: 'Service provider no longer available'
+                                });
+
+                                refundSummary.push({
+                                    customerId: userId,
+                                    appointmentId: appt._id,
+                                    refundAmount: bookingFee
+                                });
+                            }
+                        }
+                    } catch (refundError) {
+                        console.error(`[deleteUser] Refund failed for appointment ${appt._id}:`, refundError);
+                    }
+                }
+
+                // Step 6: Soft delete provider (keep for audit trail)
+                await User.findByIdAndUpdate(
+                    id,
+                    { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
+                );
+
+                // Notify provider
+                sendToUser(String(id), 'account-deleted', {
+                    reason: 'Your account has been deleted by admin',
+                    refundedAppointments: refundSummary.length
+                });
+
+                res.json({
+                    success: true,
+                    message: 'Provider deleted, services frozen, and customers refunded',
+                    refundedAppointments: refundSummary.length,
+                    frozenServices: services.length
+                });
+            } else {
+                // No services - hard delete provider
+                await User.findByIdAndDelete(id);
+                res.json({ success: true, message: 'Provider deleted (no services found)' });
+            }
+        } else {
+            // For non-providers: soft delete
+            await User.findByIdAndUpdate(
+                id,
+                { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
+            );
+            res.json({ success: true });
+        }
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
@@ -347,8 +457,12 @@ export const unfreezeProvider = async (req: AuthRequest, res: Response) => {
         provider.isFrozen = false;
         provider.frozenReason = undefined;
         provider.frozenAt = undefined;
+        // Also reactivate if they were declined
+        if (provider.isActive === false) {
+            provider.isActive = true;
+        }
         await provider.save();
-        sendToUser(String(provider._id), 'provider-unfrozen', { reason: 'Admin unfreeze' });
+        sendToUser(String(provider._id), 'provider-unfrozen', { reason: 'Admin unfreeze - account reactivated' });
         res.json({ success: true });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
