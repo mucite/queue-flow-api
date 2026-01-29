@@ -60,5 +60,10 @@ AppointmentSchema.index({ status: 1, appointmentDate: 1 });
 // Additional performance index for appointment queries
 AppointmentSchema.index({ userId: 1, serviceId: 1, status: 1 });
 AppointmentSchema.index({ serviceId: 1, appointmentDate: 1, status: 1 });
+// Index for upcoming appointments lookup (critical query pattern)
+AppointmentSchema.index({ serviceId: 1, appointmentDate: 1 });
+AppointmentSchema.index({ userId: 1, status: 1 });
+// Index for timeout/reminder jobs
+AppointmentSchema.index({ status: 1, sms2HourReminderSent: 1, appointmentDate: 1 });
 
 export default model<IAppointment>('Appointment', AppointmentSchema);

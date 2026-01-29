@@ -8,15 +8,14 @@ import {
     DEFAULT_PAGE_LIMIT,
     LAST_MINUTE_CANCEL_FEE,
     LAST_MINUTE_CANCEL_WINDOW_HOURS,
-    NO_SHOW_FEE,
-    PLATFORM_NO_SHOW_SHARE,
-    PROVIDER_NO_SHOW_SHARE
+    NO_SHOW_FEE
 } from '../config/env';
 import {sendToUser} from '../utils/eventBus';
 import {sendQueueUpdate} from '../utils/publicQueueBus';
 import {logAudit, getClientIp} from '../utils/audit';
 import {refundPayment} from '../services/chapa.service';
 import {queueService} from '../services/queue.service';
+import {FinancialService} from '../services/financial.service';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -118,13 +117,6 @@ const getParamAsString = (value: string | string[] | undefined) => {
     return undefined;
 };
 
-const applyNoShowSplit = (totalFee: number) => {
-    const platformShare = Math.max(0, Math.min(totalFee, PLATFORM_NO_SHOW_SHARE));
-    const remaining = Math.max(0, totalFee - platformShare);
-    const providerBase = Math.max(0, Math.min(remaining, PROVIDER_NO_SHOW_SHARE));
-    const providerShare = providerBase + Math.max(0, remaining - providerBase);
-    return { platformShare, providerShare };
-};
 
 export const createAppointment = async (req: AuthRequest, res: Response) => {
     const { appointmentDate, serviceId, slotInterval } = req.body;
@@ -266,7 +258,8 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                     .skip((normalizedPage - 1) * normalizedLimit)
                     .limit(normalizedLimit)
                     .populate('serviceId')
-                    .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture'),
+                    .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
+                    .lean(),
                 Appointment.countDocuments(query)
             ]);
             return res.json({
@@ -280,7 +273,8 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         const list = await Appointment.find(query)
             .sort({ appointmentDate: 1 })
             .populate('serviceId')
-            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture');
+            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
+            .lean();
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -322,7 +316,8 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
 
         const list = await Appointment.find(query)
             .populate('serviceId')
-            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture');
+            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
+            .lean();
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -579,7 +574,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         });
 
         // Calculate shares for provider payout
-        const { platformShare, providerShare } = applyNoShowSplit(LAST_MINUTE_CANCEL_FEE);
+        const { platformShare, providerShare } = FinancialService.calculateNoShowSplit(LAST_MINUTE_CANCEL_FEE);
         appointment.penaltyType = 'LATE_CANCEL';
         appointment.platformShare = platformShare;
         appointment.providerShare = providerShare;

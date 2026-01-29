@@ -7,8 +7,10 @@ import Service from '../models/Service';
 const router = Router();
 
 router.get('/daily', auth, role('ADMIN'), async (req,res)=>{
-    const total = await Appointment.countDocuments();
-    const completed = await Appointment.countDocuments({ status:'COMPLETED' });
+    const [total, completed] = await Promise.all([
+        Appointment.countDocuments(),
+        Appointment.countDocuments({ status:'COMPLETED' })
+    ]);
     res.json({ total, completed });
 });
 

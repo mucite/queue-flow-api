@@ -340,57 +340,95 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
                 user.frozenReason = 'Provider account deleted - services frozen and customers refunded';
                 await user.save();
 
-                // Step 5: Process refunds for all affected customers
+                // Step 5: Process refunds for all affected customers (optimized batch processing)
                 const refundSummary = [];
+                const appointmentUpdates: any[] = [];
+                const userUpdates = new Map<string, number>(); // userId -> debtReduction
+                const walletTransactions: any[] = [];
+                const notifications: any[] = [];
+
+                // First pass: Prepare all updates
                 for (const appt of futureAppointments) {
-                    try {
-                        // Cancel appointment
-                        appt.status = 'CANCELLED';
-                        await appt.save();
+                    const userId = String(appt.userId._id);
+                    const bookingFee = appt.bookingFee || 0;
+                    const userWalletDebt = (appt.userId as any).walletDebt || 0;
 
-                        // Refund booking fee (reduce debt or add to wallet)
-                        const userId = appt.userId._id;
-                        const bookingFee = appt.bookingFee || 0;
-
-                        if (bookingFee > 0) {
-                            const customer = await User.findById(userId);
-                            if (customer) {
-                                // Reduce debt first, then add to wallet if needed
-                                if (customer.walletDebt > 0) {
-                                    const debtReduction = Math.min(customer.walletDebt, bookingFee);
-                                    customer.walletDebt -= debtReduction;
-                                    await customer.save();
-
-                                    // Record debt reduction transaction
-                                    await WalletTransaction.create({
-                                        userId,
-                                        appointmentId: appt._id,
-                                        type: 'DEBT_PAYMENT',
-                                        reason: 'PROVIDER_DELETED_REFUND',
-                                        amount: debtReduction,
-                                        debtAmount: -debtReduction
-                                    });
-                                }
-
-                                // Notify customer
-                                sendToUser(String(userId), 'appointment-cancelled-refund', {
-                                    appointmentId: appt._id,
-                                    queueNumber: appt.queueNumber,
-                                    refundAmount: bookingFee,
-                                    reason: 'Service provider no longer available'
-                                });
-
-                                refundSummary.push({
-                                    customerId: userId,
-                                    appointmentId: appt._id,
-                                    refundAmount: bookingFee
-                                });
-                            }
+                    // Prepare appointment cancellation
+                    appointmentUpdates.push({
+                        updateOne: {
+                            filter: { _id: appt._id },
+                            update: { $set: { status: 'CANCELLED', cancelledByRole: 'ADMIN', cancelledAt: new Date() } }
                         }
-                    } catch (refundError) {
-                        console.error(`[deleteUser] Refund failed for appointment ${appt._id}:`, refundError);
+                    });
+
+                    if (bookingFee > 0 && userWalletDebt > 0) {
+                        const debtReduction = Math.min(userWalletDebt, bookingFee);
+
+                        // Aggregate debt reductions by user
+                        userUpdates.set(userId, (userUpdates.get(userId) || 0) + debtReduction);
+
+                        // Prepare wallet transaction
+                        walletTransactions.push({
+                            userId,
+                            appointmentId: appt._id,
+                            type: 'DEBT_PAYMENT',
+                            reason: 'PROVIDER_DELETED_REFUND',
+                            amount: debtReduction,
+                            debtAmount: -debtReduction
+                        });
+
+                        refundSummary.push({
+                            customerId: userId,
+                            appointmentId: appt._id,
+                            refundAmount: bookingFee
+                        });
                     }
+
+                    // Prepare notification
+                    notifications.push({
+                        userId,
+                        appointmentId: appt._id,
+                        queueNumber: appt.queueNumber,
+                        refundAmount: bookingFee
+                    });
                 }
+
+                // Second pass: Execute all updates in parallel batches
+                const batchOperations = [];
+
+                // Batch 1: Update all appointments
+                if (appointmentUpdates.length > 0) {
+                    batchOperations.push(Appointment.bulkWrite(appointmentUpdates));
+                }
+
+                // Batch 2: Update all user wallet debts
+                if (userUpdates.size > 0) {
+                    const userBulkOps = Array.from(userUpdates.entries()).map(([userId, debtReduction]) => ({
+                        updateOne: {
+                            filter: { _id: userId },
+                            update: { $inc: { walletDebt: -debtReduction } }
+                        }
+                    }));
+                    batchOperations.push(User.bulkWrite(userBulkOps));
+                }
+
+                // Batch 3: Create all wallet transactions
+                if (walletTransactions.length > 0) {
+                    batchOperations.push(WalletTransaction.insertMany(walletTransactions));
+                }
+
+                // Execute all batches in parallel
+                await Promise.all(batchOperations);
+
+                // Send notifications (non-blocking)
+                notifications.forEach(notif => {
+                    sendToUser(notif.userId, 'appointment-cancelled-refund', {
+                        appointmentId: notif.appointmentId,
+                        queueNumber: notif.queueNumber,
+                        refundAmount: notif.refundAmount,
+                        reason: 'Service provider no longer available'
+                    });
+                });
 
                 // Step 6: Soft delete provider (keep for audit trail)
                 await User.findByIdAndUpdate(

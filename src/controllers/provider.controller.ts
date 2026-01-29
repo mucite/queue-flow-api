@@ -183,12 +183,30 @@ export const getMyServices = async (req: AuthRequest, res: Response) => {
     try {
         const services = await Service.find({ providerUserId: req.user.id, deletedAt: null });
         const needsSlug = services.filter(service => !service.publicSlug);
+
         if (needsSlug.length > 0) {
-            for (const service of needsSlug) {
-                service.publicSlug = await buildUniqueSlug(`${service.providerName || 'provider'}-${service.name}`);
-                await service.save();
-            }
+            // Generate all slugs in parallel
+            const slugPromises = needsSlug.map(service =>
+                buildUniqueSlug(`${service.providerName || 'provider'}-${service.name}`)
+            );
+            const slugs = await Promise.all(slugPromises);
+
+            // Batch update using bulkWrite
+            const bulkOps = needsSlug.map((service, index) => ({
+                updateOne: {
+                    filter: { _id: service._id },
+                    update: { $set: { publicSlug: slugs[index] } }
+                }
+            }));
+
+            await Service.bulkWrite(bulkOps);
+
+            // Update in-memory objects for response
+            needsSlug.forEach((service, index) => {
+                service.publicSlug = slugs[index];
+            });
         }
+
         res.json(services);
     } catch (error: any) {
         res.status(500).json({ message: error.message });

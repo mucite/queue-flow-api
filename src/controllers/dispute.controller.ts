@@ -90,16 +90,31 @@ export const getMyDisputes = async (req: AuthRequest, res: Response) => {
  */
 export const listDisputes = async (req: AuthRequest, res: Response) => {
     try {
-        const { status } = req.query;
+        const { status, page, limit } = req.query;
         const query: any = {};
         if (status) query.status = status;
 
-        const disputes = await Dispute.find(query)
-            .populate('userId', 'firstName fatherName grandfatherName phone email')
-            .populate('appointmentId')
-            .sort({ createdAt: -1 });
+        const normalizedPage = Math.max(1, Number(page) || 1);
+        const normalizedLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+        const skip = (normalizedPage - 1) * normalizedLimit;
 
-        res.json(disputes);
+        const [disputes, total] = await Promise.all([
+            Dispute.find(query)
+                .populate('userId', 'firstName fatherName grandfatherName phone email')
+                .populate('appointmentId')
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(normalizedLimit)
+                .lean(),
+            Dispute.countDocuments(query)
+        ]);
+
+        res.json({
+            items: disputes,
+            total,
+            page: normalizedPage,
+            limit: normalizedLimit
+        });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

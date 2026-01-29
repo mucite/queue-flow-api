@@ -91,5 +91,11 @@ const UserSchema = new Schema<IUser>({
 // Performance indexes for role-based queries
 UserSchema.index({ role: 1, isActive: 1 });
 UserSchema.index({ role: 1, deletedAt: 1 });
+UserSchema.index({
+    firstName: 'text',
+    fatherName: 'text',
+    businessName: 'text',
+    phone: 'text'
+});
 
 export default model<IUser>('User', UserSchema);

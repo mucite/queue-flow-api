@@ -45,5 +45,14 @@ ServiceSchema.index({ providerUserId: 1, deletedAt: 1 });
 ServiceSchema.index({ status: 1, subCity: 1, woreda: 1, deletedAt: 1 });
 ServiceSchema.index({ name: 1, providerName: 1 });
 ServiceSchema.index({ deletedAt: 1 });
+// Text index for search functionality
+ServiceSchema.index({
+    name: 'text',
+    providerName: 'text',
+    subCity: 'text',
+    woreda: 'text',
+    address: 'text',
+    buildingName: 'text'
+});
 
 export default model<IService>('Service', ServiceSchema);
