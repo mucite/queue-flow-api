@@ -321,9 +321,10 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             if (services.length > 0) {
                 // Step 2: Check for future appointments
                 const now = new Date();
+                const today = now.toISOString().split('T')[0]; // Format: YYYY-MM-DD
                 const futureAppointments = await Appointment.find({
                     serviceId: { $in: serviceIds },
-                    appointmentDate: { $gte: now },
+                    appointmentDate: { $gte: today },
                     status: { $in: ['WAITING', 'SERVING'] }
                 }).populate('userId', 'walletDebt');
 
