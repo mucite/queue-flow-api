@@ -52,6 +52,11 @@ export const createDispute = async (req: AuthRequest, res: Response) => {
             reason
         });
 
+        // Update appointment with dispute status
+        await Appointment.findByIdAndUpdate(appointmentId, {
+            disputeStatus: 'PENDING'
+        });
+
         await logAudit({
             userId: req.user.id,
             userRole: 'CUSTOMER',
@@ -157,6 +162,7 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
         appointment.cancellationReason = 'Dispute approved - refunded';
         appointment.cancelledByRole = 'ADMIN';
         appointment.cancelledAt = new Date();
+        appointment.disputeStatus = 'APPROVED_REFUND';
         await appointment.save();
 
         // Find original payment
@@ -298,6 +304,11 @@ export const rejectDispute = async (req: AuthRequest, res: Response) => {
         dispute.resolvedBy = req.user.id;
         dispute.resolvedAt = new Date();
         await dispute.save();
+
+        // Update appointment with rejected dispute status
+        await Appointment.findByIdAndUpdate(dispute.appointmentId, {
+            disputeStatus: 'REJECTED'
+        });
 
         // Notify user
         sendToUser(String(dispute.userId), 'dispute-resolved', {

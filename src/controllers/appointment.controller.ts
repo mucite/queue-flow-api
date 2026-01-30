@@ -255,7 +255,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         if (page || limit) {
             const [items, total] = await Promise.all([
                 Appointment.find(query)
-                    .sort({ appointmentDate: 1 })
+                    .sort({ appointmentDate: -1 })
                     .skip((normalizedPage - 1) * normalizedLimit)
                     .limit(normalizedLimit)
                     .populate('serviceId')
@@ -272,7 +272,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         }
 
         const list = await Appointment.find(query)
-            .sort({ appointmentDate: 1 })
+            .sort({ appointmentDate: -1 })
             .populate('serviceId')
             .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
             .lean();
