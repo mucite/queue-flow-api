@@ -1,0 +1,139 @@
+import cron from 'node-cron';
+import ProviderSubscription from '../models/ProviderSubscription';
+import { sendToUser } from '../utils/eventBus';
+import { invalidateProviderStatus } from '../utils/providerStatusCache';
+import { invalidateSubscriptionCache } from '../utils/subscriptionLimits';
+import { TRANSITION_RULES } from '../config/subscription.config';
+import { processBatch } from '../utils/batchProcessor';
+
+/**
+ * Subscription Expiry Job
+ * Runs daily at 00:05 UTC (3:05 AM EAT) to handle expired subscriptions
+ *
+ * Features:
+ * - Finds ACTIVE subscriptions that have expired
+ * - Applies 3-day grace period before downgrading to FREE
+ * - Sends warning events during grace period
+ * - Downgrades to FREE after grace period ends
+ * - Invalidates provider status cache
+ */
+
+const GRACE_PERIOD_MS = TRANSITION_RULES.gracePeriodDays * 24 * 60 * 60 * 1000;
+
+export const checkExpiredSubscriptions = async () => {
+    try {
+        const now = new Date();
+        console.log(`[Subscription Expiry Job] Running at ${now.toISOString()}`);
+
+        let gracePeriodCount = 0;
+        let downgradedCount = 0;
+
+        const result = await processBatch(
+            ProviderSubscription,
+            {
+                tier: { $in: ['STANDARD', 'PRO'] },
+                status: 'ACTIVE',
+                expiresAt: { $lt: now }
+            },
+            async (subscription) => {
+                await subscription.populate('providerId', 'firstName fatherName email businessName');
+
+                const providerId = String(subscription.providerId._id);
+                const expiryDate = subscription.expiresAt!;
+                const timeSinceExpiry = now.getTime() - expiryDate.getTime();
+                const daysExpired = Math.floor(timeSinceExpiry / (24 * 60 * 60 * 1000));
+
+                // Check if still within grace period
+                if (timeSinceExpiry <= GRACE_PERIOD_MS) {
+                    // Still in grace period - send warning
+                    const daysRemaining = TRANSITION_RULES.gracePeriodDays - daysExpired;
+
+                    sendToUser(providerId, 'subscription-grace-period', {
+                        subscriptionId: subscription._id,
+                        tier: subscription.tier,
+                        period: subscription.period,
+                        expiresAt: expiryDate,
+                        daysRemaining,
+                        gracePeriodDays: TRANSITION_RULES.gracePeriodDays
+                    });
+
+                    gracePeriodCount++;
+                } else {
+                    // Grace period ended - apply scheduled downgrade or downgrade to FREE
+                    const oldTier = subscription.tier;
+                    const targetTier = subscription.scheduledDowngradeTo || 'FREE';
+
+                    subscription.tier = targetTier;
+                    subscription.amount = 0; // Scheduled downgrades don't require immediate payment
+                    subscription.status = 'EXPIRED';
+                    subscription.autoRenew = false;
+                    subscription.scheduledDowngradeTo = undefined; // Clear scheduled downgrade
+                    await subscription.save();
+
+                    // Invalidate caches
+                    await Promise.all([
+                        invalidateProviderStatus(providerId),
+                        invalidateSubscriptionCache(providerId)
+                    ]);
+
+                    // Notify provider
+                    sendToUser(providerId, 'subscription-expired', {
+                        subscriptionId: subscription._id,
+                        fromTier: oldTier,
+                        toTier: targetTier,
+                        period: subscription.period,
+                        expiredAt: expiryDate,
+                        downgradedAt: now,
+                        wasScheduled: !!subscription.scheduledDowngradeTo
+                    });
+
+                    downgradedCount++;
+                }
+            },
+            {
+                batchSize: 500,
+                concurrency: 10,
+                onBatchStart: (batchNum, size) => {
+                    console.log(`[Subscription Expiry Job] Processing batch ${batchNum} (${size} subscriptions)`);
+                },
+                onBatchComplete: (batchNum, processed, errors) => {
+                    console.log(`[Subscription Expiry Job] Batch ${batchNum} complete - Processed: ${processed}, Errors: ${errors}`);
+                },
+                onItemError: (subscription, error) => {
+                    console.error(`[Subscription Expiry Job] Error processing ${subscription._id}:`, error);
+                }
+            }
+        );
+
+        console.log(`[Subscription Expiry Job] Completed - Total: ${result.total}, Grace: ${gracePeriodCount}, Downgraded: ${downgradedCount}, Errors: ${result.failed}`);
+
+        return {
+            total: result.total,
+            gracePeriod: gracePeriodCount,
+            downgraded: downgradedCount,
+            failed: result.failed
+        };
+    } catch (error) {
+        console.error('[Subscription Expiry Job] Error:', error);
+        throw error;
+    }
+};
+
+/**
+ * Start the subscription expiry cron job
+ * Schedule: Every day at 00:05 UTC (3:05 AM EAT)
+ */
+export const startSubscriptionExpiryJob = () => {
+    // Run daily at 00:05 UTC
+    cron.schedule('5 0 * * *', async () => {
+        try {
+            await checkExpiredSubscriptions();
+        } catch (error) {
+            console.error('[Subscription Expiry Job] Cron execution error:', error);
+        }
+    }, {
+        timezone: 'UTC'
+    });
+
+    console.log('[Subscription Expiry Job] Scheduled to run daily at 00:05 UTC');
+};

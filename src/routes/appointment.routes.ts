@@ -2,9 +2,10 @@ import { Router } from 'express';
 import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability } from '../controllers/appointment.controller';
 import auth from '../middleware/auth';
 import role from '../middleware/role';
+import { checkCanBookAppointment } from '../middleware/subscriptionLimits';
 
 const router = Router();
-router.post('/', auth, createAppointment);
+router.post('/', auth, checkCanBookAppointment, createAppointment);
 router.get('/', auth, getAllAppointments);
 router.get('/availability', auth, getAvailability);
 router.get('/today', auth, todayAppointments);

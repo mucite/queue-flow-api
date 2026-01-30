@@ -26,6 +26,11 @@ const PenaltyRequestSchema = new Schema<IPenaltyRequest>({
     createdAt: { type: Date, default: Date.now }
 });
 
+// Indexes for performance optimization
 PenaltyRequestSchema.index({ status: 1, createdAt: -1 });
+PenaltyRequestSchema.index({ userId: 1, createdAt: -1 });
+PenaltyRequestSchema.index({ appointmentId: 1 });
+PenaltyRequestSchema.index({ status: 1, userId: 1 });
+PenaltyRequestSchema.index({ type: 1, status: 1 });
 
 export default model<IPenaltyRequest>('PenaltyRequest', PenaltyRequestSchema);

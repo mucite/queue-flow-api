@@ -9,9 +9,16 @@ import ProviderSubscription from './models/ProviderSubscription';
 import PlatformWithdrawal from './models/PlatformWithdrawal';
 import Payment from './models/Payment';
 import Dispute from './models/Dispute';
+import SecurityEvent from './models/SecurityEvent';
+import BookingFeeRequest from './models/BookingFeeRequest';
+import PenaltyRequest from './models/PenaltyRequest';
 import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob';
 import { startPaymentReservationJob } from './jobs/paymentReservationJob';
 import { start2HourReminderJob } from './jobs/sms2HourReminder.job';
+import { startSubscriptionExpiryJob } from './jobs/subscriptionExpiry.job';
+import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job';
+import { getRedisClient, closeRedis } from './config/redis.config';
+import { getAuditMode } from './config/audit.config';
 dotenv.config();
 
 // MongoDB connection options for production scalability
@@ -31,6 +38,15 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
         console.log(`MongoDB Pool Size: ${mongoOptions.maxPoolSize}`);
         console.log(`MongoDB URI: ${process.env.MONGO_URI}`);
 
+        // Initialize Redis client
+        try {
+            const redis = getRedisClient();
+            await redis.connect();
+            console.log('[Redis] Client initialized');
+        } catch (error) {
+            console.warn('[Redis] Failed to initialize, using in-memory fallback:', error);
+        }
+
         // Sync indexes in parallel for faster startup
         await Promise.all([
             User.syncIndexes(),
@@ -41,12 +57,24 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
             PlatformWithdrawal.syncIndexes(),
             Payment.syncIndexes(),
             Dispute.syncIndexes(),
+            SecurityEvent.syncIndexes(),
+            BookingFeeRequest.syncIndexes(),
+            PenaltyRequest.syncIndexes(),
         ]);
 
         const PORT = process.env.PORT || 5000;
         const server = app.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
             console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+
+            // Log audit configuration
+            const auditMode = getAuditMode();
+            const modeDescriptions = {
+                'all': 'all events (verbose)',
+                'important': 'important + critical events (~60% reduction)',
+                'critical': 'critical events only (~70% reduction)'
+            };
+            console.log(`[Audit] Mode: ${auditMode} - logging ${modeDescriptions[auditMode]}`);
 
             // Start background jobs
             startAppointmentTimeoutJob();
@@ -57,6 +85,12 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
 
             start2HourReminderJob();
             console.log('[Cron Job] SMS 2-hour reminder job started (runs every 15 minutes)');
+
+            startSubscriptionExpiryJob();
+            console.log('[Cron Job] Subscription expiry job started (runs daily at 00:05 UTC)');
+
+            startSubscriptionRenewalJob();
+            console.log('[Cron Job] Subscription renewal job started (runs monthly on 1st at 00:00 UTC)');
         });
 
         // Graceful shutdown
@@ -65,6 +99,8 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
             server.close(async () => {
                 console.log('HTTP server closed');
                 try {
+                    await closeRedis();
+                    console.log('Redis connection closed');
                     await mongoose.connection.close();
                     console.log('MongoDB connection closed');
                     process.exit(0);

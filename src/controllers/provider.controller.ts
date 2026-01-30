@@ -9,6 +9,8 @@ import WalletTransaction from '../models/WalletTransaction';
 import { sendToRole, sendToUser } from '../utils/eventBus';
 import { sendQueueUpdate } from '../utils/publicQueueBus';
 import { logAudit, getClientIp } from '../utils/audit';
+import { invalidateProviderCaches } from '../utils/providerQueries';
+import { invalidateSubscriptionCache } from '../utils/subscriptionLimits';
 
 const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
 
@@ -213,19 +215,6 @@ export const getMyServices = async (req: AuthRequest, res: Response) => {
     }
 };
 
-export const getMySubscriptions = async (req: AuthRequest, res: Response) => {
-    try {
-        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
-        const serviceIds = services.map(s => s._id);
-        const list = await ProviderSubscription.find({ serviceId: { $in: serviceIds } })
-            .sort({ createdAt: -1 })
-            .populate('serviceId');
-        res.json(list);
-    } catch (error: any) {
-        res.status(500).json({ message: error.message });
-    }
-};
-
 export const getMyProfile = async (req: AuthRequest, res: Response) => {
     try {
         const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider');
@@ -345,6 +334,10 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
+
+        // Invalidate caches after service creation
+        await invalidateProviderCaches(req.user.id);
+        await invalidateSubscriptionCache(req.user.id);
 
         res.status(201).json(service);
     } catch (error: any) {
@@ -545,6 +538,10 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
         service.deletedBy = req.user.id;
         service.status = 'PENDING'; // Set status to PENDING so it doesn't appear in active listings
         await service.save();
+
+        // Invalidate caches after service deletion
+        await invalidateProviderCaches(req.user.id);
+        await invalidateSubscriptionCache(req.user.id);
 
         sendQueueUpdate(String(service._id));
         res.json({ success: true });

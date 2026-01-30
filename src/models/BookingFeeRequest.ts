@@ -20,6 +20,10 @@ const BookingFeeRequestSchema = new Schema<IBookingFeeRequest>({
     createdAt: { type: Date, default: Date.now }
 });
 
+// Indexes for performance optimization
 BookingFeeRequestSchema.index({ status: 1, createdAt: -1 });
+BookingFeeRequestSchema.index({ userId: 1, createdAt: -1 });
+BookingFeeRequestSchema.index({ appointmentId: 1 });
+BookingFeeRequestSchema.index({ status: 1, userId: 1 });
 
 export default model<IBookingFeeRequest>('BookingFeeRequest', BookingFeeRequestSchema);

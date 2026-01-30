@@ -3,7 +3,7 @@ import { Schema, model, Document, Types } from 'mongoose';
 export interface ISubscriptionPayment extends Document {
     userId: Types.ObjectId;  // Provider user ID
     subscriptionId: Types.ObjectId;  // ProviderSubscription ID
-    serviceId: Types.ObjectId;
+    serviceId?: Types.ObjectId;  // Legacy field, no longer used
     period: string;  // e.g., "2025-01"
     amount: number;
     chapaReference: string;  // tx_ref from Chapa
@@ -18,7 +18,7 @@ export interface ISubscriptionPayment extends Document {
 const SubscriptionPaymentSchema = new Schema<ISubscriptionPayment>({
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'ProviderSubscription', required: true },
-    serviceId: { type: Schema.Types.ObjectId, ref: 'Service', required: true },
+    serviceId: { type: Schema.Types.ObjectId, ref: 'Service' },  // Legacy field, optional
     period: { type: String, required: true },
     amount: { type: Number, required: true },
     chapaReference: { type: String, required: true, unique: true },

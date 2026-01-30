@@ -138,29 +138,29 @@ export const approveProviderService = async (req: Request, res: Response) => {
         const providerServices = await Service.find({ providerUserId: service.providerUserId, deletedAt: null }).select('_id');
         const providerServiceIds = providerServices.map(s => s._id);
         for (const period of periods) {
-            const existing = await ProviderSubscription.findOne({ serviceId: service._id, period });
+            const existing = await ProviderSubscription.findOne({ providerId: service.providerUserId, period });
             if (existing) continue;
 
             const currentTrials = await ProviderSubscription.countDocuments({
                 period,
-                freeTrial: true,
-                serviceId: { $in: providerServiceIds }
+                providerId: service.providerUserId
             });
             const eligibleForTrial = currentTrials < PROVIDER_TRIAL_SERVICES;
 
             if (eligibleForTrial) {
                 await ProviderSubscription.create({
-                    serviceId: service._id,
+                    providerId: service.providerUserId,
                     period,
+                    tier: 'FREE',
                     amount: 0,
-                    status: 'PAID',
-                    freeTrial: true,
+                    status: 'ACTIVE',
                     paidAt: new Date()
                 });
             } else {
                 await ProviderSubscription.create({
-                    serviceId: service._id,
+                    providerId: service.providerUserId,
                     period,
+                    tier: 'FREE',
                     amount: PROVIDER_SUBSCRIPTION_FLAT,
                     status: 'PENDING'
                 });

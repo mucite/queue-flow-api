@@ -10,6 +10,7 @@ interface InitializePaymentParams {
     firstName: string;
     lastName: string;
     phone?: string;
+    returnUrl?: string;
     customization?: {
         title?: string;
         description?: string;
@@ -66,7 +67,7 @@ export const initializePayment = async (params: InitializePaymentParams): Promis
                 phone_number: params.phone,
                 tx_ref: params.txRef,
                 callback_url: CHAPA_CALLBACK_URL,
-                return_url: CHAPA_RETURN_URL,
+                return_url: params.returnUrl || CHAPA_RETURN_URL,
                 customization: {
                     title: params.customization?.title || 'Appointment',
                     description: params.customization?.description || 'Pay for appointment booking'

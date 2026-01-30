@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { getRedisClient, isRedisAvailable } from '../config/redis.config';
 import { logSecurityEvent } from '../utils/security';
 import { getClientIp } from '../utils/audit';
 
@@ -9,6 +10,8 @@ type RateLimitOptions = {
     keyPrefix: string;
     getKey?: (req: Request) => string;
     onLimit?: (req: Request) => void;
+    skipFailedRequests?: boolean;
+    skipSuccessfulRequests?: boolean;
 };
 
 type Bucket = {
@@ -17,66 +20,193 @@ type Bucket = {
     blockedUntil?: number;
 };
 
-const buckets = new Map<string, Bucket>();
+const memoryStore = new Map<string, Bucket>();
+let lastCleanup = Date.now();
+const CLEANUP_INTERVAL = 60000; // 1 minute
 
-const cleanup = (now: number, windowMs: number) => {
-    for (const [key, bucket] of buckets.entries()) {
+/**
+ * Efficient cleanup that runs at most once per minute
+ */
+const cleanupMemoryStore = (now: number, windowMs: number) => {
+    if (now - lastCleanup < CLEANUP_INTERVAL) return;
+
+    lastCleanup = now;
+    for (const [key, bucket] of memoryStore.entries()) {
         const expired = now - bucket.firstAt > windowMs;
         const unblocked = !bucket.blockedUntil || now > bucket.blockedUntil;
         if (expired && unblocked) {
-            buckets.delete(key);
+            memoryStore.delete(key);
         }
     }
 };
 
+/**
+ * Redis-based rate limiting using sliding window algorithm
+ * Falls back to memory if Redis is unavailable
+ */
+async function checkRateLimit(
+    key: string,
+    options: RateLimitOptions
+): Promise<{ allowed: boolean; current: number; resetAt: number }> {
+    const now = Date.now();
+
+    // Try Redis first
+    if (isRedisAvailable()) {
+        try {
+            const redis = getRedisClient();
+            const windowStart = now - options.windowMs;
+
+            // Check if blocked
+            const blockedUntil = await redis.get(`${key}:blocked`);
+            if (blockedUntil && parseInt(blockedUntil) > now) {
+                return {
+                    allowed: false,
+                    current: options.max + 1,
+                    resetAt: parseInt(blockedUntil)
+                };
+            }
+
+            // Use Redis sorted set for sliding window
+            const multi = redis.multi();
+
+            // Remove old entries outside the window
+            multi.zremrangebyscore(key, 0, windowStart);
+
+            // Count requests in current window
+            multi.zcard(key);
+
+            // Add current request with timestamp as score
+            multi.zadd(key, now, `${now}-${Math.random()}`);
+
+            // Set expiry on the key
+            multi.expire(key, Math.ceil(options.windowMs / 1000));
+
+            const results = await multi.exec();
+
+            if (!results) {
+                throw new Error('Redis multi exec failed');
+            }
+
+            // Get count before adding current request
+            const count = (results[1]?.[1] as number) || 0;
+
+            if (count >= options.max) {
+                // Block the user
+                await redis.setex(
+                    `${key}:blocked`,
+                    Math.ceil(options.blockMs / 1000),
+                    (now + options.blockMs).toString()
+                );
+
+                return {
+                    allowed: false,
+                    current: count + 1,
+                    resetAt: now + options.blockMs
+                };
+            }
+
+            return {
+                allowed: true,
+                current: count + 1,
+                resetAt: now + options.windowMs
+            };
+        } catch (error) {
+            console.error('[RateLimit] Redis error, falling back to memory:', error);
+            // Fall through to memory store
+        }
+    }
+
+    // Fallback to the memory store
+    cleanupMemoryStore(now, options.windowMs);
+
+    const bucket = memoryStore.get(key) || { count: 0, firstAt: now };
+
+    if (bucket.blockedUntil && now < bucket.blockedUntil) {
+        return {
+            allowed: false,
+            current: bucket.count,
+            resetAt: bucket.blockedUntil
+        };
+    }
+
+    if (now - bucket.firstAt > options.windowMs) {
+        bucket.count = 0;
+        bucket.firstAt = now;
+    }
+
+    bucket.count += 1;
+
+    if (bucket.count > options.max) {
+        bucket.blockedUntil = now + options.blockMs;
+        memoryStore.set(key, bucket);
+
+        return {
+            allowed: false,
+            current: bucket.count,
+            resetAt: bucket.blockedUntil
+        };
+    }
+
+    memoryStore.set(key, bucket);
+
+    return {
+        allowed: true,
+        current: bucket.count,
+        resetAt: now + options.windowMs
+    };
+}
+
 export const createRateLimiter = (options: RateLimitOptions) => {
     return async (req: Request, res: Response, next: NextFunction) => {
-        const now = Date.now();
-        cleanup(now, options.windowMs);
-        const baseKey = options.getKey ? options.getKey(req) : req.ip;
-        const key = `${options.keyPrefix}:${baseKey}`;
-        const bucket = buckets.get(key) || { count: 0, firstAt: now };
+        try {
+            const baseKey = options.getKey ? options.getKey(req) : req.ip;
+            const key = `ratelimit:${options.keyPrefix}:${baseKey}`;
 
-        if (bucket.blockedUntil && now < bucket.blockedUntil) {
-            const waitSeconds = Math.ceil((bucket.blockedUntil - now) / 1000);
-            const waitMinutes = Math.ceil(waitSeconds / 60);
-            return res.status(429).json({
-                message: `Too many requests. Please wait ${waitMinutes} ${waitMinutes === 1 ? 'minute' : 'minutes'} and try again.`,
-                retryAfter: waitSeconds,
-                blockedUntil: bucket.blockedUntil
-            });
+            const result = await checkRateLimit(key, options);
+
+            // Set a standard rate limit header
+            res.setHeader('X-RateLimit-Limit', options.max.toString());
+            res.setHeader('X-RateLimit-Remaining', Math.max(0, options.max - result.current).toString());
+            res.setHeader('X-RateLimit-Reset', new Date(result.resetAt).toISOString());
+
+            if (!result.allowed) {
+                const waitSeconds = Math.ceil((result.resetAt - Date.now()) / 1000);
+                const waitMinutes = Math.ceil(waitSeconds / 60);
+
+                res.setHeader('Retry-After', waitSeconds.toString());
+
+                options.onLimit?.(req);
+
+                return res.status(429).json({
+                    error: 'Too Many Requests',
+                    message: `Rate limit exceeded. Please wait ${waitMinutes} ${waitMinutes === 1 ? 'minute' : 'minutes'} and try again.`,
+                    retryAfter: waitSeconds,
+                    resetAt: new Date(result.resetAt).toISOString()
+                });
+            }
+
+            next();
+        } catch (error) {
+            console.error('[RateLimit] Unexpected error:', error);
+            // On error, allow request through but log it
+            next();
         }
-
-        if (now - bucket.firstAt > options.windowMs) {
-            bucket.count = 0;
-            bucket.firstAt = now;
-        }
-
-        bucket.count += 1;
-        if (bucket.count > options.max) {
-            bucket.blockedUntil = now + options.blockMs;
-            buckets.set(key, bucket);
-            options.onLimit?.(req);
-            const waitSeconds = Math.ceil(options.blockMs / 1000);
-            const waitMinutes = Math.ceil(waitSeconds / 60);
-            return res.status(429).json({
-                message: `Too many requests. Please wait ${waitMinutes} ${waitMinutes === 1 ? 'minute' : 'minutes'} and try again.`,
-                retryAfter: waitSeconds,
-                blockedUntil: bucket.blockedUntil
-            });
-        }
-
-        buckets.set(key, bucket);
-        next();
     };
 };
 
+/**
+ * Login rate limiter - strict limits per IP+phone combination
+ */
 export const createLoginLimiter = () => createRateLimiter({
-    windowMs: 15 * 60 * 1000, // 15 minute window
-    max: 8, // Allow 8 attempts in 15 minutes (reasonable for users who forget password)
-    blockMs: 2 * 60 * 1000, // Block for 2 minutes (fair, not too harsh)
+    windowMs: 15 * 60 * 1000, // 15-minute window
+    max: 8, // 8 attempts per 15 minutes
+    blockMs: 15 * 60 * 1000, // Block for 15 minutes (increased from 2)
     keyPrefix: 'login',
-    getKey: req => `${req.ip}:${String(req.body?.phone || '').trim()}`,
+    getKey: req => {
+        const phone = String(req.body?.phone || '').trim();
+        const ip = req.ip || getClientIp(req);
+        return `${ip}:${phone}`;
+    },
     onLimit: req => {
         void logSecurityEvent({
             type: 'LOGIN_RATE_LIMIT',
@@ -90,19 +220,125 @@ export const createLoginLimiter = () => createRateLimiter({
     }
 });
 
-export const createApiLimiter = () => createRateLimiter({
-    windowMs: 5 * 60 * 1000,
-    max: 300,
-    blockMs: 5 * 60 * 1000,
-    keyPrefix: 'api',
+/**
+ * API rate limiter - general endpoint protection
+ * Scaled for production with 100k+ users
+ */
+export const createApiLimiter = () => {
+    const isTest = process.env.NODE_ENV === 'test' || process.env.LOAD_TEST_MODE === 'true';
+
+    return createRateLimiter({
+        windowMs: 60 * 1000, // 1-minute window
+        max: isTest ? 10000 : 100, // 100 req/min in production (6000/hour)
+        blockMs: 60 * 1000, // Block for 1 minute
+        keyPrefix: 'api',
+        onLimit: req => {
+            void logSecurityEvent({
+                type: 'API_RATE_LIMIT',
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: 'API rate limit exceeded'
+            });
+        }
+    });
+};
+
+/**
+ * Strict rate limiter for sensitive operations (password reset, etc)
+ */
+export const createStrictLimiter = () => createRateLimiter({
+    windowMs: 60 * 60 * 1000, // 1-hour window
+    max: 5, // Only 5 attempts per hour
+    blockMs: 60 * 60 * 1000, // Block for 1 hour
+    keyPrefix: 'strict',
     onLimit: req => {
         void logSecurityEvent({
-            type: 'API_RATE_LIMIT',
+            type: 'STRICT_RATE_LIMIT',
             ip: getClientIp(req),
             userAgent: req.headers['user-agent'],
             path: req.originalUrl,
             method: req.method,
-            message: 'API rate limit exceeded'
+            message: 'Strict rate limit exceeded'
         });
     }
 });
+
+/**
+ * Flexible rate limiter for read-heavy operations
+ */
+export const createReadLimiter = () => {
+    const isTest = process.env.NODE_ENV === 'test' || process.env.LOAD_TEST_MODE === 'true';
+
+    return createRateLimiter({
+        windowMs: 60 * 1000, // 1 minute window
+        max: isTest ? 20000 : 200, // 200 req/min for read operations
+        blockMs: 30 * 1000, // Block for 30 seconds only
+        keyPrefix: 'read',
+        onLimit: req => {
+            void logSecurityEvent({
+                type: 'READ_RATE_LIMIT',
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: 'Read rate limit exceeded'
+            });
+        }
+    });
+};
+
+/**
+ * Clear rate limit for a specific key (useful for admin operations)
+ */
+export async function clearRateLimit(keyPrefix: string, identifier: string): Promise<boolean> {
+    try {
+        if (isRedisAvailable()) {
+            const redis = getRedisClient();
+            const key = `ratelimit:${keyPrefix}:${identifier}`;
+            await redis.del(key, `${key}:blocked`);
+            return true;
+        } else {
+            // Clear from memory store
+            for (const key of memoryStore.keys()) {
+                if (key.includes(identifier)) {
+                    memoryStore.delete(key);
+                }
+            }
+            return true;
+        }
+    } catch (error) {
+        console.error('[RateLimit] Error clearing rate limit:', error);
+        return false;
+    }
+}
+
+/**
+ * Get rate limit status for a key
+ */
+export async function getRateLimitStatus(keyPrefix: string, identifier: string): Promise<{
+    current: number;
+    limit: number;
+    resetAt: Date | null;
+} | null> {
+    try {
+        if (isRedisAvailable()) {
+            const redis = getRedisClient();
+            const key = `ratelimit:${keyPrefix}:${identifier}`;
+
+            const count = await redis.zcard(key);
+            const ttl = await redis.ttl(key);
+
+            return {
+                current: count,
+                limit: 100, // Default, should be passed as param in real usage
+                resetAt: ttl > 0 ? new Date(Date.now() + ttl * 1000) : null
+            };
+        }
+        return null;
+    } catch (error) {
+        console.error('[RateLimit] Error getting rate limit status:', error);
+        return null;
+    }
+}

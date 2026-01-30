@@ -18,6 +18,8 @@ import auditRoutes from './routes/audit.routes';
 import adminRoutes from './routes/admin.routes';
 import disputeRoutes from './routes/dispute.routes';
 import verifaydaRoutes from './routes/verifayda.routes';
+import healthRoutes from './routes/health.routes';
+import adminRateLimitRoutes from './routes/admin.rateLimit.routes';
 import errorHandler from "./middleware/errorHandler";
 import { createApiLimiter } from './middleware/rateLimit';
 import { performanceMonitor } from './middleware/performance';
@@ -50,7 +52,13 @@ app.get('/ready', (req, res) => {
 // Maintenance mode - must be before routes
 app.use('/api', maintenanceMode);
 
-app.use('/api', createApiLimiter());
+// Rate limiting (can be disabled for load testing)
+if (process.env.LOAD_TEST_MODE !== 'true') {
+    app.use('/api', createApiLimiter());
+    console.log('[Rate Limit] Enabled: 100 requests per minute per IP (Redis-backed)');
+} else {
+    console.log('[Rate Limit] DISABLED for load testing');
+}
 
 // Performance monitoring - logs slow requests (>100ms)
 app.use(performanceMonitor);
@@ -72,6 +80,8 @@ app.use('/api/audit', auditRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', disputeRoutes);
 app.use('/api/verifayda', verifaydaRoutes);
+app.use('/api/health', healthRoutes);
+app.use('/api/admin/rate-limit', adminRateLimitRoutes);
 app.use(errorHandler);
 
 export default app;

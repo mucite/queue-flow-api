@@ -16,6 +16,7 @@ import {logAudit, getClientIp} from '../utils/audit';
 import {refundPayment} from '../services/chapa.service';
 import {queueService} from '../services/queue.service';
 import {FinancialService} from '../services/financial.service';
+import {invalidateProviderCaches} from '../utils/providerQueries';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -388,6 +389,12 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
              staff?.assignedDeskNumber
          );
 
+        // Invalidate provider caches after status change
+        const service = await Service.findById(updated.serviceId).select('providerUserId');
+        if (service) {
+            await invalidateProviderCaches(String(service.providerUserId));
+        }
+
         // Log audit trail
         await logAudit({
             userId: req.user.id,
@@ -442,6 +449,12 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
         // Use service layer for business logic
         const updated = await queueService.completeAppointment(appointmentId);
 
+        // Invalidate provider caches after completion
+        const service = await Service.findById(updated.serviceId).select('providerUserId');
+        if (service) {
+            await invalidateProviderCaches(String(service.providerUserId));
+        }
+
         // Log audit trail
         await logAudit({
             userId: req.user.id,
@@ -473,6 +486,12 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
 
         // Use service layer for business logic (includes transaction, debt, notifications)
         const updated = await queueService.missAppointment(appointmentId);
+
+        // Invalidate provider caches after miss
+        const service = await Service.findById(updated.serviceId).select('providerUserId');
+        if (service) {
+            await invalidateProviderCaches(String(service.providerUserId));
+        }
 
         // Log audit trail
         await logAudit({
@@ -513,6 +532,12 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     appointment.cancelledAt = new Date();
     appointment.cancellationReason = req.body.reason || 'Released by staff without penalty';
     await appointment.save();
+
+    // Invalidate provider caches after release
+    const service = await Service.findById(appointment.serviceId).select('providerUserId');
+    if (service) {
+        await invalidateProviderCaches(String(service.providerUserId));
+    }
 
     sendQueueUpdate(String(appointment.serviceId));
 
@@ -651,6 +676,13 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     appointment.cancelledByRole = 'CUSTOMER';
     appointment.cancelledAt = new Date();
     await appointment.save();
+
+    // Invalidate provider caches after cancellation
+    const service = await Service.findById(appointment.serviceId).select('providerUserId');
+    if (service) {
+        await invalidateProviderCaches(String(service.providerUserId));
+    }
+
     sendQueueUpdate(String(appointment.serviceId));
 
     await logAudit({

@@ -65,4 +65,10 @@ AuditLogSchema.index({ userRole: 1, createdAt: -1 });
 AuditLogSchema.index({ resourceId: 1, createdAt: -1 });
 AuditLogSchema.index({ createdAt: -1 });
 
+// TTL Index - Auto-delete logs older than 90 days
+AuditLogSchema.index({ createdAt: 1 }, {
+    expireAfterSeconds: 90 * 24 * 60 * 60,  // 90 days (7,776,000 seconds)
+    name: 'ttl_audit_logs'
+});
+
 export default model<IAuditLog>('AuditLog', AuditLogSchema);

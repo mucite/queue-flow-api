@@ -2,24 +2,36 @@ import { Router } from 'express';
 import auth from '../middleware/auth';
 import role from '../middleware/role';
 import {
-    createSubscriptionInvoice,
-    listSubscriptions,
-    createFreeTrial,
+    getTierConfigurations,
+    getMySubscription,
+    upgradeToStandard,
+    upgradeToTier,
+    initializePaidTierPayment,
+    checkPaymentStatus,
+    listAllSubscriptions,
     generateMonthlyInvoices,
-    initializeSubscriptionPayment,
-    checkSubscriptionPaymentStatus
+    grantTierTrial,
+    downgradeSubscription,
+    adminChangeTier
 } from '../controllers/subscription.controller';
 
 const router = Router();
 
-// Admin routes
-router.post('/invoices', auth, role('ADMIN'), createSubscriptionInvoice);
-router.get('/invoices', auth, role('ADMIN'), listSubscriptions);
-router.post('/invoices/generate', auth, role('ADMIN'), generateMonthlyInvoices);
-router.post('/trial', auth, role('ADMIN'), createFreeTrial);
+// Public routes (no auth required)
+router.get('/tiers', getTierConfigurations);
 
-// Provider payment routes (Chapa integration)
-router.post('/pay', auth, role('PROVIDER'), initializeSubscriptionPayment);
-router.get('/payment-status/:paymentId', auth, role('PROVIDER'), checkSubscriptionPaymentStatus);
+// Provider routes
+router.get('/me', auth, role('PROVIDER'), getMySubscription);
+router.post('/upgrade-to-standard', auth, role('PROVIDER'), upgradeToStandard);
+router.post('/upgrade-tier', auth, role('PROVIDER'), upgradeToTier);
+router.post('/pay', auth, role('PROVIDER'), initializePaidTierPayment);
+router.get('/payment-status/:paymentId', auth, role('PROVIDER'), checkPaymentStatus);
+router.post('/downgrade-tier', auth, role('PROVIDER'), downgradeSubscription);
+
+// Admin routes
+router.get('/all', auth, role('ADMIN'), listAllSubscriptions);
+router.post('/generate-invoices', auth, role('ADMIN'), generateMonthlyInvoices);
+router.post('/grant-trial', auth, role('ADMIN'), grantTierTrial);
+router.post('/admin/change-tier', auth, role('ADMIN'), adminChangeTier);
 
 export default router;

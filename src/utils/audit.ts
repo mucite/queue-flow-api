@@ -1,6 +1,7 @@
 import { Request } from 'express';
 import AuditLog, { AuditAction, UserRole } from '../models/AuditLog';
 import { Types } from 'mongoose';
+import { shouldLogAudit, getAuditMode } from '../config/audit.config';
 
 interface AuditParams {
     userId?: string | Types.ObjectId;
@@ -13,13 +14,30 @@ interface AuditParams {
     errorMessage?: string;
     ip?: string;
     userAgent?: string;
+    force?: boolean;  // Force logging even if filtered by mode
 }
 
 /**
- * Log an audit event
+ * Log an audit event with smart filtering
  */
 export const logAudit = async (params: AuditParams): Promise<void> => {
     try {
+        // Always log failures regardless of mode
+        const isFailure = params.status === 'FAILED';
+        const isForced = params.force === true;
+        const auditMode = getAuditMode();
+
+        // Check if we should log this action
+        if (!isFailure && !isForced && !shouldLogAudit(params.action, auditMode)) {
+            // Skip logging for low-priority actions based on mode
+            return;
+        }
+
+        // Sampling for successful LOGIN events (log only 10%)
+        if (params.action === 'LOGIN' && params.status !== 'FAILED' && Math.random() > 0.1) {
+            return; // Skip 90% of successful logins
+        }
+
         await AuditLog.create({
             userId: params.userId,
             userRole: params.userRole,
@@ -82,6 +100,7 @@ export const logAuditFromRequest = async (
         details?: Record<string, any>;
         status?: 'SUCCESS' | 'FAILED';
         errorMessage?: string;
+        force?: boolean;
     }
 ): Promise<void> => {
     const user = (req as any).user;
@@ -96,6 +115,7 @@ export const logAuditFromRequest = async (
         status: options?.status,
         errorMessage: options?.errorMessage,
         ip: getClientIp(req),
-        userAgent: req.headers['user-agent']
+        userAgent: req.headers['user-agent'],
+        force: options?.force
     });
 };

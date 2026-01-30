@@ -15,7 +15,7 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
     try {
         if (req.user.role === 'PROVIDER') {
             // Check cache first to avoid 5+ DB queries on every request
-            const cached = getProviderStatus(req.user.id);
+            const cached = await getProviderStatus(req.user.id);
             if (cached) {
                 // Allow payment and GET requests even if frozen/unpaid
                 const allowPayment = req.method === 'POST' && req.originalUrl.includes('/subscriptions/pay');
@@ -64,7 +64,7 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
             }
 
             // Cache the result (2-minute TTL to minimize stale data)
-            setProviderStatus(req.user.id, !!unpaid, !!overdue);
+            await setProviderStatus(req.user.id, !!unpaid, !!overdue);
 
             // Allow payment and GET requests even if frozen/unpaid
             const allowPayment = req.method === 'POST' && req.originalUrl.includes('/subscriptions/pay');

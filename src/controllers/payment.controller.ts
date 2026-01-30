@@ -12,6 +12,7 @@ import { sendToUser } from '../utils/eventBus';
 import { sendQueueUpdate } from '../utils/publicQueueBus';
 import { logAudit, getClientIp } from '../utils/audit';
 import { invalidateProviderStatus } from '../utils/providerStatusCache';
+import { invalidateProviderCaches } from '../utils/providerQueries';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -389,6 +390,12 @@ async function processSuccessfulPayment(payment: any) {
         payment.reservedUntil = undefined;  // Release reservation
         await payment.save();
 
+        // Invalidate provider caches after appointment booking
+        const service = await Service.findById(serviceId).select('providerUserId');
+        if (service) {
+            await invalidateProviderCaches(String(service.providerUserId));
+        }
+
         // Send notifications
         sendToUser(String(payment.userId), 'payment-success', {
             appointmentId: appointment[0]._id,
@@ -432,18 +439,17 @@ async function processSuccessfulSubscriptionPayment(payment: any, chapaResponse:
     // Update subscription invoice
     const subscription = await ProviderSubscription.findById(payment.subscriptionId);
     if (subscription) {
-        subscription.status = 'PAID';
+        subscription.status = 'ACTIVE';
         subscription.paymentId = payment._id;
         subscription.paidAt = new Date();
         await subscription.save();
 
         // Invalidate provider status cache
-        const service = await Service.findById(subscription.serviceId).select('providerUserId');
-        if (service?.providerUserId) {
-            invalidateProviderStatus(String(service.providerUserId));
+        if (subscription.providerId) {
+            invalidateProviderStatus(String(subscription.providerId));
 
             // Notify provider
-            sendToUser(String(service.providerUserId), 'subscription-paid', {
+            sendToUser(String(subscription.providerId), 'subscription-paid', {
                 subscriptionId: subscription._id,
                 period: subscription.period,
                 amount: payment.amount
