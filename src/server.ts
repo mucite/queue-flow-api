@@ -87,10 +87,10 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
             console.log('[Cron Job] SMS 2-hour reminder job started (runs every 15 minutes)');
 
             startSubscriptionExpiryJob();
-            console.log('[Cron Job] Subscription expiry job started (runs daily at 00:05 UTC)');
+            console.log('[Cron Job] Subscription expiry job started (runs daily at 00:05 Ethiopian Time)');
 
             startSubscriptionRenewalJob();
-            console.log('[Cron Job] Subscription renewal job started (runs monthly on 1st at 00:00 UTC)');
+            console.log('[Cron Job] Subscription renewal job started (runs monthly on 1st at 00:00 Ethiopian Time)');
         });
 
         // Graceful shutdown

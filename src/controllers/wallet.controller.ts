@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import User from '../models/User';
-import WalletTransaction from '../models/WalletTransaction';
+import WalletTransaction, { formatTransactionReason } from '../models/WalletTransaction';
 import { sendToUser } from '../utils/eventBus';
 
 interface AuthRequest extends Request {
@@ -24,19 +24,45 @@ export const getDebt = async (req: AuthRequest, res: Response) => {
         const user = await User.findById(req.user.id).select('walletDebt');
         if (!user) return res.status(404).json({ message: 'User not found' });
 
-        // Get debt history
-        const debtHistory = await WalletTransaction.find({
+        // Pagination parameters
+        const limit = Math.max(1, Math.min(Number(req.query.limit) || 5, 200));
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const skip = (page - 1) * limit;
+
+        // Date filtering - current Ethiopian month (last 30 days as approximation)
+        const thirtyDaysAgo = new Date();
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+        // Build query
+        const query: any = {
             userId: req.user.id,
-            type: 'DEBT'
-        })
-            .sort({ createdAt: -1 })
-            .limit(10)
-            .populate('appointmentId', 'appointmentDate serviceId')
-            .lean();
+            type: 'DEBT',
+            createdAt: { $gte: thirtyDaysAgo }
+        };
+
+        // Get debt history with pagination
+        const [debtHistory, total] = await Promise.all([
+            WalletTransaction.find(query)
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limit)
+                .populate('appointmentId', 'appointmentDate serviceId')
+                .lean(),
+            WalletTransaction.countDocuments(query)
+        ]);
+
+        // Format reasons for readability
+        const formattedHistory = debtHistory.map(item => ({
+            ...item,
+            reasonFormatted: formatTransactionReason(item.reason)
+        }));
 
         res.json({
             walletDebt: user.walletDebt,
-            debtHistory
+            debtHistory: formattedHistory,
+            total,
+            page,
+            limit
         });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -130,8 +156,15 @@ export const listWalletTransactions = async (req: AuthRequest, res: Response) =>
                 .lean(),
             WalletTransaction.countDocuments(query)
         ]);
+
+        // Format reasons for readability
+        const formattedItems = items.map(item => ({
+            ...item,
+            reasonFormatted: formatTransactionReason(item.reason)
+        }));
+
         res.json({
-            items,
+            items: formattedItems,
             total,
             page,
             limit

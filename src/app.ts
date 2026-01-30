@@ -24,6 +24,7 @@ import errorHandler from "./middleware/errorHandler";
 import { createApiLimiter } from './middleware/rateLimit';
 import { performanceMonitor } from './middleware/performance';
 import maintenanceMode, { healthCheck } from './middleware/maintenance';
+import { ethiopianDateMiddleware } from './middleware/ethiopianDate';
 
 const app = express();
 
@@ -33,6 +34,9 @@ app.set('trust proxy', true);
 const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
 app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
+
+// Ethiopian date transformation - converts all Date objects in responses
+app.use(ethiopianDateMiddleware);
 
 // Health check endpoint (no rate limiting, no maintenance mode)
 app.get('/health', healthCheck);

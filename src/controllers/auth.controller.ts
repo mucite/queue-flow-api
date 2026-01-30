@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import * as bcrypt from 'bcryptjs';
-import * as jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import User, { IUser } from '../models/User';
 import Service from '../models/Service';
 import { logSecurityEvent } from '../utils/security';

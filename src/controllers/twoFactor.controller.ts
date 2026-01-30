@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
-import * as bcrypt from 'bcryptjs';
-import * as jwt from 'jsonwebtoken';
-import * as speakeasy from 'speakeasy';
-import * as QRCode from 'qrcode';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import speakeasy from 'speakeasy';
+import QRCode from 'qrcode';
 import User from '../models/User';
 import { encrypt, decrypt, generateBackupCodes } from '../utils/crypto';
 import { logSecurityEvent } from '../utils/security';

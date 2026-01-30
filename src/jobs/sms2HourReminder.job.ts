@@ -1,8 +1,7 @@
 import cron from 'node-cron';
 import Appointment from '../models/Appointment';
-import User from '../models/User';
-import Service from '../models/Service';
 import { send2HourReminderSMS } from '../services/sms.service';
+import { formatEthiopianLog } from '../middleware/ethiopianDate';
 
 /**
  * SMS 2-Hour Reminder Job
@@ -22,7 +21,9 @@ export const start2HourReminderJob = () => {
             const twoHoursLater = new Date(now.getTime() + 2 * 60 * 60 * 1000); // +2 hours
             const twoHours15Later = new Date(now.getTime() + 135 * 60 * 1000); // +2 hours 15 min
 
-            console.log(`[SMS 2-Hour Reminder] Running at ${now.toISOString()}`);
+            // Log in Ethiopian timezone with calendar
+            const ethTime = formatEthiopianLog(now);
+            console.log(`[SMS 2-Hour Reminder] Running at ${ethTime}`);
 
             // Find appointments in the 2-hour window that haven't received reminder yet
             const upcomingAppointments = await Appointment.find({
@@ -46,8 +47,9 @@ export const start2HourReminderJob = () => {
                         continue;
                     }
 
-                    // Format appointment time
+                    // Format appointment time in Ethiopian timezone
                     const appointmentTime = new Date(appointment.appointmentDate).toLocaleTimeString('en-US', {
+                        timeZone: 'Africa/Addis_Ababa',
                         hour: 'numeric',
                         minute: '2-digit',
                         hour12: true

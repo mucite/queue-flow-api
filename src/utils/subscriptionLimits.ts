@@ -1,6 +1,4 @@
 import ProviderSubscription from '../models/ProviderSubscription';
-import Service from '../models/Service';
-import Appointment from '../models/Appointment';
 import {
     SubscriptionTier,
     getTierLimits,
@@ -27,41 +25,6 @@ import { cache, CACHE_NAMESPACES } from './cache';
  * - When displaying post-payment confirmation
  */
 const SUBSCRIPTION_CACHE_TTL = 30; // 30 seconds - short TTL to prevent stale data after upgrades/payments
-
-/**
- * Subscription tier pricing (in Ethiopian Birr)
- * @deprecated Use getTierPrice() from subscription.config.ts instead
- */
-export const TIER_PRICING = {
-    FREE: 0,
-    STANDARD: 1000,
-    PRO: 2000
-} as const;
-
-/**
- * Subscription tier limits
- * @deprecated Use getTierLimits() from subscription.config.ts instead
- */
-export const TIER_LIMITS = {
-    FREE: {
-        services: 1,
-        desks: 1,
-        monthlyAppointments: 30,
-        staff: 1
-    },
-    STANDARD: {
-        services: 3,
-        desks: 3,
-        monthlyAppointments: 200,
-        staff: 3
-    },
-    PRO: {
-        services: Infinity,
-        desks: Infinity,
-        monthlyAppointments: Infinity,
-        staff: Infinity
-    }
-} as const;
 
 export type { SubscriptionTier };
 
@@ -225,7 +188,7 @@ export async function getProviderUsageStats(providerId: string, fresh: boolean =
 }
 
 /**
- * Check if provider subscription is active and valid
+ * Check if the provider subscription is active and valid
  */
 export async function isSubscriptionActive(providerId: string): Promise<boolean> {
     const subscription = await getProviderSubscription(providerId);

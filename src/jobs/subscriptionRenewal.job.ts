@@ -5,14 +5,16 @@ import { getTierPrice } from '../config/subscription.config';
 import { getCurrentPeriod, getLastPeriod } from '../utils/dateHelpers';
 import { invalidateSubscriptionCache } from '../utils/subscriptionLimits';
 import { processBatch } from '../utils/batchProcessor';
+import { formatEthiopianLog } from '../middleware/ethiopianDate';
 
 /**
  * Subscription Renewal Job
- * Runs on 1st of every month at 00:00 UTC to auto-generate renewal invoices
+ * Runs on 1st of every month at 00:00 Ethiopian Time to auto-generate renewal invoices
  *
  * Features:
  * - Finds all STANDARD/PRO subscriptions from last month with autoRenew=true
- * - Creates new PENDING subscription for the current month-Amount based on tier (no prorating)
+ * - Creates new PENDING subscription for the current month
+ * - Amount based on tier (no prorating)
  * - Prevents duplicate invoices
  * - Sends renewal notification events
  */
@@ -22,8 +24,9 @@ export const generateRenewalInvoices = async () => {
         const now = new Date();
         const currentPeriod = getCurrentPeriod();
         const lastPeriod = getLastPeriod();
+        const timestamp = formatEthiopianLog(now);
 
-        console.log(`[Subscription Renewal Job] Running for period ${currentPeriod} at ${now.toISOString()}`);
+        console.log(`[Subscription Renewal Job] Running for period ${currentPeriod} at ${timestamp}`);
 
         const created: any[] = [];
         const skipped: any[] = [];
@@ -124,10 +127,10 @@ export const generateRenewalInvoices = async () => {
 
 /**
  * Start the subscription renewal cron job
- * Schedule: 1st of every month at 00:00 UTC (3:00 AM EAT)
+ * Schedule: 1st of every month at 00:00 Ethiopian Time
  */
 export const startSubscriptionRenewalJob = () => {
-    // Run on 1st of every month at 00:00 UTC
+    // Run on 1st of every month at 00:00 Ethiopian Time
     cron.schedule('0 0 1 * *', async () => {
         try {
             await generateRenewalInvoices();
@@ -135,8 +138,8 @@ export const startSubscriptionRenewalJob = () => {
             console.error('[Subscription Renewal Job] Cron execution error:', error);
         }
     }, {
-        timezone: 'UTC'
+        timezone: 'Africa/Addis_Ababa'
     });
 
-    console.log('[Subscription Renewal Job] Scheduled to run on 1st of every month at 00:00 UTC');
+    console.log('[Subscription Renewal Job] Scheduled to run on 1st of every month at 00:00 Ethiopian Time');
 };

@@ -1,6 +1,9 @@
 /**
  * Date Helper Utilities
  * Eliminates duplicate period calculation logic across the codebase
+ *
+ * NOTE: For Ethiopian date/time formatting, import directly from:
+ * - middleware/ethiopianDate.ts (formatEthiopianLog, toEthiopianFormat)
  */
 
 /**

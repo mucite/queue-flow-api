@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import { processAppointmentTimeouts } from '../services/appointmentTimeout.service';
+import { formatEthiopianLog } from '../middleware/ethiopianDate';
 
 /**
  * Appointment Timeout Background Job
@@ -11,21 +12,19 @@ import { processAppointmentTimeouts } from '../services/appointmentTimeout.servi
  */
 export const startAppointmentTimeoutJob = () => {
     // Run every 15 minutes: */15 * * * *
+    // Timezone: Africa/Addis_Ababa (Ethiopian Time)
     cron.schedule('*/15 * * * *', async () => {
-        const timestamp = new Date().toISOString();
-        console.log(`[Cron Job] Appointment Timeout Check Started: ${timestamp}`);
+        const timestamp = formatEthiopianLog();
+        console.log(`[Appointment Timeout Job] Started at ${timestamp}`);
 
         try {
             const stats = await processAppointmentTimeouts();
-            console.log(`[Cron Job] Completed:`, {
-                timestamp,
-                softReminders: stats.softReminders,
-                hardTimeouts: stats.hardTimeouts,
-                oldCleanups: stats.oldCleanups,
-                totalRefunded: `${stats.totalRefunded} Birr`
+            console.log(`[Appointment Timeout Job] Completed at ${timestamp}:`, {
+                missedCount: stats.missedCount,
+                hardTimeouts: stats.hardTimeouts
             });
         } catch (error) {
-            console.error('[Cron Job] Error processing appointment timeouts:', error);
+            console.error('[Appointment Timeout Job] Error:', error);
         }
     });
 

@@ -5,10 +5,11 @@ import { invalidateProviderStatus } from '../utils/providerStatusCache';
 import { invalidateSubscriptionCache } from '../utils/subscriptionLimits';
 import { TRANSITION_RULES } from '../config/subscription.config';
 import { processBatch } from '../utils/batchProcessor';
+import { formatEthiopianLog } from '../middleware/ethiopianDate';
 
 /**
  * Subscription Expiry Job
- * Runs daily at 00:05 UTC (3:05 AM EAT) to handle expired subscriptions
+ * Runs daily at 00:05 Ethiopian Time to handle expired subscriptions
  *
  * Features:
  * - Finds ACTIVE subscriptions that have expired
@@ -23,7 +24,8 @@ const GRACE_PERIOD_MS = TRANSITION_RULES.gracePeriodDays * 24 * 60 * 60 * 1000;
 export const checkExpiredSubscriptions = async () => {
     try {
         const now = new Date();
-        console.log(`[Subscription Expiry Job] Running at ${now.toISOString()}`);
+        const timestamp = formatEthiopianLog(now);
+        console.log(`[Subscription Expiry Job] Running at ${timestamp}`);
 
         let gracePeriodCount = 0;
         let downgradedCount = 0;
@@ -121,10 +123,10 @@ export const checkExpiredSubscriptions = async () => {
 
 /**
  * Start the subscription expiry cron job
- * Schedule: Every day at 00:05 UTC (3:05 AM EAT)
+ * Schedule: Every day at 00:05 EAT (Ethiopian Time)
  */
 export const startSubscriptionExpiryJob = () => {
-    // Run daily at 00:05 UTC
+    // Run daily at 00:05 Ethiopian Time
     cron.schedule('5 0 * * *', async () => {
         try {
             await checkExpiredSubscriptions();
@@ -132,8 +134,8 @@ export const startSubscriptionExpiryJob = () => {
             console.error('[Subscription Expiry Job] Cron execution error:', error);
         }
     }, {
-        timezone: 'UTC'
+        timezone: 'Africa/Addis_Ababa'
     });
 
-    console.log('[Subscription Expiry Job] Scheduled to run daily at 00:05 UTC');
+    console.log('[Subscription Expiry Job] Scheduled to run daily at 00:05 Ethiopian Time');
 };

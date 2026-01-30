@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import Payment from '../models/Payment';
+import { formatEthiopianLog } from '../middleware/ethiopianDate';
 
 /**
  * Expire old payment reservations
@@ -10,6 +11,7 @@ export const startPaymentReservationJob = () => {
     cron.schedule('*/2 * * * *', async () => {
         try {
             const now = new Date();
+            const timestamp = formatEthiopianLog(now);
 
             // Find payments with expired reservations that are still PENDING
             const result = await Payment.updateMany(
@@ -26,12 +28,12 @@ export const startPaymentReservationJob = () => {
             );
 
             if (result.modifiedCount > 0) {
-                console.log(`[Payment Reservation Job] Expired ${result.modifiedCount} old payment reservations`);
+                console.log(`[Payment Reservation Job] Expired ${result.modifiedCount} old payment reservations at ${timestamp}`);
             }
         } catch (error) {
             console.error('[Payment Reservation Job] Error:', error);
         }
     });
 
-    console.log('[Cron Job] Payment Reservation Job Scheduled (Every 2 minutes)');
+    console.log('[Payment Reservation Job] Scheduled to run every 2 minutes');
 };
