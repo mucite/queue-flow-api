@@ -16,7 +16,7 @@ export const LAST_MINUTE_CANCEL_WINDOW_HOURS = Number(process.env.LAST_MINUTE_CA
 export const NO_SHOW_FEE = Number(process.env.NO_SHOW_FEE || 25);
 export const PLATFORM_NO_SHOW_SHARE = Number(process.env.PLATFORM_NO_SHOW_SHARE || 5);
 export const PROVIDER_NO_SHOW_SHARE = Number(process.env.PROVIDER_NO_SHOW_SHARE || 20);
-export const PROVIDER_SUBSCRIPTION_FLAT = Number(process.env.PROVIDER_SUBSCRIPTION_FLAT || 1200);
+export const PROVIDER_SUBSCRIPTION_FLAT = Number(process.env.PROVIDER_SUBSCRIPTION_FLAT || 2000);
 export const PROVIDER_TRIAL_DAYS = Number(process.env.PROVIDER_TRIAL_DAYS || 30);
 export const PROVIDER_TRIAL_SERVICES = Number(process.env.PROVIDER_TRIAL_SERVICES || 3);
 

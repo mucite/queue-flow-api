@@ -46,7 +46,7 @@ services:
       - CORS_ORIGIN=${CORS_ORIGIN}
       - DEFAULT_BOOKING_FEE=15
       - NO_SHOW_FEE=25
-      - PROVIDER_SUBSCRIPTION_FLAT=1200
+      - PROVIDER_SUBSCRIPTION_FLAT=2000
     depends_on:
       - mongodb
       - redis
