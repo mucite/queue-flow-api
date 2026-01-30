@@ -36,4 +36,18 @@ DisputeSchema.index({ userId: 1, status: 1 });
 DisputeSchema.index({ appointmentId: 1 });
 DisputeSchema.index({ status: 1, createdAt: -1 });
 
+// Virtual field for formatted status
+DisputeSchema.virtual('statusFormatted').get(function() {
+    const statusLabels: Record<string, string> = {
+        'PENDING': 'Pending Review',
+        'APPROVED_REFUND': 'Approved - Refunded',
+        'REJECTED': 'Rejected'
+    };
+    return statusLabels[this.status] || this.status;
+});
+
+// Ensure virtuals are included in JSON output
+DisputeSchema.set('toJSON', { virtuals: true });
+DisputeSchema.set('toObject', { virtuals: true });
+
 export default model<IDispute>('Dispute', DisputeSchema);

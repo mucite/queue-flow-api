@@ -152,6 +152,13 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
             return res.status(404).json({ message: 'Appointment not found' });
         }
 
+        // Update appointment status to reflect refund
+        appointment.status = 'CANCELLED';
+        appointment.cancellationReason = 'Dispute approved - refunded';
+        appointment.cancelledByRole = 'ADMIN';
+        appointment.cancelledAt = new Date();
+        await appointment.save();
+
         // Find original payment
         const payment = await Payment.findOne({
             appointmentId: appointment._id,
