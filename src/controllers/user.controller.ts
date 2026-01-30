@@ -9,6 +9,7 @@ import { Request as ExpressRequest } from 'express';
 import SecurityEvent from '../models/SecurityEvent.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
+import { sendSMS } from '../services/sms.service.js';
 
 interface AuthRequest extends ExpressRequest {
     user?: any;
@@ -122,52 +123,85 @@ export const approveProviderService = async (req: Request, res: Response) => {
         await service.save();
 
         // Activate provider user account when their first service is approved
+        let provider = null;
         if (service.providerUserId) {
-            const provider = await User.findById(service.providerUserId);
+            provider = await User.findById(service.providerUserId);
             if (provider && provider.isActive === false) {
                 provider.isActive = true;
                 await provider.save();
             }
         }
 
+        // Handle subscription based on tier
         const now = new Date();
-        const trialEnd = new Date(now.getTime() + PROVIDER_TRIAL_DAYS * 24 * 60 * 60 * 1000);
-        const trialStartPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-        const trialEndPeriod = `${trialEnd.getUTCFullYear()}-${String(trialEnd.getUTCMonth() + 1).padStart(2, '0')}`;
-        const periods = trialStartPeriod === trialEndPeriod ? [trialStartPeriod] : [trialStartPeriod, trialEndPeriod];
-        const providerServices = await Service.find({ providerUserId: service.providerUserId, deletedAt: null }).select('_id');
-        const providerServiceIds = providerServices.map(s => s._id);
-        for (const period of periods) {
-            const existing = await ProviderSubscription.findOne({ providerId: service.providerUserId, period });
-            if (existing) continue;
+        const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 
-            const currentTrials = await ProviderSubscription.countDocuments({
-                period,
-                providerId: service.providerUserId
-            });
-            const eligibleForTrial = currentTrials < PROVIDER_TRIAL_SERVICES;
+        let subscription = await ProviderSubscription.findOne({
+            providerId: service.providerUserId,
+            period: currentPeriod
+        });
 
-            if (eligibleForTrial) {
-                await ProviderSubscription.create({
-                    providerId: service.providerUserId,
-                    period,
-                    tier: 'FREE',
-                    amount: 0,
-                    status: 'ACTIVE',
-                    paidAt: new Date()
-                });
+        if (subscription) {
+            // Subscription exists from registration
+            if (subscription.tier === 'FREE') {
+                // Activate the FREE tier immediately
+                subscription.status = 'ACTIVE';
+                subscription.paidAt = now;
+                const expiresAt = new Date(now);
+                expiresAt.setDate(expiresAt.getDate() + 30);
+                subscription.expiresAt = expiresAt;
+                await subscription.save();
+
+                // Send SMS: Approved - you can login
+                if (provider) {
+                    await sendSMS(provider.phone, `✅ Approved! Your FREE account is active. Login at teraye.com`);
+                }
             } else {
-                await ProviderSubscription.create({
-                    providerId: service.providerUserId,
+                // STANDARD or PRO - keep subscription PENDING, but allow login
+                // Provider will see payment requirement in dashboard
+                if (provider) {
+                    await sendSMS(provider.phone, `✅ Approved! Login at teraye.com to activate your ${subscription.tier} plan`);
+                }
+            }
+        } else {
+            // Legacy flow: Create FREE subscription for old registrations without tier
+            const trialEnd = new Date(now.getTime() + PROVIDER_TRIAL_DAYS * 24 * 60 * 60 * 1000);
+            const trialStartPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+            const trialEndPeriod = `${trialEnd.getUTCFullYear()}-${String(trialEnd.getUTCMonth() + 1).padStart(2, '0')}`;
+            const periods = trialStartPeriod === trialEndPeriod ? [trialStartPeriod] : [trialStartPeriod, trialEndPeriod];
+
+            for (const period of periods) {
+                const existing = await ProviderSubscription.findOne({ providerId: service.providerUserId, period });
+                if (existing) continue;
+
+                const currentTrials = await ProviderSubscription.countDocuments({
                     period,
-                    tier: 'FREE',
-                    amount: PROVIDER_SUBSCRIPTION_FLAT,
-                    status: 'PENDING'
+                    providerId: service.providerUserId
                 });
+                const eligibleForTrial = currentTrials < PROVIDER_TRIAL_SERVICES;
+
+                if (eligibleForTrial) {
+                    await ProviderSubscription.create({
+                        providerId: service.providerUserId,
+                        period,
+                        tier: 'FREE',
+                        amount: 0,
+                        status: 'ACTIVE',
+                        paidAt: new Date()
+                    });
+                } else {
+                    await ProviderSubscription.create({
+                        providerId: service.providerUserId,
+                        period,
+                        tier: 'FREE',
+                        amount: PROVIDER_SUBSCRIPTION_FLAT,
+                        status: 'PENDING'
+                    });
+                }
             }
         }
 
-        // Invalidate provider cache after creating subscriptions
+        // Invalidate provider cache after updating subscriptions
         if (service.providerUserId) {
             invalidateProviderStatus(String(service.providerUserId));
         }

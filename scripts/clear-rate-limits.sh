@@ -46,7 +46,13 @@ fi
 
 # Delete all rate limit keys
 echo "Clearing rate limit keys..."
-redis_cmd KEYS "ratelimit:*" | xargs redis_cmd DEL > /dev/null 2>&1
+
+# Simple approach: loop through and delete each key
+redis_cmd KEYS "ratelimit:*" | while read -r key; do
+    if [ -n "$key" ]; then
+        redis_cmd DEL "$key" > /dev/null
+    fi
+done
 
 # Count keys after
 AFTER=$(redis_cmd KEYS "ratelimit:*" | wc -l)

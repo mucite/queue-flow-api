@@ -12,6 +12,7 @@ import {
     generateMonthlyInvoices,
     grantTierTrial,
     downgradeSubscription,
+    cancelPendingUpgrade,
     adminChangeTier
 } from '../controllers/subscription.controller.js';
 
@@ -27,6 +28,7 @@ router.post('/upgrade-tier', auth, role('PROVIDER'), upgradeToTier);
 router.post('/pay', auth, role('PROVIDER'), initializePaidTierPayment);
 router.get('/payment-status/:paymentId', auth, role('PROVIDER'), checkPaymentStatus);
 router.post('/downgrade-tier', auth, role('PROVIDER'), downgradeSubscription);
+router.post('/cancel-pending-upgrade', auth, role('PROVIDER'), cancelPendingUpgrade);
 
 // Admin routes
 router.get('/all', auth, role('ADMIN'), listAllSubscriptions);

@@ -195,12 +195,12 @@ export const createRateLimiter = (options: RateLimitOptions) => {
 };
 
 /**
- * Login rate limiter - strict limits per IP+phone combination
+ * Login rate limiter - balanced security with user-friendliness
  */
 export const createLoginLimiter = () => createRateLimiter({
-    windowMs: 15 * 60 * 1000, // 15-minute window
-    max: 8, // 8 attempts per 15 minutes
-    blockMs: 15 * 60 * 1000, // Block for 15 minutes (increased from 2)
+    windowMs: 10 * 60 * 1000, // 10-minute window
+    max: 10, // 10 attempts per 10 minutes
+    blockMs: 5 * 60 * 1000, // Block for 5 minutes (more reasonable)
     keyPrefix: 'login',
     getKey: req => {
         const phone = String(req.body?.phone || '').trim();
@@ -229,7 +229,7 @@ export const createApiLimiter = () => {
 
     return createRateLimiter({
         windowMs: 60 * 1000, // 1-minute window
-        max: isTest ? 10000 : 100, // 100 req/min in production (6000/hour)
+        max: isTest ? 10000 : 500, // 500 req/min in production (allows ~10 page reloads)
         blockMs: 60 * 1000, // Block for 1 minute
         keyPrefix: 'api',
         onLimit: req => {

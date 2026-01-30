@@ -1,15 +1,16 @@
 import axios from 'axios';
 
 // AfroMessage API Configuration
-const AFROMESSAGE_API_URL = process.env.AFROMESSAGE_API_URL || 'https://api.afromessage.com/api/send';
+const AFROMESSAGE_API_URL = process.env.AFROMESSAGE_API_URL || 'https://api.afromessage.com';
 const AFROMESSAGE_API_KEY = process.env.AFROMESSAGE_API_KEY || '';
-const AFROMESSAGE_SENDER_ID = process.env.AFROMESSAGE_SENDER_ID || 'TERA';
+const AFROMESSAGE_SENDER_ID = process.env.AFROMESSAGE_SENDER_ID || 'Easymaz';
 const SMS_ENABLED = process.env.SMS_ENABLED === 'true';
 
-interface SMSPayload {
-    to: string[];
-    message: string;
-    sender: string;
+interface AfroMessageResponse {
+    acknowledge: string;
+    response?: {
+        errors?: string[];
+    };
 }
 
 /**
@@ -27,7 +28,7 @@ export const sendSMS = async (to: string, message: string): Promise<boolean> => 
         return false;
     }
 
-    // Normalize phone number (ensure it starts with +251 or 251)
+    // Normalize the phone number (ensure it starts with +251 or 251)
     let normalizedPhone = to.trim();
     if (normalizedPhone.startsWith('0')) {
         normalizedPhone = '+251' + normalizedPhone.substring(1);
@@ -38,37 +39,41 @@ export const sendSMS = async (to: string, message: string): Promise<boolean> => 
     }
 
     try {
-        const payload: SMSPayload = {
-            to: [normalizedPhone],
-            message,
-            sender: AFROMESSAGE_SENDER_ID
-        };
-
         console.log('[SMS] Sending to', normalizedPhone);
 
-        const response = await axios.post(
-            AFROMESSAGE_API_URL,
-            payload,
+        // AfroMessage API uses GET with query parameters
+        const response = await axios.get<AfroMessageResponse>(
+            `${AFROMESSAGE_API_URL}/api/send`,
             {
+                params: {
+                    sender: AFROMESSAGE_SENDER_ID,
+                    to: normalizedPhone,
+                    message: message
+                },
                 headers: {
                     'Authorization': `Bearer ${AFROMESSAGE_API_KEY}`,
-                    'Content-Type': 'application/json'
+                    'Accept': 'application/json'
                 },
                 timeout: 10000 // 10 seconds timeout
             }
         );
 
-        if (response.status === 200) {
+        // Check if response is successful
+        if (response.status === 200 && response.data.acknowledge === 'success') {
             console.log('[SMS] Sent successfully to', normalizedPhone);
             return true;
         } else {
             console.error('[SMS] Failed with status', response.status);
+            if (response.data.response?.errors) {
+                console.error('[SMS] Errors:', response.data.response.errors);
+            }
             return false;
         }
     } catch (error: any) {
         console.error('[SMS] Error sending:', error.message);
         if (error.response) {
-            console.error('[SMS] Response error:', error.response.data);
+            console.error('[SMS] Response status:', error.response.status);
+            console.error('[SMS] Response data:', error.response.data);
         }
         return false;
     }

@@ -4,13 +4,12 @@ import User from '../models/User.js';
 import Service from '../models/Service.js';
 import ProviderSubscription from '../models/ProviderSubscription.js';
 import Appointment from '../models/Appointment.js';
-import BookingFeeRequest from '../models/BookingFeeRequest.js';
-import WalletTransaction from '../models/WalletTransaction.js';
-import { sendToRole, sendToUser } from '../utils/eventBus.js';
+import { sendToRole } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
+import { getTierPrice, SubscriptionTier } from '../config/subscription.config.js';
 
 const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
 
@@ -58,8 +57,14 @@ const normalizeEthiopianPhone = (value: unknown) => {
 
 export const registerProvider = async (req: Request, res: Response) => {
     try {
-        const { firstName, fatherName, grandfatherName, phone, email, password, businessName, licenseNumber, address, buildingName, subCity, woreda, serviceList, deskCount, slotInterval, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider } = req.body;
+        const { firstName, fatherName, grandfatherName, phone, email, password, businessName, licenseNumber, address, buildingName, subCity, woreda, serviceList, deskCount, slotInterval, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider, tier } = req.body;
         const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        // Validate tier
+        const selectedTier = (tier || 'FREE') as SubscriptionTier;
+        if (!['FREE', 'STANDARD', 'PRO'].includes(selectedTier)) {
+            return res.status(400).json({ message: 'Invalid tier. Must be FREE, STANDARD, or PRO' });
+        }
 
         if (!licenseNumber || !/^\d{10}$/.test(String(licenseNumber))) {
             return res.status(400).json({ message: 'License number must be exactly 10 digits' });
@@ -167,12 +172,31 @@ export const registerProvider = async (req: Request, res: Response) => {
             action: 'PROVIDER_REGISTER',
             resource: 'User',
             resourceId: provider._id,
-            details: { businessName, serviceCount: created.length, phone: normalizedPhone },
+            details: { businessName, serviceCount: created.length, phone: normalizedPhone, tier: selectedTier },
             ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
 
-        res.status(201).json({ providerId: provider._id, serviceIds: created.map(s => s._id), status: 'PENDING' });
+        // Create initial subscription record (no payment yet)
+        const now = new Date();
+        const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+        const tierPrice = getTierPrice(selectedTier);
+
+        await ProviderSubscription.create({
+            providerId: provider._id,
+            period: currentPeriod,
+            tier: selectedTier,
+            amount: tierPrice,
+            status: 'PENDING', // All tiers start as PENDING until admin approval
+            autoRenew: true
+        });
+
+        res.status(201).json({
+            providerId: provider._id,
+            serviceIds: created.map(s => s._id),
+            status: 'PENDING',
+            tier: selectedTier
+        });
     } catch (error: any) {
         if (error?.code === 11000) {
             return res.status(400).json({ message: 'Phone or license number already registered' });
@@ -217,7 +241,7 @@ export const getMyServices = async (req: AuthRequest, res: Response) => {
 
 export const getMyProfile = async (req: AuthRequest, res: Response) => {
     try {
-        const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider');
+        const provider = await User.findById(req.user.id).select('firstName fatherName grandfatherName phone email businessName licenseNumber address buildingName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider');
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
         }
@@ -229,7 +253,7 @@ export const getMyProfile = async (req: AuthRequest, res: Response) => {
 
 export const updateMyProfile = async (req: AuthRequest, res: Response) => {
     try {
-        const { subCity, woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider } = req.body;
+        const { email, address, buildingName, subCity, woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider } = req.body;
         if (!subCity || !woreda) {
             return res.status(400).json({ message: 'Subcity and woreda are required' });
         }
@@ -248,9 +272,9 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
         }
         const provider = await User.findByIdAndUpdate(
             req.user.id,
-            { providerSubCity: subCity, providerWoreda: woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider },
+            { email, address, buildingName, providerSubCity: subCity, providerWoreda: woreda, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider },
             { new: true }
-        ).select('businessName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider');
+        ).select('firstName fatherName grandfatherName phone email businessName licenseNumber address buildingName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider');
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
         }

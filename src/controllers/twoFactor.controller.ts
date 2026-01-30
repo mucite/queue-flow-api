@@ -62,6 +62,12 @@ export const adminLogin = async (req: Request, res: Response) => {
 
         // Check if account is active
         if (user.isActive === false) {
+            // Provide specific message for providers waiting approval
+            if (user.role === 'PROVIDER') {
+                return res.status(403).json({
+                    message: 'Your provider registration is pending admin approval. You will be notified once approved.'
+                });
+            }
             return res.status(403).json({ message: 'Account deactivated. Contact administrator.' });
         }
 

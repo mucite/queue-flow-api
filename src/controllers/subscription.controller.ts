@@ -738,6 +738,61 @@ export const downgradeSubscription = async (req: Request, res: Response) => {
 };
 
 /**
+ * Cancel pending upgrade and revert to FREE tier
+ */
+export const cancelPendingUpgrade = async (req: Request, res: Response) => {
+    try {
+        const providerId = (req as any).user?.id;
+        if (!providerId) {
+            return res.status(401).json({ message: 'Unauthorized' });
+        }
+
+        const now = new Date();
+        const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+
+        const subscription = await ProviderSubscription.findOne({
+            providerId,
+            period: currentPeriod
+        });
+
+        if (!subscription) {
+            return res.status(404).json({ message: 'No subscription found' });
+        }
+
+        // Only allow cancelling PENDING subscriptions
+        if (subscription.status !== 'PENDING') {
+            return res.status(400).json({ message: 'No pending upgrade to cancel' });
+        }
+
+        // Revert to FREE tier
+        subscription.tier = 'FREE';
+        subscription.status = 'ACTIVE';
+        subscription.amount = 0;
+        subscription.paidAt = new Date();
+        subscription.expiresAt = undefined;
+        subscription.autoRenew = false;
+        await subscription.save();
+
+        // Cancel any pending payments
+        await SubscriptionPayment.updateMany(
+            { userId: providerId, status: 'PENDING' },
+            { status: 'CANCELLED', failedAt: new Date() }
+        );
+
+        await invalidateProviderStatus(providerId);
+        await invalidateSubscriptionCache(providerId);
+
+        res.json({
+            subscription,
+            message: 'Upgrade cancelled. Reverted to FREE tier.'
+        });
+    } catch (error: any) {
+        console.error('Cancel pending upgrade error:', error);
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
  * Admin: Change provider tier directly
  */
 export const adminChangeTier = async (req: Request, res: Response) => {

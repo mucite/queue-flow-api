@@ -130,16 +130,6 @@ export const login = async (req: Request, res: Response) => {
             });
         }
 
-        if (user.isActive === false) {
-            // Provide specific message for providers waiting approval
-            if (user.role === 'PROVIDER') {
-                return res.status(403).json({
-                    message: 'Your provider registration is pending admin approval. You will be notified once approved.'
-                });
-            }
-            return res.status(403).json({ message: 'Account deactivated. Contact support.' });
-        }
-
         const match = await bcrypt.compare(password, user.password);
         if (!match) {
             await logSecurityEvent({
@@ -155,6 +145,7 @@ export const login = async (req: Request, res: Response) => {
             return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
         }
 
+        // Check role BEFORE checking isActive - so we show "wrong login page" instead of "pending approval"
         if (role) {
             const normalizedRole = String(role).toUpperCase();
             if (!['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'].includes(normalizedRole)) {
@@ -167,11 +158,24 @@ export const login = async (req: Request, res: Response) => {
                     message += 'Use business login instead.';
                 } else if (normalizedRole !== 'CUSTOMER' && user.role === 'CUSTOMER') {
                     message += 'Use customer login instead.';
+                } else if (user.role === 'PROVIDER') {
+                    message += 'Providers must use the business login page.';
                 } else {
                     message += 'Please use the correct login page.';
                 }
                 return res.status(400).json({ message });
             }
+        }
+
+        // Check isActive AFTER role validation
+        if (user.isActive === false) {
+            // Provide specific message for providers waiting approval
+            if (user.role === 'PROVIDER') {
+                return res.status(403).json({
+                    message: 'Your provider registration is pending admin approval. You will be notified once approved.'
+                });
+            }
+            return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
 
         const token = jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET!, { expiresIn: '2h' });
