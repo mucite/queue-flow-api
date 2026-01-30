@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
-import Appointment from '../models/Appointment';
-import ProviderPayout from '../models/ProviderPayout';
-import Service from '../models/Service';
+import Appointment from '../models/Appointment.js';
+import ProviderPayout from '../models/ProviderPayout.js';
+import Service from '../models/Service.js';
 import mongoose from 'mongoose';
 
 const parsePeriod = (period: string) => {

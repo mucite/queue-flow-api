@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import sseAuth from '../middleware/sseAuth';
-import { connectEvents } from '../controllers/events.controller';
+import sseAuth from '../middleware/sseAuth.js';
+import { connectEvents } from '../controllers/events.controller.js';
 
 const router = Router();
 

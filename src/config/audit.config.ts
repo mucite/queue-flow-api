@@ -1,4 +1,4 @@
-import { AuditAction } from '../models/AuditLog';
+import { AuditAction } from '../models/AuditLog.js';
 
 /**
  * Audit Configuration - Categorize actions by importance

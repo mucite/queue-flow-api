@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import Service from '../models/Service';
-import User from '../models/User';
+import Service from '../models/Service.js';
+import User from '../models/User.js';
 
 export const getServices = async (req: Request, res: Response) => {
     try {

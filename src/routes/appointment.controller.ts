@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import Appointment from '../models/Appointment';
+import Appointment from '../models/Appointment.js';
 
 interface AuthRequest extends Request { user?: any }
 

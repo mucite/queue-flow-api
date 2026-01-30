@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { addClient, removeClient } from '../utils/eventBus';
+import { addClient, removeClient } from '../utils/eventBus.js';
 
 interface AuthRequest extends Request {
     user?: any;

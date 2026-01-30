@@ -1,11 +1,11 @@
 import { Router } from 'express';
-import auth from '../middleware/auth';
+import auth from '../middleware/auth.js';
 import {
     handleFINAuth,
     completeRegistration,
     linkFINToAccount,
     getVerificationStatus
-} from '../controllers/verifayda.controller';
+} from '../controllers/verifayda.controller.js';
 
 const router = Router();
 

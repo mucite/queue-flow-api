@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import AuditLog from '../models/AuditLog';
+import AuditLog from '../models/AuditLog.js';
 
 interface AuthRequest extends Request {
     user?: any;

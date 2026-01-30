@@ -1,11 +1,11 @@
 import { Request, Response } from 'express';
-import ProviderSubscription from '../models/ProviderSubscription';
-import SubscriptionPayment from '../models/SubscriptionPayment';
-import User from '../models/User';
-import { sendToUser } from '../utils/eventBus';
-import { invalidateProviderStatus } from '../utils/providerStatusCache';
-import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service';
-import { getProviderSubscription, getProviderUsageStats, invalidateSubscriptionCache } from '../utils/subscriptionLimits';
+import ProviderSubscription from '../models/ProviderSubscription.js';
+import SubscriptionPayment from '../models/SubscriptionPayment.js';
+import User from '../models/User.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
+import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service.js';
+import { getProviderSubscription, getProviderUsageStats, invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
 import {
     SubscriptionTier,
     getTierPrice,
@@ -15,7 +15,7 @@ import {
     isUpgrade,
     isDowngrade,
     TRANSITION_RULES
-} from '../config/subscription.config';
+} from '../config/subscription.config.js';
 
 const parsePeriod = (period: string) => {
     const [yearStr, monthStr] = period.split('-');

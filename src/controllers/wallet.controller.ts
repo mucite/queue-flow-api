@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
-import User from '../models/User';
-import WalletTransaction, { formatTransactionReason } from '../models/WalletTransaction';
-import { sendToUser } from '../utils/eventBus';
+import User from '../models/User.js';
+import WalletTransaction, { formatTransactionReason } from '../models/WalletTransaction.js';
+import { sendToUser } from '../utils/eventBus.js';
 
 interface AuthRequest extends Request {
     user?: any;

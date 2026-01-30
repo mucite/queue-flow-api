@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import auth from '../middleware/auth';
-import { getWallet, getDebt, forgiveDebt, listWalletTransactions } from '../controllers/wallet.controller';
-import role from '../middleware/role';
+import auth from '../middleware/auth.js';
+import { getWallet, getDebt, forgiveDebt, listWalletTransactions } from '../controllers/wallet.controller.js';
+import role from '../middleware/role.js';
 
 const router = Router();
 

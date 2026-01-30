@@ -1,7 +1,7 @@
 import cron from 'node-cron';
-import Appointment from '../models/Appointment';
-import { send2HourReminderSMS } from '../services/sms.service';
-import { formatEthiopianLog } from '../middleware/ethiopianDate';
+import Appointment from '../models/Appointment.js';
+import { send2HourReminderSMS } from '../services/sms.service.js';
+import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 
 /**
  * SMS 2-Hour Reminder Job

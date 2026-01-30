@@ -1,7 +1,7 @@
 import {Request, Response, Router} from 'express';
 import mongoose from 'mongoose';
-import {checkRedisHealth} from '../config/redis.config';
-import {getRateLimitStatus} from '../middleware/rateLimit';
+import {checkRedisHealth} from '../config/redis.config.js';
+import {getRateLimitStatus} from '../middleware/rateLimit.js';
 
 const router = Router();
 

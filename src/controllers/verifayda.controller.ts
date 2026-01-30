@@ -1,9 +1,9 @@
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { exchangeCodeForToken, fetchUserInfo } from '../services/verifayda.service';
-import User from '../models/User';
-import { logAudit, getClientIp } from '../utils/audit';
-import { JWT_SECRET } from '../config/env';
+import { exchangeCodeForToken, fetchUserInfo } from '../services/verifayda.service.js';
+import User from '../models/User.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
+import { JWT_SECRET } from '../config/env.js';
 
 interface AuthRequest extends Request {
     user?: any;

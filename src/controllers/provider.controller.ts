@@ -1,16 +1,16 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import User from '../models/User';
-import Service from '../models/Service';
-import ProviderSubscription from '../models/ProviderSubscription';
-import Appointment from '../models/Appointment';
-import BookingFeeRequest from '../models/BookingFeeRequest';
-import WalletTransaction from '../models/WalletTransaction';
-import { sendToRole, sendToUser } from '../utils/eventBus';
-import { sendQueueUpdate } from '../utils/publicQueueBus';
-import { logAudit, getClientIp } from '../utils/audit';
-import { invalidateProviderCaches } from '../utils/providerQueries';
-import { invalidateSubscriptionCache } from '../utils/subscriptionLimits';
+import User from '../models/User.js';
+import Service from '../models/Service.js';
+import ProviderSubscription from '../models/ProviderSubscription.js';
+import Appointment from '../models/Appointment.js';
+import BookingFeeRequest from '../models/BookingFeeRequest.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import { sendToRole, sendToUser } from '../utils/eventBus.js';
+import { sendQueueUpdate } from '../utils/publicQueueBus.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
+import { invalidateProviderCaches } from '../utils/providerQueries.js';
+import { invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
 
 const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
 

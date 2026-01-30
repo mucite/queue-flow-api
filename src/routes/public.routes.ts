@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import { connectQueueEvents, getQueue } from '../controllers/publicQueue.controller';
-import { getPublicNews } from '../controllers/publicNews.controller';
+import { connectQueueEvents, getQueue } from '../controllers/publicQueue.controller.js';
+import { getPublicNews } from '../controllers/publicNews.controller.js';
 
 const router = Router();
 

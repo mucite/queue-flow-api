@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
 import {
     assignProvider,
     listProviderRequests,
@@ -16,7 +16,7 @@ import {
     unfreezeProvider,
     remindProviderInvoices,
     listSecurityEvents
-} from '../controllers/user.controller';
+} from '../controllers/user.controller.js';
 
 const router = Router();
 

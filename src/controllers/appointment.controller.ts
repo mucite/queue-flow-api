@@ -1,22 +1,22 @@
 import {Request, Response} from 'express';
-import Appointment from '../models/Appointment';
-import Service from '../models/Service';
-import User from '../models/User';
-import WalletTransaction from '../models/WalletTransaction';
-import Payment from '../models/Payment';
+import Appointment from '../models/Appointment.js';
+import Service from '../models/Service.js';
+import User from '../models/User.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import Payment from '../models/Payment.js';
 import {
     DEFAULT_PAGE_LIMIT,
     LAST_MINUTE_CANCEL_FEE,
     LAST_MINUTE_CANCEL_WINDOW_HOURS,
     NO_SHOW_FEE
-} from '../config/env';
-import {sendToUser} from '../utils/eventBus';
-import {sendQueueUpdate} from '../utils/publicQueueBus';
-import {logAudit, getClientIp} from '../utils/audit';
-import {refundPayment} from '../services/chapa.service';
-import {queueService} from '../services/queue.service';
-import {FinancialService} from '../services/financial.service';
-import {invalidateProviderCaches} from '../utils/providerQueries';
+} from '../config/env.js';
+import {sendToUser} from '../utils/eventBus.js';
+import {sendQueueUpdate} from '../utils/publicQueueBus.js';
+import {logAudit, getClientIp} from '../utils/audit.js';
+import {refundPayment} from '../services/chapa.service.js';
+import {queueService} from '../services/queue.service.js';
+import {FinancialService} from '../services/financial.service.js';
+import {invalidateProviderCaches} from '../utils/providerQueries.js';
 
 interface AuthRequest extends Request { user?: any }
 

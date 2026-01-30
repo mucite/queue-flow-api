@@ -1,4 +1,4 @@
-import { getRedisClient, isRedisAvailable } from '../config/redis.config';
+import { getRedisClient, isRedisAvailable } from '../config/redis.config.js';
 
 const memoryCache = new Map<string, { value: any; expiresAt: number }>();
 

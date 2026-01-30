@@ -1,9 +1,9 @@
 import { Request, Response } from 'express';
-import User from '../models/User';
-import WalletTransaction from '../models/WalletTransaction';
-import Appointment from '../models/Appointment';
-import ProviderPayout from '../models/ProviderPayout';
-import PlatformWithdrawal from '../models/PlatformWithdrawal';
+import User from '../models/User.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import Appointment from '../models/Appointment.js';
+import ProviderPayout from '../models/ProviderPayout.js';
+import PlatformWithdrawal from '../models/PlatformWithdrawal.js';
 
 interface AuthRequest extends Request {
     user?: any;

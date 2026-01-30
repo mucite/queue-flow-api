@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability } from '../controllers/appointment.controller';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
-import { checkCanBookAppointment } from '../middleware/subscriptionLimits';
+import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability } from '../controllers/appointment.controller.js';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
+import { checkCanBookAppointment } from '../middleware/subscriptionLimits.js';
 
 const router = Router();
 router.post('/', auth, checkCanBookAppointment, createAppointment);

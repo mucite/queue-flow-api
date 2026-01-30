@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import Appointment from '../models/Appointment';
-import PlatformWithdrawal from '../models/PlatformWithdrawal';
+import Appointment from '../models/Appointment.js';
+import PlatformWithdrawal from '../models/PlatformWithdrawal.js';
 
 const parsePeriod = (period: string) => {
     const [yearStr, monthStr] = period.split('-');

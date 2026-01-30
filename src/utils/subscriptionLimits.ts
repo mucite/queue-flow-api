@@ -1,17 +1,17 @@
-import ProviderSubscription from '../models/ProviderSubscription';
+import ProviderSubscription from '../models/ProviderSubscription.js';
 import {
     SubscriptionTier,
     getTierLimits,
     getAvailableUpgrades,
     getAvailableDowngrades
-} from '../config/subscription.config';
-import { getCurrentPeriod } from './dateHelpers';
+} from '../config/subscription.config.js';
+import { getCurrentPeriod } from './dateHelpers.js';
 import {
     countProviderServices,
     countProviderAppointments,
     invalidateProviderCaches
-} from './providerQueries';
-import { cache, CACHE_NAMESPACES } from './cache';
+} from './providerQueries.js';
+import { cache, CACHE_NAMESPACES } from './cache.js';
 
 /**
  * Cache Configuration

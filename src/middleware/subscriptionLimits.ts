@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { canCreateService, canAddDesk, canBookAppointment } from '../utils/subscriptionLimits';
+import { canCreateService, canAddDesk, canBookAppointment } from '../utils/subscriptionLimits.js';
 
 /**
  * Middleware to check if provider can create a new service

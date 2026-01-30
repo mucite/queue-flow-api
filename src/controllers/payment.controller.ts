@@ -1,18 +1,18 @@
 import { Request, Response } from 'express';
-import Payment from '../models/Payment';
-import SubscriptionPayment from '../models/SubscriptionPayment';
-import ProviderSubscription from '../models/ProviderSubscription';
-import User from '../models/User';
-import Service from '../models/Service';
-import Appointment from '../models/Appointment';
-import WalletTransaction from '../models/WalletTransaction';
-import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service';
-import { DEFAULT_BOOKING_FEE } from '../config/env';
-import { sendToUser } from '../utils/eventBus';
-import { sendQueueUpdate } from '../utils/publicQueueBus';
-import { logAudit, getClientIp } from '../utils/audit';
-import { invalidateProviderStatus } from '../utils/providerStatusCache';
-import { invalidateProviderCaches } from '../utils/providerQueries';
+import Payment from '../models/Payment.js';
+import SubscriptionPayment from '../models/SubscriptionPayment.js';
+import ProviderSubscription from '../models/ProviderSubscription.js';
+import User from '../models/User.js';
+import Service from '../models/Service.js';
+import Appointment from '../models/Appointment.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service.js';
+import { DEFAULT_BOOKING_FEE } from '../config/env.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { sendQueueUpdate } from '../utils/publicQueueBus.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
+import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
+import { invalidateProviderCaches } from '../utils/providerQueries.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -221,6 +221,10 @@ export const chapaWebhook = async (req: Request, res: Response) => {
             const verification = await verifyPayment(txRef);
 
             if (verification.data.status === 'success' && status === 'success') {
+                // Store Chapa's actual reference for refunds
+                bookingPayment.chapaReference = verification.data.reference;
+                await bookingPayment.save();
+
                 await processSuccessfulPayment(bookingPayment);
                 return res.json({ message: 'Booking payment processed successfully' });
             } else {
@@ -244,6 +248,10 @@ export const chapaWebhook = async (req: Request, res: Response) => {
             const verification = await verifyPayment(txRef);
 
             if (verification.data.status === 'success' && status === 'success') {
+                // Store Chapa's actual reference for refunds
+                subscriptionPayment.chapaReference = verification.data.reference;
+                await subscriptionPayment.save();
+
                 await processSuccessfulSubscriptionPayment(subscriptionPayment, verification);
                 return res.json({ message: 'Subscription payment processed successfully' });
             } else {
@@ -283,6 +291,10 @@ export const checkPaymentStatus = async (req: AuthRequest, res: Response) => {
             try {
                 const verification = await verifyPayment(payment.chapaReference);
                 if (verification.data.status === 'success') {
+                    // Store Chapa's actual reference for refunds
+                    payment.chapaReference = verification.data.reference;
+                    await payment.save();
+
                     await processSuccessfulPayment(payment);
                     // Reload payment after successful processing
                     const updatedPayment = await Payment.findById(paymentId).populate('appointmentId');

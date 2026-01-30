@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { register, login, registerStaff, logout } from '../controllers/auth.controller';
+import { register, login, registerStaff, logout } from '../controllers/auth.controller.js';
 import {
     adminLogin,
     setup2FA,
@@ -7,10 +7,10 @@ import {
     verifyTOTP,
     useBackupCode,
     adminReset2FA
-} from '../controllers/twoFactor.controller';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
-import { createLoginLimiter } from '../middleware/rateLimit';
+} from '../controllers/twoFactor.controller.js';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
+import { createLoginLimiter } from '../middleware/rateLimit.js';
 const router = Router();
 
 // Standard authentication routes

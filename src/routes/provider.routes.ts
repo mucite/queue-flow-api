@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
-import { checkCanCreateService, checkCanAddDesk } from '../middleware/subscriptionLimits';
-import { registerProvider, getMyServices, getMyStaff, registerProviderStaff, createProviderService, updateProviderService, getMyProfile, updateMyProfile, deleteProviderService, deleteProviderStaff, updateProviderStaff, deleteProviderAccount } from '../controllers/provider.controller';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
+import { checkCanCreateService, checkCanAddDesk } from '../middleware/subscriptionLimits.js';
+import { registerProvider, getMyServices, getMyStaff, registerProviderStaff, createProviderService, updateProviderService, getMyProfile, updateMyProfile, deleteProviderService, deleteProviderStaff, updateProviderStaff, deleteProviderAccount } from '../controllers/provider.controller.js';
 
 const router = Router();
 

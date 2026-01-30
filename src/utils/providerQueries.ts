@@ -4,11 +4,11 @@
  * Eliminates N+1 query patterns across the codebase
  */
 
-import Service from '../models/Service';
-import Appointment from '../models/Appointment';
+import Service from '../models/Service.js';
+import Appointment from '../models/Appointment.js';
 import { Types } from 'mongoose';
-import { getCurrentMonthBounds } from './dateHelpers';
-import { cache, CACHE_NAMESPACES } from './cache';
+import { getCurrentMonthBounds } from './dateHelpers.js';
+import { cache, CACHE_NAMESPACES } from './cache.js';
 
 const SERVICE_CACHE_TTL = 60; // 1 minute - reduced to prevent stale service lists
 const APPOINTMENT_COUNT_CACHE_TTL = 30; // 30 seconds - reduced for real-time booking accuracy

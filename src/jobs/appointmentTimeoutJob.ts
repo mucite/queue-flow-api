@@ -1,6 +1,6 @@
 import cron from 'node-cron';
-import { processAppointmentTimeouts } from '../services/appointmentTimeout.service';
-import { formatEthiopianLog } from '../middleware/ethiopianDate';
+import { processAppointmentTimeouts } from '../services/appointmentTimeout.service.js';
+import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 
 /**
  * Appointment Timeout Background Job

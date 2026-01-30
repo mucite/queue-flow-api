@@ -1,7 +1,7 @@
 import { Request } from 'express';
-import AuditLog, { AuditAction, UserRole } from '../models/AuditLog';
+import AuditLog, { AuditAction, UserRole } from '../models/AuditLog.js';
 import { Types } from 'mongoose';
-import { shouldLogAudit, getAuditMode } from '../config/audit.config';
+import { shouldLogAudit, getAuditMode } from '../config/audit.config.js';
 
 interface AuditParams {
     userId?: string | Types.ObjectId;

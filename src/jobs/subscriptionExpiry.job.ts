@@ -1,11 +1,11 @@
 import cron from 'node-cron';
-import ProviderSubscription from '../models/ProviderSubscription';
-import { sendToUser } from '../utils/eventBus';
-import { invalidateProviderStatus } from '../utils/providerStatusCache';
-import { invalidateSubscriptionCache } from '../utils/subscriptionLimits';
-import { TRANSITION_RULES } from '../config/subscription.config';
-import { processBatch } from '../utils/batchProcessor';
-import { formatEthiopianLog } from '../middleware/ethiopianDate';
+import ProviderSubscription from '../models/ProviderSubscription.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
+import { invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
+import { TRANSITION_RULES } from '../config/subscription.config.js';
+import { processBatch } from '../utils/batchProcessor.js';
+import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 
 /**
  * Subscription Expiry Job

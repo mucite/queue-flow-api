@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
 import mongoose from 'mongoose';
-import Appointment from '../models/Appointment';
-import Service from '../models/Service';
-import { addPublicClient, removePublicClient } from '../utils/publicQueueBus';
+import Appointment from '../models/Appointment.js';
+import Service from '../models/Service.js';
+import { addPublicClient, removePublicClient } from '../utils/publicQueueBus.js';
 
 const parseList = (value: unknown) => {
     if (typeof value !== 'string') return [];

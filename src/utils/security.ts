@@ -1,5 +1,5 @@
-import SecurityEvent, { SecurityEventType } from '../models/SecurityEvent';
-import { sendToRole } from './eventBus';
+import SecurityEvent, { SecurityEventType } from '../models/SecurityEvent.js';
+import { sendToRole } from './eventBus.js';
 
 export const logSecurityEvent = async (payload: {
     type: SecurityEventType;

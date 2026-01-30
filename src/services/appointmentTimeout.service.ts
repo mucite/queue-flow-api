@@ -1,9 +1,9 @@
-import Appointment from '../models/Appointment';
-import User from '../models/User';
-import WalletTransaction from '../models/WalletTransaction';
-import { sendToUser } from '../utils/eventBus';
-import { logAudit } from '../utils/audit';
-import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE } from '../config/env';
+import Appointment from '../models/Appointment.js';
+import User from '../models/User.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { logAudit } from '../utils/audit.js';
+import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE } from '../config/env.js';
 
 interface TimeoutStats {
     missedCount: number;

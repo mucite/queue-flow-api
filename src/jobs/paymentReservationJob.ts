@@ -1,6 +1,6 @@
 import cron from 'node-cron';
-import Payment from '../models/Payment';
-import { formatEthiopianLog } from '../middleware/ethiopianDate';
+import Payment from '../models/Payment.js';
+import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 
 /**
  * Expire old payment reservations

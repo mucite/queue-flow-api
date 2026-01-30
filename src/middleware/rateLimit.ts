@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import { getRedisClient, isRedisAvailable } from '../config/redis.config';
-import { logSecurityEvent } from '../utils/security';
-import { getClientIp } from '../utils/audit';
+import { getRedisClient, isRedisAvailable } from '../config/redis.config.js';
+import { logSecurityEvent } from '../utils/security.js';
+import { getClientIp } from '../utils/audit.js';
 
 type RateLimitOptions = {
     windowMs: number;

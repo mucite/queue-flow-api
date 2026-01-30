@@ -3,8 +3,8 @@ import {
     initializeBookingPayment,
     chapaWebhook,
     checkPaymentStatus
-} from '../controllers/payment.controller';
-import auth from '../middleware/auth';
+} from '../controllers/payment.controller.js';
+import auth from '../middleware/auth.js';
 
 const router = Router();
 

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { CHAPA_SECRET_KEY, CHAPA_CALLBACK_URL, CHAPA_RETURN_URL } from '../config/env';
+import { CHAPA_SECRET_KEY, CHAPA_CALLBACK_URL, CHAPA_RETURN_URL } from '../config/env.js';
 
 const CHAPA_BASE_URL = 'https://api.chapa.co/v1';
 

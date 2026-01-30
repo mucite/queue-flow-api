@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
-import { triggerAppointmentTimeoutCheck } from '../jobs/appointmentTimeoutJob';
-import Appointment from '../models/Appointment';
-import WalletTransaction from '../models/WalletTransaction';
+import { triggerAppointmentTimeoutCheck } from '../jobs/appointmentTimeoutJob.js';
+import Appointment from '../models/Appointment.js';
+import WalletTransaction from '../models/WalletTransaction.js';
 
 interface AuthRequest extends Request {
     user?: any;

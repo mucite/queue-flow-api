@@ -1,12 +1,12 @@
 import { Request, Response } from 'express';
-import Dispute from '../models/Dispute';
-import Appointment from '../models/Appointment';
-import Payment from '../models/Payment';
-import User from '../models/User';
-import WalletTransaction from '../models/WalletTransaction';
-import { refundPayment } from '../services/chapa.service';
-import { sendToUser } from '../utils/eventBus';
-import { logAudit, getClientIp } from '../utils/audit';
+import Dispute from '../models/Dispute.js';
+import Appointment from '../models/Appointment.js';
+import Payment from '../models/Payment.js';
+import User from '../models/User.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import { refundPayment, verifyPayment } from '../services/chapa.service.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -101,7 +101,13 @@ export const listDisputes = async (req: AuthRequest, res: Response) => {
         const [disputes, total] = await Promise.all([
             Dispute.find(query)
                 .populate('userId', 'firstName fatherName grandfatherName phone email')
-                .populate('appointmentId')
+                .populate({
+                    path: 'appointmentId',
+                    populate: {
+                        path: 'serviceId',
+                        select: 'name providerName subCity woreda'
+                    }
+                })
                 .sort({ createdAt: -1 })
                 .skip(skip)
                 .limit(normalizedLimit)
@@ -125,7 +131,8 @@ export const listDisputes = async (req: AuthRequest, res: Response) => {
  */
 export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) => {
     try {
-        const { disputeId, resolution } = req.body;
+        const { resolution } = req.body;
+        const disputeId = req.params.id || req.body.disputeId;
 
         if (!disputeId) {
             return res.status(400).json({ message: 'disputeId is required' });
@@ -155,10 +162,30 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
             return res.status(404).json({ message: 'Payment not found for refund' });
         }
 
+        if (!payment.chapaReference) {
+            return res.status(400).json({ message: 'Payment missing Chapa reference - cannot process refund' });
+        }
+
+        // If the reference looks like our tx_ref (tx_*), try to get Chapa's actual reference first
+        let chapaRef = payment.chapaReference;
+        if (chapaRef.startsWith('tx_')) {
+            try {
+                const verification = await verifyPayment(chapaRef);
+                if (verification.data.status === 'success' && verification.data.reference) {
+                    chapaRef = verification.data.reference;
+                    // Update payment for future use
+                    payment.chapaReference = chapaRef;
+                    await payment.save();
+                }
+            } catch (verifyError: any) {
+                console.warn('[Dispute] Could not verify old payment reference:', verifyError.message);
+            }
+        }
+
         // Process Chapa refund
         try {
             const refundResponse = await refundPayment(
-                payment.chapaReference,
+                chapaRef,
                 payment.bookingFee,
                 `Dispute resolved - ${resolution || 'Service not provided'}`
             );
@@ -179,8 +206,10 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
             });
 
         } catch (chapaError: any) {
-            console.error('Chapa refund failed:', chapaError);
-            return res.status(500).json({ message: 'Refund processing failed: ' + chapaError.message });
+            console.error('[Dispute] Chapa refund failed:', chapaError.message);
+            return res.status(500).json({
+                message: 'Refund processing failed: ' + (chapaError.message || 'Unknown error')
+            });
         }
 
         // Clear any debt from missed appointment
@@ -226,8 +255,10 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
 
         res.json({ dispute, refundAmount: payment.bookingFee });
     } catch (error: any) {
-        console.error('Resolve dispute with refund error:', error);
-        res.status(500).json({ message: error.message });
+        console.error('[Dispute] Refund processing error:', error.message);
+        res.status(500).json({
+            message: error.message || 'Failed to process refund'
+        });
     }
 };
 
@@ -236,7 +267,8 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
  */
 export const rejectDispute = async (req: AuthRequest, res: Response) => {
     try {
-        const { disputeId, resolution } = req.body;
+        const { resolution } = req.body;
+        const disputeId = req.params.id || req.body.disputeId;
 
         if (!disputeId || !resolution) {
             return res.status(400).json({ message: 'disputeId and resolution are required' });

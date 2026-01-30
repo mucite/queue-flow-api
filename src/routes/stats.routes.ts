@@ -1,9 +1,8 @@
 import { Router } from 'express';
-import Appointment from '../models/Appointment';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
-import User from '../models/User';
-import Service from '../models/Service';
+import Appointment from '../models/Appointment.js';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
+import Service from '../models/Service.js';
 const router = Router();
 
 router.get('/daily', auth, role('ADMIN'), async (req,res)=>{

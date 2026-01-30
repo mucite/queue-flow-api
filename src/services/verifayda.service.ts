@@ -7,7 +7,7 @@ import {
     VERIFAYDA_REDIRECT_URI,
     VERIFAYDA_PRIVATE_KEY_BASE64,
     VERIFAYDA_CLIENT_ASSERTION_TYPE
-} from '../config/env';
+} from '../config/env.js';
 
 /**
  * VeriFayda/eSignet OIDC Integration Service

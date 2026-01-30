@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
 import {
     getTierConfigurations,
     getMySubscription,
@@ -13,7 +13,7 @@ import {
     grantTierTrial,
     downgradeSubscription,
     adminChangeTier
-} from '../controllers/subscription.controller';
+} from '../controllers/subscription.controller.js';
 
 const router = Router();
 

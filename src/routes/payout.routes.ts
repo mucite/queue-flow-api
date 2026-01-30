@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
-import { payoutPreview, payoutMarkPaid, payoutLineItems } from '../controllers/payout.controller';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
+import { payoutPreview, payoutMarkPaid, payoutLineItems } from '../controllers/payout.controller.js';
 
 const router = Router();
 

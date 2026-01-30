@@ -1,10 +1,10 @@
 import mongoose from 'mongoose';
-import Appointment from '../models/Appointment';
-import User from '../models/User';
-import WalletTransaction from '../models/WalletTransaction';
-import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE } from '../config/env';
-import { sendToUser } from '../utils/eventBus';
-import { sendQueueUpdate } from '../utils/publicQueueBus';
+import Appointment from '../models/Appointment.js';
+import User from '../models/User.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE } from '../config/env.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 
 /**
  * QueueService - Centralized queue management with proper design patterns

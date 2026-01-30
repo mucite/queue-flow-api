@@ -1,14 +1,14 @@
 import { Request, Response } from 'express';
-import User from '../models/User';
-import Service from '../models/Service';
-import ProviderSubscription from '../models/ProviderSubscription';
-import Appointment from '../models/Appointment';
-import WalletTransaction from '../models/WalletTransaction';
-import { PROVIDER_SUBSCRIPTION_FLAT, PROVIDER_TRIAL_DAYS, PROVIDER_TRIAL_SERVICES } from '../config/env';
+import User from '../models/User.js';
+import Service from '../models/Service.js';
+import ProviderSubscription from '../models/ProviderSubscription.js';
+import Appointment from '../models/Appointment.js';
+import WalletTransaction from '../models/WalletTransaction.js';
+import { PROVIDER_SUBSCRIPTION_FLAT, PROVIDER_TRIAL_DAYS, PROVIDER_TRIAL_SERVICES } from '../config/env.js';
 import { Request as ExpressRequest } from 'express';
-import SecurityEvent from '../models/SecurityEvent';
-import { sendToUser } from '../utils/eventBus';
-import { invalidateProviderStatus } from '../utils/providerStatusCache';
+import SecurityEvent from '../models/SecurityEvent.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 
 interface AuthRequest extends ExpressRequest {
     user?: any;

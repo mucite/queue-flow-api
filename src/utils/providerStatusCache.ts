@@ -3,7 +3,7 @@
  * Redis-backed cache for provider payment status with in-memory fallback
  */
 
-import { cache, CACHE_NAMESPACES } from './cache';
+import { cache, CACHE_NAMESPACES } from './cache.js';
 
 interface CachedStatus {
     hasUnpaid: boolean;

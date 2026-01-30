@@ -1,10 +1,10 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import User, { IUser } from '../models/User';
-import Service from '../models/Service';
-import { logSecurityEvent } from '../utils/security';
-import { logAudit, getClientIp } from '../utils/audit';
+import User, { IUser } from '../models/User.js';
+import Service from '../models/Service.js';
+import { logSecurityEvent } from '../utils/security.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
 
 const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
 

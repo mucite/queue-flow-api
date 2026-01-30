@@ -1,16 +1,16 @@
 import { Router } from 'express';
-import auth from '../middleware/auth';
-import role from '../middleware/role';
+import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
 import {
     triggerTimeoutCheck,
     getTimeoutStats,
     getOverrideStats
-} from '../controllers/admin.controller';
+} from '../controllers/admin.controller.js';
 import {
     getMoneyOverview,
     getTransactionHistory,
     getDailyMoneyFlow
-} from '../controllers/admin.money.controller';
+} from '../controllers/admin.money.controller.js';
 
 const router = Router();
 

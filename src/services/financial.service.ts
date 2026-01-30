@@ -1,4 +1,4 @@
-import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE, LAST_MINUTE_CANCEL_FEE, DEFAULT_BOOKING_FEE } from '../config/env';
+import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE, LAST_MINUTE_CANCEL_FEE, DEFAULT_BOOKING_FEE } from '../config/env.js';
 
 /**
  * FinancialService - Centralized business logic for all financial calculations

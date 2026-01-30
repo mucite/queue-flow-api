@@ -3,10 +3,10 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
-import User from '../models/User';
-import { encrypt, decrypt, generateBackupCodes } from '../utils/crypto';
-import { logSecurityEvent } from '../utils/security';
-import { logAudit, getClientIp } from '../utils/audit';
+import User from '../models/User.js';
+import { encrypt, decrypt, generateBackupCodes } from '../utils/crypto.js';
+import { logSecurityEvent } from '../utils/security.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
 
 const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
 

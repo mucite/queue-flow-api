@@ -1,8 +1,8 @@
 import { Router, Request, Response } from 'express';
-import authenticate from '../middleware/auth';
-import authorize from '../middleware/role';
-import { clearRateLimit, getRateLimitStatus } from '../middleware/rateLimit';
-import { flushRateLimitKeys, checkRedisHealth } from '../config/redis.config';
+import authenticate from '../middleware/auth.js';
+import authorize from '../middleware/role.js';
+import { clearRateLimit, getRateLimitStatus } from '../middleware/rateLimit.js';
+import { flushRateLimitKeys, checkRedisHealth } from '../config/redis.config.js';
 
 const router = Router();
 

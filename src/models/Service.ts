@@ -1,5 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
-import { DEFAULT_BOOKING_FEE } from '../config/env';
+import { DEFAULT_BOOKING_FEE } from '../config/env.js';
 
 export interface IService extends Document {
     name: string;

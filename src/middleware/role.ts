@@ -1,9 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
-import Service from '../models/Service';
-import ProviderSubscription from '../models/ProviderSubscription';
-import User from '../models/User';
-import { sendToUser } from '../utils/eventBus';
-import { getProviderStatus, setProviderStatus, invalidateProviderStatus } from '../utils/providerStatusCache';
+import Service from '../models/Service.js';
+import ProviderSubscription from '../models/ProviderSubscription.js';
+import User from '../models/User.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { getProviderStatus, setProviderStatus, invalidateProviderStatus } from '../utils/providerStatusCache.js';
 
 interface AuthRequest extends Request {
     user?: any;

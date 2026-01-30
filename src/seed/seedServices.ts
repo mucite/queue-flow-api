@@ -1,4 +1,4 @@
-import Service from '../models/Service';
+import Service from '../models/Service.js';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 dotenv.config();
