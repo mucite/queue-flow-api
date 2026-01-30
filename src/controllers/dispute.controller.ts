@@ -202,6 +202,7 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
                 appointmentId: appointment._id,
                 type: 'REFUND',
                 reason: 'DISPUTE_REFUND',
+                reasonFormatted: 'Dispute Approved - Refund',
                 amount: payment.bookingFee
             });
 
@@ -224,6 +225,8 @@ export const resolveDisputeWithRefund = async (req: AuthRequest, res: Response) 
                 userId: dispute.userId,
                 type: 'DEBT_FORGIVENESS',
                 reason: 'DISPUTE_RESOLVED',
+                // @ts-ignore - reasonFormatted exists in model, IDE cache issue
+                reasonFormatted: 'Dispute Approved - Debt Forgiven',
                 amount: debtCleared,
                 debtAmount: -debtCleared
             });

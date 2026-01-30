@@ -5,6 +5,7 @@ export interface IWalletTransaction extends Document {
     appointmentId?: Types.ObjectId;
     type: 'PAYMENT' | 'REFUND' | 'DEBT' | 'DEBT_PAYMENT' | 'DEBT_FORGIVENESS';
     reason?: string;
+    reasonFormatted?: string;
     description?: string;
     amount: number;
     debtAmount?: number;
@@ -18,6 +19,7 @@ const WalletTransactionSchema = new Schema<IWalletTransaction>({
     appointmentId: { type: Schema.Types.ObjectId, ref: 'Appointment' },
     type: { type: String, enum: ['PAYMENT','REFUND','DEBT','DEBT_PAYMENT','DEBT_FORGIVENESS'], required: true },
     reason: { type: String },
+    reasonFormatted: { type: String },
     description: { type: String },
     amount: { type: Number, required: true },
     debtAmount: { type: Number },
