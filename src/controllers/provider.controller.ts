@@ -57,7 +57,7 @@ const normalizeEthiopianPhone = (value: unknown) => {
 
 export const registerProvider = async (req: Request, res: Response) => {
     try {
-        const { firstName, fatherName, grandfatherName, phone, email, password, businessName, licenseNumber, address, buildingName, subCity, woreda, serviceList, deskCount, slotInterval, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider, tier } = req.body;
+        const { firstName, fatherName, grandfatherName, phone, email, password, businessName, licenseNumber, category, address, buildingName, subCity, woreda, serviceList, deskCount, slotInterval, payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName, payoutMobileName, payoutMobilePhone, payoutMobileProvider, tier } = req.body;
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
         // Validate tier
@@ -94,6 +94,22 @@ export const registerProvider = async (req: Request, res: Response) => {
 
         const existingUser = await User.findOne({ $or: [{ phone: normalizedPhone }, { licenseNumber }] });
         if (existingUser) {
+            // Provide more helpful message if provider is already registered
+            if (existingUser.role === 'PROVIDER') {
+                if (existingUser.isActive === false) {
+                    return res.status(400).json({
+                        message: 'You have already registered. Your application is pending admin approval. Please wait for notification.'
+                    });
+                } else if (existingUser.isFrozen) {
+                    return res.status(400).json({
+                        message: 'Your registration was declined. Please contact support for more information.'
+                    });
+                } else {
+                    return res.status(400).json({
+                        message: 'This phone or license number is already registered. Please use the login page.'
+                    });
+                }
+            }
             return res.status(400).json({ message: 'Phone or license number already registered' });
         }
 
@@ -134,6 +150,25 @@ export const registerProvider = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Subcity and woreda are required' });
         }
 
+        // Validate category if provided
+        const validCategories = [
+            'PASSPORT_IMMIGRATION',
+            'TRANSPORT_VEHICLES',
+            'CIVIL_REGISTRATION',
+            'TAX_REVENUE',
+            'MAJOR_HOSPITALS',
+            'BUSINESS_TRADE',
+            'BANKING_FINANCE',
+            'EMBASSY_CONSULAR',
+            'LEGAL_NOTARY',
+            'LAND_PROPERTY',
+            'OTHER'
+        ];
+
+        if (category && !validCategories.includes(category)) {
+            return res.status(400).json({ message: 'Invalid service category' });
+        }
+
         const createdPayload = [];
         for (const name of services) {
             const publicSlug = await buildUniqueSlug(`${businessName || 'provider'}-${name}`);
@@ -142,6 +177,7 @@ export const registerProvider = async (req: Request, res: Response) => {
                 subCity,
                 woreda,
                 providerName: businessName,
+                category: category || 'OTHER', // Use provided category or default to OTHER
                 deskCount: Number(deskCount) || 1,
                 slotInterval: Number(slotInterval) || 30,
                 status: 'PENDING',
@@ -182,14 +218,28 @@ export const registerProvider = async (req: Request, res: Response) => {
         const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
         const tierPrice = getTierPrice(selectedTier);
 
-        await ProviderSubscription.create({
+        // Check if subscription already exists for this provider+period
+        const existingSubscription = await ProviderSubscription.findOne({
             providerId: provider._id,
-            period: currentPeriod,
-            tier: selectedTier,
-            amount: tierPrice,
-            status: 'PENDING', // All tiers start as PENDING until admin approval
-            autoRenew: true
+            period: currentPeriod
         });
+
+        if (!existingSubscription) {
+            try {
+                await ProviderSubscription.create({
+                    providerId: provider._id,
+                    period: currentPeriod,
+                    tier: selectedTier,
+                    amount: tierPrice,
+                    status: 'PENDING', // All tiers start as PENDING until admin approval
+                    autoRenew: true
+                });
+            } catch (subError: any) {
+                console.error('Subscription creation failed:', subError);
+                // Don't fail the whole registration if subscription fails
+                // The subscription can be created later by admin
+            }
+        }
 
         res.status(201).json({
             providerId: provider._id,
@@ -290,7 +340,7 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
 
 export const createProviderService = async (req: AuthRequest, res: Response) => {
     try {
-        const { name, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime } = req.body;
+        const { name, category, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime } = req.body;
         const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda');
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
@@ -319,8 +369,29 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
         if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
             return res.status(400).json({ message: 'Invalid service hours' });
         }
+
+        // Validate category if provided
+        const validCategories = [
+            'PASSPORT_IMMIGRATION',
+            'TRANSPORT_VEHICLES',
+            'CIVIL_REGISTRATION',
+            'TAX_REVENUE',
+            'MAJOR_HOSPITALS',
+            'BUSINESS_TRADE',
+            'BANKING_FINANCE',
+            'EMBASSY_CONSULAR',
+            'LEGAL_NOTARY',
+            'LAND_PROPERTY',
+            'OTHER'
+        ];
+
+        if (category && !validCategories.includes(category)) {
+            return res.status(400).json({ message: 'Invalid service category' });
+        }
+
         const service = await Service.create({
             name,
+            category: category || 'OTHER', // Use provided category or default to OTHER
             subCity: provider.providerSubCity,
             woreda: provider.providerWoreda,
             providerName: provider.businessName,

@@ -11,6 +11,14 @@ import {
     getTransactionHistory,
     getDailyMoneyFlow
 } from '../controllers/admin.money.controller.js';
+import {
+    activateService,
+    deactivateService,
+    bulkActivateByPriority,
+    getRolloutStatus,
+    updateServiceMetadata,
+    getPendingActivation
+} from '../controllers/admin.service.controller.js';
 
 const router = Router();
 
@@ -23,5 +31,13 @@ router.get('/timeout/overrides', auth, role('ADMIN'), getOverrideStats);
 router.get('/money/overview', auth, role('ADMIN'), getMoneyOverview);
 router.get('/money/transactions', auth, role('ADMIN'), getTransactionHistory);
 router.get('/money/daily-flow', auth, role('ADMIN'), getDailyMoneyFlow);
+
+// Service rollout management
+router.get('/services/rollout-status', auth, role('ADMIN'), getRolloutStatus);
+router.get('/services/pending-activation', auth, role('ADMIN'), getPendingActivation);
+router.post('/services/:id/activate', auth, role('ADMIN'), activateService);
+router.post('/services/:id/deactivate', auth, role('ADMIN'), deactivateService);
+router.post('/services/activate-by-priority', auth, role('ADMIN'), bulkActivateByPriority);
+router.patch('/services/:id/metadata', auth, role('ADMIN'), updateServiceMetadata);
 
 export default router;

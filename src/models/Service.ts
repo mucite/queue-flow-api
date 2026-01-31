@@ -1,14 +1,36 @@
 import { Schema, model, Document, Types } from 'mongoose';
 import { DEFAULT_BOOKING_FEE } from '../config/env.js';
 
+export type ServiceCategory =
+    | 'PASSPORT_IMMIGRATION'
+    | 'TRANSPORT_VEHICLES'
+    | 'CIVIL_REGISTRATION'
+    | 'TAX_REVENUE'
+    | 'MAJOR_HOSPITALS'
+    | 'BUSINESS_TRADE'
+    | 'BANKING_FINANCE'
+    | 'EMBASSY_CONSULAR'
+    | 'LEGAL_NOTARY'
+    | 'LAND_PROPERTY'
+    | 'OTHER';
+
 export interface IService extends Document {
     name: string;
     subCity: string;
     woreda: string;
     providerName?: string;
+
+    // Phased rollout fields
+    category?: ServiceCategory;
+    priority?: 1 | 2 | 3; // 1 = MVP, 2 = Phase 2, 3 = Phase 3
+    isActive?: boolean; // For gradual rollout
+    goLiveDate?: Date;
+    branch?: string; // e.g., "Bole Branch", "Megenagna Office"
+
     slotInterval?: number;
     bookingFee?: number;
     deskCount?: number;
+    dailyCapacity?: number; // Auto-calculated from deskCount + hours + slotInterval
     status?: 'PENDING' | 'ACTIVE' | 'DECLINED';
     providerUserId?: Types.ObjectId;
     address?: string;
@@ -17,6 +39,11 @@ export interface IService extends Document {
     availableDays?: number[];
     startTime?: string;
     endTime?: string;
+
+    // Analytics
+    totalBookings?: number;
+    avgWaitTime?: number;
+
     deletedAt?: Date;
     deletedBy?: Types.ObjectId;
 }
@@ -26,9 +53,33 @@ const ServiceSchema = new Schema<IService>({
     subCity: String,
     woreda: String,
     providerName: String,
+
+    // Phased rollout fields
+    category: {
+        type: String,
+        enum: [
+            'PASSPORT_IMMIGRATION',
+            'TRANSPORT_VEHICLES',
+            'CIVIL_REGISTRATION',
+            'TAX_REVENUE',
+            'MAJOR_HOSPITALS',
+            'BUSINESS_TRADE',
+            'BANKING_FINANCE',
+            'EMBASSY_CONSULAR',
+            'LEGAL_NOTARY',
+            'LAND_PROPERTY',
+            'OTHER'
+        ]
+    },
+    priority: { type: Number, enum: [1, 2, 3], default: 3 },
+    isActive: { type: Boolean, default: true },
+    goLiveDate: { type: Date },
+    branch: { type: String },
+
     slotInterval: { type: Number, default: 30 },
     bookingFee: { type: Number, default: DEFAULT_BOOKING_FEE },
     deskCount: { type: Number, default: 1 },
+    dailyCapacity: { type: Number },
     status: { type: String, enum: ['PENDING', 'ACTIVE', 'DECLINED'], default: 'PENDING' },
     providerUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     address: { type: String },
@@ -37,6 +88,11 @@ const ServiceSchema = new Schema<IService>({
     availableDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
     startTime: { type: String, default: '08:00' },
     endTime: { type: String, default: '17:00' },
+
+    // Analytics
+    totalBookings: { type: Number, default: 0 },
+    avgWaitTime: { type: Number, default: 0 },
+
     deletedAt: { type: Date },
     deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }
 });
@@ -45,6 +101,10 @@ ServiceSchema.index({ providerUserId: 1, deletedAt: 1 });
 ServiceSchema.index({ status: 1, subCity: 1, woreda: 1, deletedAt: 1 });
 ServiceSchema.index({ name: 1, providerName: 1 });
 ServiceSchema.index({ deletedAt: 1 });
+// New indexes for phased rollout
+ServiceSchema.index({ category: 1, priority: 1, isActive: 1 });
+ServiceSchema.index({ priority: 1, isActive: 1, status: 1 });
+ServiceSchema.index({ category: 1, subCity: 1, woreda: 1 });
 // Text index for search functionality
 ServiceSchema.index({
     name: 'text',
@@ -54,5 +114,27 @@ ServiceSchema.index({
     address: 'text',
     buildingName: 'text'
 });
+
+// Auto-calculate daily capacity before saving
+ServiceSchema.pre('save', function() {
+    if (this.deskCount && this.slotInterval && this.startTime && this.endTime) {
+        const startMinutes = parseTime(this.startTime);
+        const endMinutes = parseTime(this.endTime);
+
+        if (startMinutes !== null && endMinutes !== null && endMinutes > startMinutes) {
+            const totalMinutes = endMinutes - startMinutes;
+            const slotsPerDesk = Math.floor(totalMinutes / this.slotInterval);
+            this.dailyCapacity = slotsPerDesk * this.deskCount;
+        }
+    }
+});
+
+function parseTime(timeStr: string): number | null {
+    const match = timeStr.match(/^(\d{2}):(\d{2})$/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    return hours * 60 + minutes;
+}
 
 export default model<IService>('Service', ServiceSchema);

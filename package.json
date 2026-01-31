@@ -10,6 +10,7 @@
     "start": "node dist/server.js",
     "seed:services": "tsx src/seed/seedServices.ts",
     "seed:users": "tsx src/seed/seedUsers.ts",
+    "seed:mvp": "tsx src/seed/seedMvpServices.ts",
     "test": "jest --runInBand",
     "monitor:redis": "bash scripts/monitor-redis.sh",
     "clear:rate-limits": "bash scripts/clear-rate-limits.sh",
