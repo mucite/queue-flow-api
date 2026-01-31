@@ -38,16 +38,6 @@ app.use(express.json({ limit: '10mb' }));
 // Ethiopian date transformation - converts all Date objects in responses
 app.use(ethiopianDateMiddleware);
 
-// Fix duplicate /api prefix (common client-side error)
-app.use((req, _res, next) => {
-    if (req.path.startsWith('/api/api/')) {
-        const correctedPath = req.path.replace('/api/api/', '/api/');
-        console.log(`[Route Fix] Redirecting ${req.path} to ${correctedPath}`);
-        req.url = correctedPath + (req.url.includes('?') ? req.url.substring(req.url.indexOf('?')) : '');
-    }
-    next();
-});
-
 // Health check endpoint (no rate limiting, no maintenance mode)
 app.get('/health', healthCheck);
 
