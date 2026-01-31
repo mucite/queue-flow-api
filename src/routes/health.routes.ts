@@ -6,6 +6,17 @@ import {getRateLimitStatus} from '../middleware/rateLimit.js';
 const router = Router();
 
 /**
+ * Root health check endpoint
+ * GET/HEAD /api/health
+ */
+router.get('/', (_req: Request, res: Response) => {
+    res.status(200).json({
+        status: 'ok',
+        timestamp: new Date().toISOString()
+    });
+});
+
+/**
  * Comprehensive health check endpoint
  * GET /api/health/detailed
  */
