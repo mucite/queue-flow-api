@@ -20,6 +20,7 @@ import disputeRoutes from './routes/dispute.routes.js';
 import verifaydaRoutes from './routes/verifayda.routes.js';
 import healthRoutes from './routes/health.routes.js';
 import adminRateLimitRoutes from './routes/admin.rateLimit.routes.js';
+import telegramRoutes from './routes/telegram.routes.js';
 import errorHandler from "./middleware/errorHandler.js";
 import { createApiLimiter } from './middleware/rateLimit.js';
 import { performanceMonitor } from './middleware/performance.js';
@@ -86,6 +87,7 @@ app.use('/api', disputeRoutes);
 app.use('/api/verifayda', verifaydaRoutes);
 app.use('/api/health', healthRoutes);
 app.use('/api/admin/rate-limit', adminRateLimitRoutes);
+app.use('/api/telegram', telegramRoutes);
 app.use(errorHandler);
 
 export default app;

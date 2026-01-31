@@ -15,6 +15,7 @@ import PenaltyRequest from './models/PenaltyRequest.js';
 import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob.js';
 import { startPaymentReservationJob } from './jobs/paymentReservationJob.js';
 import { start2HourReminderJob } from './jobs/sms2HourReminder.job.js';
+import { startSmartSmsJob } from './jobs/smartSms.job.js';
 import { startSubscriptionExpiryJob } from './jobs/subscriptionExpiry.job.js';
 import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job.js';
 import { getRedisClient, closeRedis } from './config/redis.config.js';
@@ -85,6 +86,9 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
 
             start2HourReminderJob();
             console.log('[Cron Job] SMS 2-hour reminder job started (runs every 15 minutes)');
+
+            startSmartSmsJob();
+            console.log('[Cron Job] Smart SMS job started (runs every 10 minutes)');
 
             startSubscriptionExpiryJob();
             console.log('[Cron Job] Subscription expiry job started (runs daily at 00:05 Ethiopian Time)');

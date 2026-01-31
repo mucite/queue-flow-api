@@ -42,6 +42,11 @@ export interface IUser extends Document {
     twoFactorSecret?: string; // Encrypted TOTP secret
     twoFactorEnabled: boolean; // Whether 2FA is active
     twoFactorBackupCodes?: string[]; // Hashed backup codes (optional)
+    // Telegram Integration
+    telegramChatId?: number; // Telegram user ID for notifications
+    telegramUsername?: string; // Telegram username
+    telegramLinkedAt?: Date; // When Telegram was linked
+    isPhoneVerified?: boolean; // Phone verification status
 }
 
 const UserSchema = new Schema<IUser>({
@@ -85,7 +90,12 @@ const UserSchema = new Schema<IUser>({
     // Two-Factor Authentication fields
     twoFactorSecret: { type: String }, // Encrypted TOTP secret
     twoFactorEnabled: { type: Boolean, default: false }, // Whether 2FA is active
-    twoFactorBackupCodes: [{ type: String }] // Hashed backup codes (optional)
+    twoFactorBackupCodes: [{ type: String }], // Hashed backup codes (optional)
+    // Telegram Integration
+    telegramChatId: { type: Number, unique: true, sparse: true },
+    telegramUsername: { type: String },
+    telegramLinkedAt: { type: Date },
+    isPhoneVerified: { type: Boolean, default: false }
 });
 
 // Performance indexes for role-based queries

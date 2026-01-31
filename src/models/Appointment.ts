@@ -23,8 +23,9 @@ export interface IAppointment extends Document {
     cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN' | 'SYSTEM' | 'STAFF';
     cancelledAt?: Date;
     disputeStatus?: 'PENDING' | 'APPROVED_REFUND' | 'REJECTED';
-    // SMS tracking - Only "2-Hour Reminder" SMS is sent
-    sms2HourReminderSent?: boolean;
+    // SMS tracking
+    sms2HourReminderSent?: boolean; // Legacy: fixed 2-hour reminder
+    smartSmsSent?: boolean; // New: smart queue-based SMS
     createdAt: Date;
 }
 
@@ -51,8 +52,9 @@ const AppointmentSchema = new Schema<IAppointment>({
     cancelledByRole: { type: String, enum: ['CUSTOMER', 'PROVIDER', 'ADMIN', 'SYSTEM'] },
     cancelledAt: { type: Date },
     disputeStatus: { type: String, enum: ['PENDING', 'APPROVED_REFUND', 'REJECTED'] },
-    // SMS tracking - Only "2-Hour Reminder" SMS is sent
+    // SMS tracking
     sms2HourReminderSent: { type: Boolean, default: false },
+    smartSmsSent: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now }
 });
 

@@ -107,7 +107,39 @@ Please have your Fayda ID ready. See you soon!`;
     return sendSMS(phone, message);
 };
 
+/**
+ * SMART QUEUE SMS ⭐ NEW FEATURE
+ *
+ * Sent based on real-time queue position
+ * Adapts to queue speed automatically
+ * Reduces waiting time and crowding
+ */
+export const sendSmartQueueSMS = async (
+    phone: string,
+    serviceName: string,
+    woreda: string,
+    queueNumber: string,
+    estimatedWaitMin: number,
+    peopleAhead: number,
+    queueSpeed: string
+): Promise<boolean> => {
+    const message = `ተራ - Tera: Your Turn Approaching! 🎯
+
+⏰ Estimated: ~${estimatedWaitMin} minutes
+📅 Service: ${serviceName}
+📍 Location: ${woreda}
+🎫 Your Number: ${queueNumber}
+
+📊 ${peopleAhead > 0 ? `${peopleAhead} ${peopleAhead === 1 ? 'person' : 'people'} ahead` : 'You\'re next!'}
+${queueSpeed}
+
+Please head over soon. Have your Fayda ID ready!`;
+
+    return sendSMS(phone, message);
+};
+
 export default {
     sendSMS,
-    send2HourReminderSMS
+    send2HourReminderSMS,
+    sendSmartQueueSMS
 };
