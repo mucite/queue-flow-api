@@ -620,7 +620,7 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
             txRef,
             returnUrl: `${process.env.FRONTEND_URL || 'https://tera.et'}/telegram-payment-success`,
             customization: {
-                title: 'Tera Queue Booking',
+                title: 'Tera Booking', // Max 16 chars for Chapa
                 description: chapaDescription
             }
         });
