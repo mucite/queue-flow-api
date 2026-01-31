@@ -618,24 +618,26 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
             firstName: user.firstName,
             lastName: user.fatherName || user.grandfatherName || 'Customer',
             txRef,
-            description: chapaDescription,
             returnUrl: `${process.env.FRONTEND_URL || 'https://tera.et'}/telegram-payment-success`,
-            callbackUrl: process.env.CHAPA_CALLBACK_URL
+            customization: {
+                title: 'Tera Queue Booking',
+                description: chapaDescription
+            }
         });
 
-        if (!chapaResult.success) {
+        if (chapaResult.status !== 'success' || !chapaResult.data?.checkout_url) {
             // Failed to initialize payment
             payment.status = 'FAILED';
             await payment.save();
 
             return res.status(500).json({
                 message: 'Failed to initialize payment',
-                error: chapaResult.message
+                error: chapaResult.message || 'Payment initialization failed'
             });
         }
 
         // Save Chapa checkout URL
-        payment.chapaCheckoutUrl = chapaResult.checkoutUrl;
+        payment.chapaCheckoutUrl = chapaResult.data.checkout_url;
         await payment.save();
 
         await logAudit({
@@ -663,7 +665,7 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
             debtAmount,
             bookingFee,
             txRef,
-            chapaCheckoutUrl: chapaResult.checkoutUrl,
+            chapaCheckoutUrl: chapaResult.data.checkout_url,
             message: debtAmount > 0
                 ? `Payment initialized! Total: ${totalAmount} Br (including ${debtAmount} Br debt)`
                 : `Payment initialized! Booking fee: ${bookingFee} Br`
