@@ -23,7 +23,7 @@ interface AuthRequest extends Request {
  */
 export const initializeBookingPayment = async (req: AuthRequest, res: Response) => {
     try {
-        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval } = req.body;
+        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes } = req.body;
 
         // Validate service
         const service = await Service.findById(serviceId);
@@ -113,7 +113,8 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
                 providerName,
                 subCity,
                 woreda,
-                slotInterval
+                slotInterval,
+                estimatedTravelMinutes: estimatedTravelMinutes || 15 // Default: 15 minutes
             },
             totalAmount,
             debtAmount,
@@ -392,7 +393,8 @@ async function processSuccessfulPayment(payment: any) {
             slotInterval: payment.appointmentData.slotInterval,
             bookingFee: payment.bookingFee,
             bookingFeeStatus: 'PAID',
-            paymentId: payment._id
+            paymentId: payment._id,
+            estimatedTravelMinutes: payment.appointmentData.estimatedTravelMinutes || 15
         }]);
 
         // Update payment record and release reservation
@@ -415,22 +417,6 @@ async function processSuccessfulPayment(payment: any) {
             totalPaid: payment.totalAmount,
             debtCleared: payment.debtAmount
         });
-
-        // Send Telegram notification if user has Telegram linked
-        const user = await User.findById(payment.userId);
-        if (user?.telegramChatId) {
-            const service = await Service.findById(serviceId).select('name');
-            if (service) {
-                const { sendAppointmentConfirmationTelegram } = await import('../services/telegram.service.js');
-                await sendAppointmentConfirmationTelegram(
-                    user.telegramChatId,
-                    service.name,
-                    appointment[0].appointmentDate,
-                    `#${String(appointment[0].queueNumber).padStart(3, '0')}`,
-                    payment.bookingFee
-                );
-            }
-        }
 
         sendQueueUpdate(String(serviceId));
 

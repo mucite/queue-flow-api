@@ -26,6 +26,7 @@ export interface IAppointment extends Document {
     // SMS tracking
     sms2HourReminderSent?: boolean; // Legacy: fixed 2-hour reminder
     smartSmsSent?: boolean; // New: smart queue-based SMS
+    estimatedTravelMinutes?: number; // Customer's travel time to service location (for SMS timing)
     createdAt: Date;
 }
 
@@ -55,6 +56,7 @@ const AppointmentSchema = new Schema<IAppointment>({
     // SMS tracking
     sms2HourReminderSent: { type: Boolean, default: false },
     smartSmsSent: { type: Boolean, default: false },
+    estimatedTravelMinutes: { type: Number, default: 15 }, // Default: 15 minutes (nearby)
     createdAt: { type: Date, default: Date.now }
 });
 

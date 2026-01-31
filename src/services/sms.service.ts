@@ -80,35 +80,7 @@ export const sendSMS = async (to: string, message: string): Promise<boolean> => 
 };
 
 /**
- * 2-HOUR REMINDER SMS ⭐ THE ESSENTIAL FEATURE
- *
- * Sent automatically 2 hours before appointment
- * Gives customers time to prepare and travel
- * Reduces no-shows dramatically
- *
- * Note: Window/desk number is NOT included because it's only assigned when staff serves
- */
-export const send2HourReminderSMS = async (
-    phone: string,
-    serviceName: string,
-    woreda: string,
-    queueNumber: string,
-    appointmentTime: string
-): Promise<boolean> => {
-    const message = `ተራ - Tera: Appointment Reminder
-
-⏰ In 2 hours: ${appointmentTime}
-📅 Service: ${serviceName}
-📍 Location: ${woreda}
-🎫 Your Ticket: ${queueNumber}
-
-Please have your Fayda ID ready. See you soon!`;
-
-    return sendSMS(phone, message);
-};
-
-/**
- * SMART QUEUE SMS ⭐ NEW FEATURE
+ * SMART QUEUE SMS ⭐ INTELLIGENT NOTIFICATION
  *
  * Sent based on real-time queue position
  * Adapts to queue speed automatically
@@ -140,6 +112,5 @@ Please head over soon. Have your Fayda ID ready!`;
 
 export default {
     sendSMS,
-    send2HourReminderSMS,
     sendSmartQueueSMS
 };

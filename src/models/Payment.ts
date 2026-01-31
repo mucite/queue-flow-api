@@ -9,6 +9,7 @@ export interface IPayment extends Document {
         subCity?: string;
         woreda?: string;
         slotInterval?: number;
+        estimatedTravelMinutes?: number;
     };
     totalAmount: number;
     debtAmount: number;
@@ -32,7 +33,8 @@ const PaymentSchema = new Schema<IPayment>({
         providerName: { type: String },
         subCity: { type: String },
         woreda: { type: String },
-        slotInterval: { type: Number }
+        slotInterval: { type: Number },
+        estimatedTravelMinutes: { type: Number }
     },
     totalAmount: { type: Number, required: true },
     debtAmount: { type: Number, default: 0 },
