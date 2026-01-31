@@ -108,7 +108,15 @@ export const linkTelegramAccount = async (req: Request, res: Response) => {
             });
         }
 
-        // Link existing FIN-verified user to Telegram
+        // Only allow CUSTOMER accounts to link with Telegram
+        if (user.role !== 'CUSTOMER') {
+            return res.status(403).json({
+                message: 'INVALID_ACCOUNT_TYPE',
+                error: 'Only customer accounts can be linked to Telegram. This is a staff/provider account.'
+            });
+        }
+
+        // Link existing FIN-verified customer to Telegram
         user.telegramChatId = telegramUser.id;
         user.telegramUsername = telegramUser.username;
         user.telegramLinkedAt = new Date();
