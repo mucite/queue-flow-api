@@ -208,91 +208,6 @@ export const setTelegramWebhook = async (webhookUrl: string): Promise<boolean> =
     }
 };
 
-/**
- * Send payment invoice via Telegram Payments API
- * Uses Chapa's Telegram payment provider
- *
- * @param chatId - Telegram chat ID
- * @param title - Invoice title (max 32 chars)
- * @param description - Invoice description
- * @param payload - Bot-defined invoice payload (for verification)
- * @param currency - Currency code (ETB for Ethiopian Birr)
- * @param prices - Array of labeled prices
- * @returns Invoice message result
- */
-export const sendTelegramInvoice = async (
-    chatId: number,
-    title: string,
-    description: string,
-    payload: string,
-    currency: string,
-    prices: Array<{ label: string; amount: number }>
-): Promise<any> => {
-    if (!TELEGRAM_ENABLED) {
-        console.log('[Telegram] Disabled. Would have sent invoice:', title);
-        return { ok: false, error: 'Telegram disabled' };
-    }
-
-    const TELEGRAM_PAYMENT_TOKEN = process.env.TELEGRAM_PAYMENT_TOKEN;
-    if (!TELEGRAM_PAYMENT_TOKEN) {
-        console.error('[Telegram] Payment token not configured');
-        return { ok: false, error: 'Payment token not configured' };
-    }
-
-    try {
-        const response = await axios.post(`${TELEGRAM_API_URL}/sendInvoice`, {
-            chat_id: chatId,
-            title: title.substring(0, 32), // Max 32 chars
-            description: description.substring(0, 255), // Max 255 chars
-            payload, // Bot-defined invoice payload (up to 128 bytes)
-            provider_token: TELEGRAM_PAYMENT_TOKEN, // Chapa's Telegram payment token
-            currency, // ETB for Ethiopian Birr
-            prices, // Array of { label: string, amount: number (in cents) }
-            // Optional: Add photo_url, need_name, need_phone_number, etc.
-            need_name: false,
-            need_phone_number: false,
-            need_email: false,
-            need_shipping_address: false,
-            send_phone_number_to_provider: false,
-            send_email_to_provider: false,
-            is_flexible: false
-        });
-
-        if (response.data.ok) {
-            console.log(`[Telegram] ✓ Invoice sent to ${chatId}`);
-            return response.data;
-        } else {
-            console.error('[Telegram] ✗ Invoice send failed:', response.data);
-            return response.data;
-        }
-    } catch (error: any) {
-        console.error('[Telegram] Invoice send error:', error.message);
-        return { ok: false, error: error.message };
-    }
-};
-
-/**
- * Answer pre-checkout query
- * Must be called within 10 seconds of receiving pre_checkout_query
- */
-export const answerPreCheckoutQuery = async (
-    preCheckoutQueryId: string,
-    ok: boolean,
-    errorMessage?: string
-): Promise<boolean> => {
-    try {
-        const response = await axios.post(`${TELEGRAM_API_URL}/answerPreCheckoutQuery`, {
-            pre_checkout_query_id: preCheckoutQueryId,
-            ok,
-            error_message: errorMessage
-        });
-
-        return response.data.ok;
-    } catch (error: any) {
-        console.error('[Telegram] Answer pre-checkout error:', error.message);
-        return false;
-    }
-};
 
 /**
  * Get bot info (for testing)
@@ -317,8 +232,6 @@ export default {
     sendTelegramMessage,
     sendQueueNotificationTelegram,
     sendAppointmentConfirmationTelegram,
-    sendTelegramInvoice,
-    answerPreCheckoutQuery,
     setTelegramWebhook,
     getBotInfo
 };

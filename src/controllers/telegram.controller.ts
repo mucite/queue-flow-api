@@ -5,9 +5,6 @@ import Appointment from '../models/Appointment.js';
 import {
     verifyTelegramWebAppData,
     parseTelegramUser,
-    sendAppointmentConfirmationTelegram,
-    sendTelegramInvoice,
-    answerPreCheckoutQuery,
     sendTelegramMessage,
     getBotInfo
 } from '../services/telegram.service.js';
@@ -411,7 +408,7 @@ export const getTelegramAppointments = async (req: Request, res: Response) => {
 
 /**
  * Telegram webhook handler
- * Handles bot commands and payment updates
+ * Handles bot commands and notifications
  *
  * POST /api/telegram/webhook
  */
@@ -434,7 +431,7 @@ export const telegramWebhook = async (req: Request, res: Response) => {
 📋 Browse available services
 📅 Book appointments instantly
 ⏰ Get FREE instant notifications
-💰 Secure payment via Telegram
+💰 Secure mobile payment
 
 <b>Quick Start:</b>
 1️⃣ Click the menu button below
@@ -451,16 +448,6 @@ Ready to get started? 👇`;
             }
         }
 
-        // Handle pre-checkout query (validate before payment)
-        if (update.pre_checkout_query) {
-            await handlePreCheckout(update.pre_checkout_query);
-        }
-
-        // Handle successful payment
-        if (update.message?.successful_payment) {
-            await handleSuccessfulPayment(update.message);
-        }
-
         // Acknowledge webhook
         res.json({ ok: true });
     } catch (error: any) {
@@ -469,175 +456,10 @@ Ready to get started? 👇`;
     }
 };
 
-/**
- * Handle pre-checkout query
- * Validates payment before charging user
- */
-const handlePreCheckout = async (preCheckoutQuery: any) => {
-    try {
-        const { id, from, invoice_payload } = preCheckoutQuery;
-
-        console.log(`[Telegram] Pre-checkout query from ${from.id}, payload: ${invoice_payload}`);
-
-        // Validate payment exists and is still valid
-        const Payment = (await import('../models/Payment.js')).default;
-        const payment = await Payment.findById(invoice_payload);
-
-        if (!payment) {
-            console.error(`[Telegram] Payment not found: ${invoice_payload}`);
-            await answerPreCheckoutQuery(id, false, 'Payment not found or expired');
-            return;
-        }
-
-        if (payment.status !== 'PENDING') {
-            console.error(`[Telegram] Payment not pending: ${payment.status}`);
-            await answerPreCheckoutQuery(id, false, 'Payment already processed');
-            return;
-        }
-
-        // Check if reservation expired
-        if (payment.reservedUntil && new Date() > payment.reservedUntil) {
-            console.error('[Telegram] Payment reservation expired');
-            payment.status = 'FAILED';
-            await payment.save();
-            await answerPreCheckoutQuery(id, false, 'Reservation expired. Please try again.');
-            return;
-        }
-
-        // All good, approve payment
-        console.log('[Telegram] Pre-checkout approved');
-        await answerPreCheckoutQuery(id, true);
-    } catch (error: any) {
-        console.error('[Telegram] Pre-checkout error:', error.message);
-        await answerPreCheckoutQuery(preCheckoutQuery.id, false, 'Validation failed');
-    }
-};
-
-/**
- * Handle successful payment
- * Creates appointment after payment completes
- */
-const handleSuccessfulPayment = async (message: any) => {
-    try {
-        const { chat, successful_payment } = message;
-        const { invoice_payload, telegram_payment_charge_id } = successful_payment;
-
-        console.log(`[Telegram] Payment successful from ${chat.id}, payload: ${invoice_payload}`);
-
-        // Import models
-        const Payment = (await import('../models/Payment.js')).default;
-        const Appointment = (await import('../models/Appointment.js')).default;
-        const Service = (await import('../models/Service.js')).default;
-        const User = (await import('../models/User.js')).default;
-        const WalletTransaction = (await import('../models/WalletTransaction.js')).default;
-        const { sendQueueUpdate } = await import('../utils/publicQueueBus.js');
-
-        // Get payment record
-        const payment = await Payment.findById(invoice_payload);
-        if (!payment) {
-            console.error(`[Telegram] Payment not found: ${invoice_payload}`);
-            return;
-        }
-
-        if (payment.status === 'COMPLETED') {
-            console.log('[Telegram] Payment already completed');
-            return;
-        }
-
-        // Update payment record
-        payment.status = 'COMPLETED';
-        payment.chapaReference = telegram_payment_charge_id; // Store Telegram payment ID
-        await payment.save();
-
-        // Get service and user
-        const service = await Service.findById(payment.appointmentData.serviceId);
-        const user = await User.findById(payment.userId);
-
-        if (!service || !user) {
-            console.error('[Telegram] Service or user not found');
-            return;
-        }
-
-        // Generate queue number
-        const datePart = payment.appointmentData.appointmentDate.split('T')[0];
-        const dayStart = `${datePart}T00:00:00.000Z`;
-        const dayEnd = `${datePart}T23:59:59.999Z`;
-
-        const maxQueueNumber = await Appointment.findOne({
-            serviceId: service._id,
-            appointmentDate: { $gte: dayStart, $lt: dayEnd }
-        }).sort({ queueNumber: -1 }).limit(1);
-
-        const queueNumber = maxQueueNumber ? maxQueueNumber.queueNumber + 1 : 1;
-
-        // Create appointment
-        const appointment = await Appointment.create({
-            userId: user._id,
-            serviceId: service._id,
-            appointmentDate: payment.appointmentData.appointmentDate,
-            queueNumber,
-            status: 'WAITING',
-            providerName: service.providerName,
-            subCity: service.subCity,
-            woreda: service.woreda,
-            slotInterval: service.slotInterval || 30,
-            bookingFee: payment.bookingFee,
-            bookingFeeStatus: 'PAID',
-            paymentId: payment._id
-        });
-
-        // Clear user debt if any
-        if (payment.debtAmount > 0) {
-            user.walletDebt = 0;
-            await user.save();
-
-            // Log debt payment
-            await WalletTransaction.create({
-                userId: user._id,
-                amount: payment.debtAmount,
-                type: 'DEBIT',
-                description: `Debt payment via Telegram (${payment.debtAmount} Br)`
-            });
-        }
-
-        // Send confirmation via Telegram
-        await sendAppointmentConfirmationTelegram(
-            user.telegramChatId!,
-            service.name,
-            payment.appointmentData.appointmentDate,
-            `#${String(queueNumber).padStart(3, '0')}`,
-            payment.bookingFee
-        );
-
-        // Send real-time update
-        sendQueueUpdate(String(service._id));
-
-        // Log audit
-        await logAudit({
-            userId: user._id,
-            userRole: user.role,
-            action: 'PAYMENT_COMPLETE',
-            resource: 'Appointment',
-            resourceId: appointment._id,
-            details: {
-                paymentId: payment._id,
-                totalAmount: payment.totalAmount,
-                telegramPaymentId: telegram_payment_charge_id,
-                method: 'TELEGRAM'
-            },
-            ip: '',
-            userAgent: 'Telegram'
-        });
-
-        console.log(`[Telegram] ✅ Appointment created: ${appointment._id}`);
-    } catch (error: any) {
-        console.error('[Telegram] Successful payment handling error:', error.message);
-    }
-};
 
 /**
  * Initialize booking payment for Telegram users
- * Creates payment reservation and returns Chapa checkout URL
+ * Uses Chapa mobile payment (same as web app)
  *
  * POST /api/telegram/initialize-booking
  * Body: {
@@ -677,7 +499,6 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
         }
 
         // SECURITY: User must have verified FIN (enforced during linking)
-        // If they got through linking, they already have FIN verified
         if (!user.fin) {
             return res.status(403).json({
                 message: 'FIN_VERIFICATION_REQUIRED',
@@ -716,7 +537,7 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
 
         // Import required modules
         const Payment = (await import('../models/Payment.js')).default;
-        const { generateTxRef } = await import('../services/chapa.service.js');
+        const { generateTxRef, initializePayment, sanitizeChapaDescription } = await import('../services/chapa.service.js');
         const { DEFAULT_BOOKING_FEE } = await import('../config/env.js');
 
         // Calculate amounts
@@ -724,11 +545,11 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
         const debtAmount = user.walletDebt || 0;
         const totalAmount = debtAmount + bookingFee;
 
-        // Generate transaction reference (for tracking)
+        // Generate transaction reference
         const txRef = generateTxRef();
 
-        // Set reservation expiry (10 minutes for Telegram payment)
-        const reservationExpiry = new Date(Date.now() + 10 * 60 * 1000);
+        // Set reservation expiry (5 minutes)
+        const reservationExpiry = new Date(Date.now() + 5 * 60 * 1000);
 
         // Check capacity
         const capacity = service.deskCount || 1;
@@ -764,7 +585,7 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
             });
         }
 
-        // Create payment record (for tracking)
+        // Create payment record
         const payment = await Payment.create({
             userId: user._id,
             appointmentData: {
@@ -778,45 +599,44 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
             totalAmount,
             debtAmount,
             bookingFee,
-            chapaReference: txRef, // Used as payload for Telegram payment
+            chapaReference: txRef,
             status: 'PENDING',
             reservedUntil: reservationExpiry
         });
 
-        // Build invoice description
-        const invoiceTitle = 'Queue Booking';
-        const invoiceDescription = debtAmount > 0
-            ? `Booking for ${service.name} (${bookingFee} Br) + Outstanding debt (${debtAmount} Br)`
-            : `Booking for ${service.name}`;
-
-        // Build price items
-        const prices = [];
-        prices.push({ label: `${service.name}`, amount: bookingFee * 100 }); // Amount in cents
-
-        if (debtAmount > 0) {
-            prices.push({ label: 'Outstanding Debt', amount: debtAmount * 100 });
-        }
-
-        // Send Telegram invoice (native payment)
-        const invoiceResult = await sendTelegramInvoice(
-            user.telegramChatId!,
-            invoiceTitle,
-            invoiceDescription,
-            payment._id.toString(), // Use payment ID as payload for verification
-            'ETB', // Ethiopian Birr
-            prices
+        // Initialize Chapa payment (mobile payment)
+        const chapaDescription = sanitizeChapaDescription(
+            debtAmount > 0
+                ? `Booking: ${service.name} + Debt clearance`
+                : `Booking: ${service.name}`
         );
 
-        if (!invoiceResult.ok) {
-            // Failed to send invoice
+        const chapaResult = await initializePayment({
+            amount: totalAmount,
+            email: user.email || `${user.phone}@tera.et`,
+            phone: user.phone,
+            firstName: user.firstName,
+            lastName: user.fatherName || user.grandfatherName || 'Customer',
+            txRef,
+            description: chapaDescription,
+            returnUrl: `${process.env.FRONTEND_URL || 'https://tera.et'}/telegram-payment-success`,
+            callbackUrl: process.env.CHAPA_CALLBACK_URL
+        });
+
+        if (!chapaResult.success) {
+            // Failed to initialize payment
             payment.status = 'FAILED';
             await payment.save();
 
             return res.status(500).json({
-                message: 'Failed to send payment invoice',
-                error: invoiceResult.error
+                message: 'Failed to initialize payment',
+                error: chapaResult.message
             });
         }
+
+        // Save Chapa checkout URL
+        payment.chapaCheckoutUrl = chapaResult.checkoutUrl;
+        await payment.save();
 
         await logAudit({
             userId: user._id,
@@ -830,7 +650,8 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
                 totalAmount,
                 bookingFee,
                 debtAmount,
-                method: 'TELEGRAM'
+                method: 'CHAPA_MOBILE',
+                source: 'TELEGRAM'
             },
             ip: getClientIp(req),
             userAgent: req.headers['user-agent']
@@ -842,10 +663,10 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
             debtAmount,
             bookingFee,
             txRef,
-            invoiceSent: true,
+            chapaCheckoutUrl: chapaResult.checkoutUrl,
             message: debtAmount > 0
-                ? `Invoice sent! Total: ${totalAmount} Br (including ${debtAmount} Br debt)`
-                : `Invoice sent! Booking fee: ${bookingFee} Br`
+                ? `Payment initialized! Total: ${totalAmount} Br (including ${debtAmount} Br debt)`
+                : `Payment initialized! Booking fee: ${bookingFee} Br`
         });
     } catch (error: any) {
         console.error('Telegram booking initialization error:', error);

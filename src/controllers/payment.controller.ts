@@ -416,6 +416,22 @@ async function processSuccessfulPayment(payment: any) {
             debtCleared: payment.debtAmount
         });
 
+        // Send Telegram notification if user has Telegram linked
+        const user = await User.findById(payment.userId);
+        if (user?.telegramChatId) {
+            const service = await Service.findById(serviceId).select('name');
+            if (service) {
+                const { sendAppointmentConfirmationTelegram } = await import('../services/telegram.service.js');
+                await sendAppointmentConfirmationTelegram(
+                    user.telegramChatId,
+                    service.name,
+                    appointment[0].appointmentDate,
+                    `#${String(appointment[0].queueNumber).padStart(3, '0')}`,
+                    payment.bookingFee
+                );
+            }
+        }
+
         sendQueueUpdate(String(serviceId));
 
         await logAudit({
