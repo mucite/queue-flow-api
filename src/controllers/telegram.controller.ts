@@ -29,13 +29,40 @@ interface AuthRequest extends Request {
  */
 export const linkTelegramAccount = async (req: Request, res: Response) => {
     try {
-        const { initData, phone } = req.body;
+        let { initData, phone } = req.body;
 
         if (!initData || !phone) {
             return res.status(400).json({
                 message: 'Missing required fields: initData, phone'
             });
         }
+
+        // Validate Ethiopian phone number format: 10 digits starting with 09 or 07
+        phone = phone.trim();
+
+        if (phone.length !== 10) {
+            return res.status(400).json({
+                message: 'INVALID_PHONE_LENGTH',
+                error: 'Phone number must be exactly 10 digits'
+            });
+        }
+
+        if (!phone.startsWith('09') && !phone.startsWith('07')) {
+            return res.status(400).json({
+                message: 'INVALID_PHONE_PREFIX',
+                error: 'Phone number must start with 09 or 07'
+            });
+        }
+
+        if (!/^\d{10}$/.test(phone)) {
+            return res.status(400).json({
+                message: 'INVALID_PHONE_FORMAT',
+                error: 'Phone number must contain only digits'
+            });
+        }
+
+        // Convert to international format for database lookup
+        const phoneInternational = '+251' + phone.substring(1);
 
         // Verify Telegram data authenticity
         const isValid = verifyTelegramWebAppData(initData);
@@ -53,8 +80,13 @@ export const linkTelegramAccount = async (req: Request, res: Response) => {
             });
         }
 
-        // Find user by phone
-        const user = await User.findOne({ phone });
+        // Find user by phone (check both formats)
+        const user = await User.findOne({
+            $or: [
+                { phone: phoneInternational },
+                { phone: phone }
+            ]
+        });
         if (!user) {
             // SECURITY: Don't create new users via Telegram
             // Users MUST register on web with FIN verification first
