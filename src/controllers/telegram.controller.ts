@@ -129,38 +129,24 @@ export const getTelegramUserInfo = async (req: Request, res: Response) => {
     try {
         const { initData } = req.body;
 
-        console.log('[Telegram] getTelegramUserInfo called');
-        console.log('[Telegram] initData present:', !!initData);
-
         if (!initData) {
-            console.log('[Telegram] Missing initData in request body');
             return res.status(400).json({ message: 'Missing initData' });
         }
 
         // Verify Telegram data
-        console.log('[Telegram] Verifying initData...');
         const isValid = verifyTelegramWebAppData(initData);
-        console.log('[Telegram] Verification result:', isValid);
-
         if (!isValid) {
-            console.log('[Telegram] Invalid Telegram data - verification failed');
             return res.status(403).json({ message: 'Invalid Telegram data' });
         }
 
         // Parse Telegram user
-        console.log('[Telegram] Parsing Telegram user...');
         const telegramUser = parseTelegramUser(initData);
-        console.log('[Telegram] Parsed user:', telegramUser ? `ID: ${telegramUser.id}` : 'null');
-
         if (!telegramUser) {
-            console.log('[Telegram] Could not parse user data');
             return res.status(400).json({ message: 'Could not parse user data' });
         }
 
         // Find linked user
-        console.log('[Telegram] Looking for linked user with chatId:', telegramUser.id);
         const user = await User.findOne({ telegramChatId: telegramUser.id });
-        console.log('[Telegram] Linked user found:', !!user);
 
         res.json({
             telegramUser,
@@ -178,7 +164,7 @@ export const getTelegramUserInfo = async (req: Request, res: Response) => {
         });
     } catch (error: any) {
         console.error('[Telegram] Get Telegram user error:', error);
-        res.status(500).json({ message: error.message || 'Failed to check account status' });
+        res.status(500).json({ message: error.message });
     }
 };
 

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import crypto from 'crypto';
 
 /**
  * Telegram Bot Service
@@ -24,10 +25,6 @@ interface TelegramUser {
  * Ensures requests are coming from legitimate Telegram mini app
  */
 export const verifyTelegramWebAppData = (initData: string): boolean => {
-    console.log('[Telegram] Verifying WebApp data...');
-    console.log('[Telegram] Bot token configured:', !!TELEGRAM_BOT_TOKEN);
-    console.log('[Telegram] Telegram enabled:', TELEGRAM_ENABLED);
-
     if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_ENABLED) {
         console.warn('[Telegram] Bot not configured or disabled');
         return false;
@@ -39,12 +36,7 @@ export const verifyTelegramWebAppData = (initData: string): boolean => {
         const hash = params.get('hash');
         params.delete('hash');
 
-        console.log('[Telegram] Hash present in initData:', !!hash);
-
-        if (!hash) {
-            console.log('[Telegram] No hash found in initData');
-            return false;
-        }
+        if (!hash) return false;
 
         // Create data check string
         const dataCheckArr: string[] = [];
@@ -54,10 +46,7 @@ export const verifyTelegramWebAppData = (initData: string): boolean => {
         dataCheckArr.sort();
         const dataCheckString = dataCheckArr.join('\n');
 
-        console.log('[Telegram] Data check string created with', dataCheckArr.length, 'params');
-
         // Verify signature using bot token
-        const crypto = require('crypto');
         const secretKey = crypto
             .createHmac('sha256', 'WebAppData')
             .update(TELEGRAM_BOT_TOKEN)
@@ -67,10 +56,7 @@ export const verifyTelegramWebAppData = (initData: string): boolean => {
             .update(dataCheckString)
             .digest('hex');
 
-        const isValid = calculatedHash === hash;
-        console.log('[Telegram] Verification result:', isValid);
-
-        return isValid;
+        return calculatedHash === hash;
     } catch (error: any) {
         console.error('[Telegram] Verification error:', error.message);
         return false;
