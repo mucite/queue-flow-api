@@ -91,7 +91,7 @@ export const linkTelegramAccount = async (req: Request, res: Response) => {
                 message: 'ACCOUNT_NOT_FOUND',
                 error: 'No account found with this phone number. Please register on the web first with your Fayda ID (FIN).',
                 requiresWebRegistration: true,
-                registrationUrl: process.env.FRONTEND_URL || 'https://tera.et/fin-auth'
+                registrationUrl: process.env.FRONTEND_URL || 'https://teraye.com/fin-auth'
             });
         }
 
@@ -101,7 +101,7 @@ export const linkTelegramAccount = async (req: Request, res: Response) => {
                 message: 'FIN_NOT_VERIFIED',
                 error: 'Your account needs FIN verification. Please complete registration on the web.',
                 requiresFIN: true,
-                verificationUrl: `${process.env.FRONTEND_URL || 'https://tera.et'}/fin-verify`
+                verificationUrl: `${process.env.FRONTEND_URL || 'https://teraye.com'}/fin-verify`
             });
         }
 
@@ -504,7 +504,7 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
                 message: 'FIN_VERIFICATION_REQUIRED',
                 error: 'Your account needs FIN verification. Please complete registration on the web.',
                 requiresFIN: true,
-                verificationUrl: `${process.env.FRONTEND_URL || 'https://tera.et'}/fin-verify`
+                verificationUrl: `${process.env.FRONTEND_URL || 'https://teraye.com'}/fin-verify`
             });
         }
 
@@ -618,7 +618,7 @@ export const initializeTelegramBooking = async (req: Request, res: Response) => 
             firstName: user.firstName,
             lastName: user.fatherName || user.grandfatherName || 'Customer',
             txRef,
-            returnUrl: `${process.env.FRONTEND_URL || 'https://tera.et'}/telegram-payment-success`,
+            returnUrl: `${process.env.FRONTEND_URL || 'https://teraye.com'}/telegram-payment-success?paymentId=${payment._id}`,
             customization: {
                 title: 'Tera Booking', // Max 16 chars for Chapa
                 description: chapaDescription
