@@ -6,9 +6,17 @@ import Service from '../models/Service.js';
 const router = Router();
 
 router.get('/daily', auth, role('ADMIN'), async (req,res)=>{
+    // Get today's date range in ISO format
+    const today = new Date().toISOString().split('T')[0];
+    const startOfDay = `${today}T00:00:00.000Z`;
+    const endOfDay = `${today}T23:59:59.999Z`;
+
+    // Only count today's appointments (not entire collection)
+    const dateFilter = { appointmentDate: { $gte: startOfDay, $lt: endOfDay } };
+
     const [total, completed] = await Promise.all([
-        Appointment.countDocuments(),
-        Appointment.countDocuments({ status:'COMPLETED' })
+        Appointment.countDocuments(dateFilter),
+        Appointment.countDocuments({ ...dateFilter, status:'COMPLETED' })
     ]);
     res.json({ total, completed });
 });
@@ -42,6 +50,7 @@ router.get('/summary', auth, role('ADMIN'), async (req, res) => {
             status: { $in: ['WAITING', 'SERVING'] }
         });
 
+        // Use aggregation with $lookup to join services in one query (no N+1)
         const providerAgg = await Appointment.aggregate([
             { $match: appointmentQuery },
             {
@@ -53,28 +62,30 @@ router.get('/summary', auth, role('ADMIN'), async (req, res) => {
                     missed: { $sum: { $cond: [{ $eq: ['$status', 'MISSED'] }, 1, 0] } },
                     pending: { $sum: { $cond: [{ $in: ['$status', ['WAITING', 'SERVING']] }, 1, 0] } }
                 }
-            }
+            },
+            {
+                $lookup: {
+                    from: 'services',
+                    localField: '_id',
+                    foreignField: '_id',
+                    as: 'service'
+                }
+            },
+            { $unwind: { path: '$service', preserveNullAndEmptyArrays: true } }
         ]);
 
-        const providerIds = providerAgg.map(p => p._id);
-        const services = await Service.find({ _id: { $in: providerIds } }).select('name providerName subCity woreda');
-        const serviceMap = new Map(services.map(s => [s._id.toString(), s]));
-
-        const perProvider = providerAgg.map(p => {
-            const service = serviceMap.get(String(p._id));
-            return {
-                serviceId: p._id,
-                serviceName: service?.name || 'N/A',
-                providerName: service?.providerName || 'N/A',
-                subCity: service?.subCity || '',
-                woreda: service?.woreda || '',
-                total: p.total,
-                completed: p.completed,
-                pending: p.pending,
-                cancelled: p.cancelled,
-                missed: p.missed
-            };
-        });
+        const perProvider = providerAgg.map(p => ({
+            serviceId: p._id,
+            serviceName: p.service?.name || 'N/A',
+            providerName: p.service?.providerName || 'N/A',
+            subCity: p.service?.subCity || '',
+            woreda: p.service?.woreda || '',
+            total: p.total,
+            completed: p.completed,
+            pending: p.pending,
+            cancelled: p.cancelled,
+            missed: p.missed
+        }));
 
         res.json({
             totals: { total, completed, pending, cancelled, missed },

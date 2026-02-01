@@ -72,9 +72,9 @@ export const checkCanBookAppointment = async (req: Request, res: Response, next:
             return res.status(400).json({ message: 'serviceId is required' });
         }
 
-        // Get service to find provider
+        // Get service to find provider (read-only, use .lean())
         const Service = require('../models/Service').default;
-        const service = await Service.findById(serviceId);
+        const service = await Service.findById(serviceId).select('providerUserId').lean();
 
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });

@@ -55,31 +55,30 @@ router.post('/business-login',
 
 router.post('/setup-2fa',
     validate([
-        validators.ethiopianPhone,
-        body('password').notEmpty().withMessage('Password is required'),
+        body('tempToken').notEmpty().withMessage('Temporary token is required'),
     ]),
     setup2FA
 );
 
 router.post('/verify-2fa-setup',
     validate([
-        validators.ethiopianPhone,
-        body('token').isLength({ min: 6, max: 6 }).withMessage('Token must be 6 digits'),
+        body('tempToken').notEmpty().withMessage('Temporary token is required'),
+        body('code').isLength({ min: 6, max: 6 }).withMessage('Code must be 6 digits'),
     ]),
     verify2FASetup
 );
 
 router.post('/verify-totp',
     validate([
-        validators.ethiopianPhone,
-        body('token').isLength({ min: 6, max: 6 }).withMessage('Token must be 6 digits'),
+        body('tempToken').notEmpty().withMessage('Temporary token is required'),
+        body('code').isLength({ min: 6, max: 6 }).withMessage('Code must be 6 digits'),
     ]),
     verifyTOTP
 );
 
 router.post('/use-backup-code',
     validate([
-        validators.ethiopianPhone,
+        body('tempToken').notEmpty().withMessage('Temporary token is required'),
         body('backupCode').notEmpty().withMessage('Backup code is required'),
     ]),
     useBackupCode

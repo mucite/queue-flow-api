@@ -10,6 +10,7 @@ import { logAudit, getClientIp } from '../utils/audit.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
 import { getTierPrice, SubscriptionTier } from '../config/subscription.config.js';
+import { cacheService } from '../services/cache.service.js';
 
 const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
 
@@ -431,8 +432,11 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
         });
 
         // Invalidate caches after service creation
-        await invalidateProviderCaches(req.user.id);
-        await invalidateSubscriptionCache(req.user.id);
+        await Promise.all([
+            invalidateProviderCaches(req.user.id),
+            invalidateSubscriptionCache(req.user.id),
+            cacheService.invalidateServiceList('services:list:*')
+        ]);
 
         res.status(201).json(service);
     } catch (error: any) {

@@ -17,6 +17,7 @@ import {refundPayment} from '../services/chapa.service.js';
 import {queueService} from '../services/queue.service.js';
 import {FinancialService} from '../services/financial.service.js';
 import {invalidateProviderCaches} from '../utils/providerQueries.js';
+import {cacheService} from '../services/cache.service.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -258,7 +259,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                     .sort({ appointmentDate: -1 })
                     .skip((normalizedPage - 1) * normalizedLimit)
                     .limit(normalizedLimit)
-                    .populate('serviceId')
+                    .populate('serviceId', 'name providerName subCity woreda bookingFee slotInterval category')
                     .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
                     .lean(),
                 Appointment.countDocuments(query)
@@ -273,7 +274,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
 
         const list = await Appointment.find(query)
             .sort({ appointmentDate: -1 })
-            .populate('serviceId')
+            .populate('serviceId', 'name providerName subCity woreda bookingFee slotInterval category')
             .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
             .lean();
         res.json(list);
@@ -316,7 +317,7 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
         }
 
         const list = await Appointment.find(query)
-            .populate('serviceId')
+            .populate('serviceId', 'name providerName subCity woreda bookingFee slotInterval category')
             .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
             .lean();
         res.json(list);
@@ -341,19 +342,26 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        // Get confirmed appointments
-        const appointments = await Appointment.find({
-            serviceId,
-            status: { $in: UNCOMPLETED_STATUSES }
-        }).select('appointmentDate');
+        // Try cache first (very short TTL to prevent stale data)
+        const dateString = new Date().toISOString().split('T')[0]; // Today's date for cache key
+        const cached = await cacheService.getAvailability(String(serviceId), dateString);
+        if (cached) {
+            return res.json(cached);
+        }
 
-        // Get active payment reservations (pending payments with active locks)
+        // Get confirmed appointments and active payment reservations in parallel
         const now = new Date();
-        const reservedPayments = await Payment.find({
-            'appointmentData.serviceId': serviceId,
-            status: 'PENDING',
-            reservedUntil: { $gt: now }
-        }).select('appointmentData.appointmentDate');
+        const [appointments, reservedPayments] = await Promise.all([
+            Appointment.find({
+                serviceId,
+                status: { $in: UNCOMPLETED_STATUSES }
+            }).select('appointmentDate').lean(),
+            Payment.find({
+                'appointmentData.serviceId': serviceId,
+                status: 'PENDING',
+                reservedUntil: { $gt: now }
+            }).select('appointmentData.appointmentDate').lean()
+        ]);
 
         // Combine both lists - include reserved slots so frontend shows them as taken
         const reserved = reservedPayments.map(p => ({
@@ -361,7 +369,12 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
             _reserved: true  // Mark as reserved (not confirmed yet)
         }));
 
-        res.json([...appointments, ...reserved]);
+        const result = [...appointments, ...reserved];
+
+        // Cache for 2 minutes (very short to prevent stale data)
+        await cacheService.setAvailability(String(serviceId), dateString, result);
+
+        res.json(result);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
@@ -676,6 +689,15 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     appointment.cancelledByRole = 'CUSTOMER';
     appointment.cancelledAt = new Date();
     await appointment.save();
+
+    // Invalidate capacity and availability caches immediately
+    const dateString = typeof appointment.appointmentDate === 'string'
+        ? appointment.appointmentDate.split('T')[0]
+        : (appointment.appointmentDate as Date).toISOString().split('T')[0];
+    await Promise.all([
+        cacheService.resetCapacity(appointment.serviceId.toString(), dateString),
+        cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString)
+    ]);
 
     // Invalidate provider caches after cancellation
     const service = await Service.findById(appointment.serviceId).select('providerUserId');

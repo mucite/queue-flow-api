@@ -13,6 +13,7 @@ import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
+import { cacheService } from '../services/cache.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -81,22 +82,34 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
         const totalPossibleSlots = Math.floor((endMinutes - startMinutes) / requestedSlotInterval) + 1;
         const maxDayCapacity = totalPossibleSlots * capacity;
 
-        // Check capacity (with small race window - acceptable for MVP)
+        // Check capacity with Redis cache (fallback to MongoDB for accuracy)
         const now = new Date();
-        const existingBookings = await Appointment.countDocuments({
-            serviceId,
-            appointmentDate: { $gte: dayStart, $lt: dayEnd },
-            status: { $in: ['WAITING', 'SERVING'] }
-        });
+        const dateString = appointmentDate.split('T')[0]; // YYYY-MM-DD format
 
-        const activeReservations = await Payment.countDocuments({
-            'appointmentData.serviceId': serviceId,
-            'appointmentData.appointmentDate': { $gte: dayStart, $lt: dayEnd },
-            status: 'PENDING',
-            reservedUntil: { $gt: now }
-        });
+        // Try cache first
+        let totalOccupied = await cacheService.getCapacity(serviceId, dateString);
 
-        const totalOccupied = existingBookings + activeReservations;
+        if (totalOccupied === null) {
+            // Cache miss - query MongoDB (source of truth)
+            const [existingBookings, activeReservations] = await Promise.all([
+                Appointment.countDocuments({
+                    serviceId,
+                    appointmentDate: { $gte: dayStart, $lt: dayEnd },
+                    status: { $in: ['WAITING', 'SERVING'] }
+                }),
+                Payment.countDocuments({
+                    'appointmentData.serviceId': serviceId,
+                    'appointmentData.appointmentDate': { $gte: dayStart, $lt: dayEnd },
+                    status: 'PENDING',
+                    reservedUntil: { $gt: now }
+                })
+            ]);
+
+            totalOccupied = existingBookings + activeReservations;
+
+            // Cache the result for next requests (short TTL)
+            await cacheService.setCapacity(serviceId, dateString, totalOccupied);
+        }
 
         if (totalOccupied >= maxDayCapacity) {
             return res.status(400).json({
@@ -145,6 +158,12 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
         // Update payment with checkout URL
         createdPayment.chapaCheckoutUrl = chapaResponse.data.checkout_url;
         await createdPayment.save();
+
+        // Invalidate capacity and availability caches immediately
+        await Promise.all([
+            cacheService.resetCapacity(serviceId, dateString),
+            cacheService.invalidateAvailability(serviceId, dateString)
+        ]);
 
         await logAudit({
                 userId: req.user.id,
@@ -403,6 +422,12 @@ async function processSuccessfulPayment(payment: any) {
         payment.completedAt = new Date();
         payment.reservedUntil = undefined;  // Release reservation
         await payment.save();
+
+        // Invalidate capacity and availability caches immediately
+        await Promise.all([
+            cacheService.resetCapacity(serviceId, datePart),
+            cacheService.invalidateAvailability(serviceId, datePart)
+        ]);
 
         // Invalidate provider caches after appointment booking
         const service = await Service.findById(serviceId).select('providerUserId');

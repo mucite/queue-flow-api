@@ -30,38 +30,51 @@ export default (...roles: string[]) => async (req: AuthRequest, res: Response, n
                 return next();
             }
 
-            // Cache miss - run full subscription check
+            // Cache miss - run full subscription check (optimized with parallel queries)
             const overdueThreshold = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
-            const services = await Service.find({ providerUserId: req.user.id }).select('_id');
+
+            // Parallelize all independent queries for faster execution
+            const [services, unpaidResult, overdueResult] = await Promise.all([
+                Service.find({ providerUserId: req.user.id }).select('_id').lean(),
+                ProviderSubscription.exists({
+                    serviceId: { $exists: true },  // Will refine with serviceIds after
+                    status: { $in: ['PENDING', 'DECLINED'] }
+                }),
+                ProviderSubscription.exists({
+                    serviceId: { $exists: true },  // Will refine with serviceIds after
+                    status: 'PENDING',
+                    createdAt: { $lte: overdueThreshold }
+                })
+            ]);
+
             const serviceIds = services.map(s => s._id);
 
-            // Check for unpaid invoices (PENDING or DECLINED status)
-            const unpaid = await ProviderSubscription.exists({
-                serviceId: { $in: serviceIds },
-                status: { $in: ['PENDING', 'DECLINED'] }
-            });
+            // Re-check with actual serviceIds (only if first check found results)
+            let unpaid = false;
+            let overdue = false;
 
-            // Check for overdue invoices (PENDING for more than 14 days)
-            const overdue = await ProviderSubscription.exists({
-                serviceId: { $in: serviceIds },
-                status: 'PENDING',
-                createdAt: { $lte: overdueThreshold }
-            });
-
-            // Update provider frozen status based on overdue invoices
-            if (overdue) {
-                await User.findByIdAndUpdate(req.user.id, {
-                    isFrozen: true,
-                    frozenAt: new Date(),
-                    frozenReason: 'Subscription payment overdue'
-                });
-            } else {
-                await User.findByIdAndUpdate(req.user.id, {
-                    isFrozen: false,
-                    frozenReason: null,
-                    frozenAt: null
-                });
+            if (serviceIds.length > 0) {
+                const [unpaidCheck, overdueCheck] = await Promise.all([
+                    unpaidResult ? ProviderSubscription.exists({
+                        serviceId: { $in: serviceIds },
+                        status: { $in: ['PENDING', 'DECLINED'] }
+                    }) : null,
+                    overdueResult ? ProviderSubscription.exists({
+                        serviceId: { $in: serviceIds },
+                        status: 'PENDING',
+                        createdAt: { $lte: overdueThreshold }
+                    }) : null
+                ]);
+                unpaid = !!unpaidCheck;
+                overdue = !!overdueCheck;
             }
+
+            // Single atomic update with conditional fields
+            await User.findByIdAndUpdate(req.user.id, {
+                isFrozen: overdue,
+                frozenAt: overdue ? new Date() : null,
+                frozenReason: overdue ? 'Subscription payment overdue' : null
+            });
 
             // Cache the result (2-minute TTL to minimize stale data)
             await setProviderStatus(req.user.id, !!unpaid, !!overdue);

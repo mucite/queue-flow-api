@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
+import compression from 'compression';
 import authRoutes from './routes/auth.routes.js';
 import appointmentRoutes from './routes/appointment.routes.js';
 import serviceRoutes from './routes/service.routes.js';
@@ -28,23 +29,28 @@ import { ethiopianDateMiddleware } from './middleware/ethiopianDate.js';
 
 const app = express();
 
-// Trust proxy to get real IP addresses (for nginx, load balancers, etc.)
 app.set('trust proxy', true);
 
 const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
 app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 
-// Ethiopian date transformation - converts all Date objects in responses
+// Response compression middleware for bandwidth optimization
+app.use(compression({
+    filter: (req, res) => {
+        if (req.headers['x-no-compression']) {
+            return false;
+        }
+        return compression.filter(req, res);
+    },
+    level: 6,
+    threshold: 1024
+}));
+
 app.use(ethiopianDateMiddleware);
 
-// Health check endpoint (no rate limiting, no maintenance mode)
 app.get('/health', healthCheck);
-
-// Status endpoint (for maintenance mode info)
 app.get('/api/status', healthCheck);
-
-// Readiness probe (for k8s/docker)
 app.get('/ready', (_req, res) => {
     if (mongoose.connection.readyState === 1) {
         res.status(200).json({ status: 'ready' });
@@ -53,16 +59,11 @@ app.get('/ready', (_req, res) => {
     }
 });
 
-// Maintenance mode - must be before routes
 app.use('/api', maintenanceMode);
 
-// Rate limiting (can be disabled for load testing)
-if (process.env.LOAD_TEST_MODE !== 'true') {
-    app.use('/api', createApiLimiter());
-    console.log('[Rate Limit] Enabled: 100 requests per minute per IP (Redis-backed)');
-} else {
-    console.log('[Rate Limit] DISABLED for load testing');
-}
+// Rate limiting - protects API from abuse
+app.use('/api', createApiLimiter());
+console.log('[Rate Limit] Enabled: 100 requests per minute per IP (Redis-backed)');
 
 // Performance monitoring - logs slow requests (>100ms)
 app.use(performanceMonitor);

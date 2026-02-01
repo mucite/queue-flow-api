@@ -225,11 +225,11 @@ export const createLoginLimiter = () => createRateLimiter({
  * Scaled for production with 100k+ users
  */
 export const createApiLimiter = () => {
-    const isTest = process.env.NODE_ENV === 'test' || process.env.LOAD_TEST_MODE === 'true';
+    const isTest = process.env.NODE_ENV === 'test';
 
     return createRateLimiter({
         windowMs: 60 * 1000, // 1-minute window
-        max: isTest ? 10000 : 500, // 500 req/min in production (allows ~10 page reloads)
+        max: isTest ? 10000 : 500, // 500 req/min in production, higher for unit tests
         blockMs: 60 * 1000, // Block for 1 minute
         keyPrefix: 'api',
         onLimit: req => {
@@ -269,11 +269,11 @@ export const createStrictLimiter = () => createRateLimiter({
  * Flexible rate limiter for read-heavy operations
  */
 export const createReadLimiter = () => {
-    const isTest = process.env.NODE_ENV === 'test' || process.env.LOAD_TEST_MODE === 'true';
+    const isTest = process.env.NODE_ENV === 'test';
 
     return createRateLimiter({
         windowMs: 60 * 1000, // 1 minute window
-        max: isTest ? 20000 : 200, // 200 req/min for read operations
+        max: isTest ? 20000 : 200, // 200 req/min for read operations, higher for unit tests
         blockMs: 30 * 1000, // Block for 30 seconds only
         keyPrefix: 'read',
         onLimit: req => {

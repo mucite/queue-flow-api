@@ -101,11 +101,21 @@ const UserSchema = new Schema<IUser>({
 // Performance indexes for role-based queries
 UserSchema.index({ role: 1, isActive: 1 });
 UserSchema.index({ role: 1, deletedAt: 1 });
-UserSchema.index({
-    firstName: 'text',
-    fatherName: 'text',
-    businessName: 'text',
-    phone: 'text'
-});
+// Text index for provider name search (weighted for relevance)
+UserSchema.index(
+    {
+        firstName: 'text',
+        fatherName: 'text',
+        businessName: 'text'
+    },
+    {
+        weights: {
+            businessName: 10,  // Business name most important
+            firstName: 5,
+            fatherName: 5
+        },
+        name: 'user_text_search'
+    }
+);
 
 export default model<IUser>('User', UserSchema);

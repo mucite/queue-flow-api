@@ -47,21 +47,22 @@ export const startSmartSmsJob = () => {
                 status: 'WAITING',
                 appointmentDate: { $gte: dayStart, $lt: dayEnd },
                 smartSmsSent: { $ne: true } // Not sent yet
-            }).populate('userId serviceId');
+            }).populate('userId serviceId').lean();
 
             console.log(`[Smart SMS] Found ${waitingAppointments.length} appointments to check`);
 
             let sentCount = 0;
             let skippedCount = 0;
 
-            for (const appointment of waitingAppointments) {
-                try {
-                    const user = appointment.userId as any;
-                    const service = appointment.serviceId as any;
+            // Process all appointments in parallel with Promise.allSettled
+            const results = await Promise.allSettled(
+                waitingAppointments.map(async (appointment: any) => {
+                    const user = appointment.userId;
+                    const service = appointment.serviceId;
 
                     if (!user || !service) {
                         console.error(`[Smart SMS] Missing user or service for appointment ${appointment._id}`);
-                        continue;
+                        return { success: false, appointmentId: appointment._id };
                     }
 
                     // Analyze queue position
@@ -69,23 +70,21 @@ export const startSmartSmsJob = () => {
 
                     if (!analysis) {
                         console.error(`[Smart SMS] Analysis failed for appointment ${appointment._id}`);
-                        continue;
+                        return { success: false, appointmentId: appointment._id };
                     }
 
                     // Factor in travel time for smarter notification
-                    const travelTime = (appointment as any).estimatedTravelMinutes || 15;
+                    const travelTime = appointment.estimatedTravelMinutes || 15;
                     const arrivalBuffer = analysis.estimatedWaitMin - travelTime;
 
                     // Send SMS when: queue_wait - travel_time = 20-45 mins
-                    // This means customer arrives 20-45 mins before their turn
                     const shouldSendWithTravel = arrivalBuffer >= 20 && arrivalBuffer <= 45;
 
                     // Log decision with travel time context
                     console.log(`[Smart SMS] Appointment ${appointment._id}: Queue ${analysis.estimatedWaitMin}min, Travel ${travelTime}min, Buffer ${arrivalBuffer}min - ${shouldSendWithTravel ? 'SEND' : 'SKIP'}`);
 
                     if (!shouldSendWithTravel) {
-                        skippedCount++;
-                        continue;
+                        return { success: false, appointmentId: appointment._id, reason: 'skipped' };
                     }
 
                     // Send SMS notification with travel-aware message
@@ -106,19 +105,38 @@ export const startSmartSmsJob = () => {
                     );
 
                     if (sent) {
-                        // Mark as sent
-                        appointment.smartSmsSent = true;
-                        await appointment.save();
-
-                        sentCount++;
                         console.log(`[Smart SMS] ✓ Sent to ${user.phone} - Queue: ${analysis.estimatedWaitMin}min, Travel: ${travelTime}min, Arrive in: ${recommendedArrival}min`);
+                        return { success: true, appointmentId: appointment._id };
                     } else {
                         console.error(`[Smart SMS] ✗ Failed to send to ${user.phone}`);
+                        return { success: false, appointmentId: appointment._id };
                     }
-                } catch (error: any) {
-                    console.error(`[Smart SMS] Error processing appointment ${appointment._id}:`, error.message);
-                    // Continue with the next appointment
+                })
+            );
+
+            // Collect successfully sent appointment IDs for bulk update
+            const sentAppointmentIds: any[] = [];
+            results.forEach((result) => {
+                if (result.status === 'fulfilled') {
+                    const { success, appointmentId, reason } = result.value;
+                    if (success) {
+                        sentAppointmentIds.push(appointmentId);
+                        sentCount++;
+                    } else if (reason === 'skipped') {
+                        skippedCount++;
+                    }
+                } else {
+                    console.error(`[Smart SMS] Promise rejected:`, result.reason);
                 }
+            });
+
+            // Bulk update all sent appointments in one DB operation
+            if (sentAppointmentIds.length > 0) {
+                await Appointment.updateMany(
+                    { _id: { $in: sentAppointmentIds } },
+                    { $set: { smartSmsSent: true } }
+                );
+                console.log(`[Smart SMS] Bulk updated ${sentAppointmentIds.length} appointments as sent`);
             }
 
             console.log(`[Smart SMS] Completed. Sent: ${sentCount}, Skipped: ${skippedCount}`);

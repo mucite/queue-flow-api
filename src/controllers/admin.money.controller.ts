@@ -4,6 +4,7 @@ import WalletTransaction from '../models/WalletTransaction.js';
 import Appointment from '../models/Appointment.js';
 import ProviderPayout from '../models/ProviderPayout.js';
 import PlatformWithdrawal from '../models/PlatformWithdrawal.js';
+import { cacheService } from '../services/cache.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -16,26 +17,138 @@ interface AuthRequest extends Request {
 export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
     try {
         const { days = 30 } = req.query;
+
+        // Try cache first (5-minute TTL for dashboard stats)
+        const cacheKey = `admin:money:overview:${days}`;
+        const cached = await cacheService.get(cacheKey);
+        if (cached) {
+            return res.json(cached);
+        }
+
         const daysAgo = new Date();
         daysAgo.setDate(daysAgo.getDate() - Number(days));
 
-        // 1. Total wallet debt across all users (new debt-based system)
-        const walletStats = await User.aggregate([
-            {
-                $match: { deletedAt: null }
-            },
-            {
-                $group: {
-                    _id: null,
-                    totalWalletDebt: { $sum: '$walletDebt' },
-                    totalCustomers: {
-                        $sum: { $cond: [{ $eq: ['$role', 'CUSTOMER'] }, 1, 0] }
-                    },
-                    totalProviders: {
-                        $sum: { $cond: [{ $eq: ['$role', 'PROVIDER'] }, 1, 0] }
+        // Parallelize ALL independent aggregations for maximum performance
+        const [
+            walletStats,
+            transactionStats,
+            bookingFeeStats,
+            [pendingPayouts, paidPayouts],
+            [pendingPlatformShare, withdrawnPlatformShare],
+            refundStats,
+            recentHighValueTxns
+        ] = await Promise.all([
+            // 1. Total wallet debt across all users
+            User.aggregate([
+                { $match: { deletedAt: null } },
+                {
+                    $group: {
+                        _id: null,
+                        totalWalletDebt: { $sum: '$walletDebt' },
+                        totalCustomers: { $sum: { $cond: [{ $eq: ['$role', 'CUSTOMER'] }, 1, 0] } },
+                        totalProviders: { $sum: { $cond: [{ $eq: ['$role', 'PROVIDER'] }, 1, 0] } }
                     }
                 }
-            }
+            ]),
+
+            // 2. Transaction statistics by type
+            WalletTransaction.aggregate([
+                { $match: { createdAt: { $gte: daysAgo } } },
+                {
+                    $group: {
+                        _id: '$type',
+                        count: { $sum: 1 },
+                        totalAmount: { $sum: '$amount' }
+                    }
+                }
+            ]),
+
+            // 3. Booking fee statistics
+            Appointment.aggregate([
+                { $match: { createdAt: { $gte: daysAgo }, bookingFeeStatus: 'PAID' } },
+                {
+                    $group: {
+                        _id: null,
+                        totalBookingFees: { $sum: '$bookingFee' },
+                        count: { $sum: 1 }
+                    }
+                }
+            ]),
+
+            // 4. Provider payouts (pending and paid) - nested Promise.all
+            Promise.all([
+                Appointment.aggregate([
+                    { $match: { status: 'COMPLETED', payoutStatus: 'PENDING' } },
+                    {
+                        $group: {
+                            _id: null,
+                            totalPending: { $sum: '$providerShare' },
+                            count: { $sum: 1 }
+                        }
+                    }
+                ]),
+                ProviderPayout.aggregate([
+                    { $match: { paidAt: { $gte: daysAgo } } },
+                    {
+                        $group: {
+                            _id: null,
+                            totalPaid: { $sum: '$amount' },
+                            count: { $sum: 1 }
+                        }
+                    }
+                ])
+            ]),
+
+            // 5. Platform share (pending and withdrawn) - nested Promise.all
+            Promise.all([
+                Appointment.aggregate([
+                    { $match: { status: 'COMPLETED', platformWithdrawalStatus: 'PENDING' } },
+                    {
+                        $group: {
+                            _id: null,
+                            totalPending: { $sum: '$platformShare' },
+                            count: { $sum: 1 }
+                        }
+                    }
+                ]),
+                PlatformWithdrawal.aggregate([
+                    { $match: { paidAt: { $gte: daysAgo } } },
+                    {
+                        $group: {
+                            _id: null,
+                            totalWithdrawn: { $sum: '$amount' },
+                            count: { $sum: 1 }
+                        }
+                    }
+                ])
+            ]),
+
+            // 6. Refund statistics
+            WalletTransaction.aggregate([
+                { $match: { createdAt: { $gte: daysAgo }, type: 'REFUND' } },
+                {
+                    $group: {
+                        _id: '$reason',
+                        count: { $sum: 1 },
+                        totalAmount: { $sum: '$amount' }
+                    }
+                }
+            ]),
+
+            // 7. Recent high-value transactions
+            WalletTransaction.find({
+                createdAt: { $gte: daysAgo },
+                $or: [
+                    { type: 'PAYMENT', amount: { $gte: 500 } },
+                    { type: 'DEBT', amount: { $gte: 100 } },
+                    { type: 'DEBT_PAYMENT', amount: { $gte: 500 } },
+                    { type: 'REFUND', amount: { $gte: 100 } }
+                ]
+            })
+                .populate('userId', 'firstName fatherName phone role')
+                .sort({ amount: -1 })
+                .limit(10)
+                .lean()
         ]);
 
         const walletData = walletStats[0] || {
@@ -43,131 +156,6 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
             totalCustomers: 0,
             totalProviders: 0
         };
-
-        // 2. Transaction statistics by type (recent period)
-        const transactionStats = await WalletTransaction.aggregate([
-            {
-                $match: { createdAt: { $gte: daysAgo } }
-            },
-            {
-                $group: {
-                    _id: '$type',
-                    count: { $sum: 1 },
-                    totalAmount: { $sum: '$amount' }
-                }
-            }
-        ]);
-
-        // 3. Booking fee statistics
-        const bookingFeeStats = await Appointment.aggregate([
-            {
-                $match: {
-                    createdAt: { $gte: daysAgo },
-                    bookingFeeStatus: 'PAID'
-                }
-            },
-            {
-                $group: {
-                    _id: null,
-                    totalBookingFees: { $sum: '$bookingFee' },
-                    count: { $sum: 1 }
-                }
-            }
-        ]);
-
-        // 4. Provider payouts (pending and paid)
-        const [pendingPayouts, paidPayouts] = await Promise.all([
-            Appointment.aggregate([
-                {
-                    $match: {
-                        status: 'COMPLETED',
-                        payoutStatus: 'PENDING'
-                    }
-                },
-                {
-                    $group: {
-                        _id: null,
-                        totalPending: { $sum: '$providerShare' },
-                        count: { $sum: 1 }
-                    }
-                }
-            ]),
-            ProviderPayout.aggregate([
-                {
-                    $match: { paidAt: { $gte: daysAgo } }
-                },
-                {
-                    $group: {
-                        _id: null,
-                        totalPaid: { $sum: '$amount' },
-                        count: { $sum: 1 }
-                    }
-                }
-            ])
-        ]);
-
-        // 5. Platform share (pending and withdrawn)
-        const [pendingPlatformShare, withdrawnPlatformShare] = await Promise.all([
-            Appointment.aggregate([
-                {
-                    $match: {
-                        status: 'COMPLETED',
-                        platformWithdrawalStatus: 'PENDING'
-                    }
-                },
-                {
-                    $group: {
-                        _id: null,
-                        totalPending: { $sum: '$platformShare' },
-                        count: { $sum: 1 }
-                    }
-                }
-            ]),
-            PlatformWithdrawal.aggregate([
-                {
-                    $match: { paidAt: { $gte: daysAgo } }
-                },
-                {
-                    $group: {
-                        _id: null,
-                        totalWithdrawn: { $sum: '$amount' },
-                        count: { $sum: 1 }
-                    }
-                }
-            ])
-        ]);
-
-        // 6. Refund statistics
-        const refundStats = await WalletTransaction.aggregate([
-            {
-                $match: {
-                    createdAt: { $gte: daysAgo },
-                    type: 'REFUND'
-                }
-            },
-            {
-                $group: {
-                    _id: '$reason',
-                    count: { $sum: 1 },
-                    totalAmount: { $sum: '$amount' }
-                }
-            }
-        ]);
-
-        // 7. Recent high-value transactions (top 10)
-        const recentHighValueTxns = await WalletTransaction.find({
-            createdAt: { $gte: daysAgo },
-            $or: [
-                { type: 'PAYMENT', amount: { $gte: 500 } },
-                { type: 'DEBT', amount: { $gte: 100 } },
-                { type: 'DEBT_PAYMENT', amount: { $gte: 500 } },
-                { type: 'REFUND', amount: { $gte: 100 } }
-            ]
-        })
-            .populate('userId', 'firstName fatherName phone role')
-            .sort({ amount: -1 })
-            .limit(10)
-            .lean();
 
         // Format transaction stats for easier consumption
         const txnBreakdown: any = {};
@@ -178,7 +166,7 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
             };
         });
 
-        res.json({
+        const result = {
             period: `Last ${days} days`,
             timestamp: new Date().toISOString(),
 
@@ -240,7 +228,12 @@ export const getMoneyOverview = async (req: AuthRequest, res: Response) => {
                 reason: txn.reason,
                 createdAt: txn.createdAt
             }))
-        });
+        };
+
+        // Cache the result for 5 minutes
+        await cacheService.set(cacheKey, result, 300);
+
+        res.json(result);
     } catch (error: any) {
         console.error('Error fetching money overview:', error);
         res.status(500).json({ message: error.message });

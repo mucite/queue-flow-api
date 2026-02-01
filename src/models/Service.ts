@@ -107,15 +107,28 @@ ServiceSchema.index({ deletedAt: 1 });
 ServiceSchema.index({ category: 1, priority: 1, isActive: 1 });
 ServiceSchema.index({ priority: 1, isActive: 1, status: 1 });
 ServiceSchema.index({ category: 1, subCity: 1, woreda: 1 });
-// Text index for search functionality
-ServiceSchema.index({
-    name: 'text',
-    providerName: 'text',
-    subCity: 'text',
-    woreda: 'text',
-    address: 'text',
-    buildingName: 'text'
-});
+// Text index for search functionality (optimized with weights)
+ServiceSchema.index(
+    {
+        name: 'text',
+        providerName: 'text',
+        subCity: 'text',
+        woreda: 'text',
+        address: 'text',
+        buildingName: 'text'
+    },
+    {
+        weights: {
+            name: 10,           // Service name most important
+            providerName: 7,    // Provider name second priority
+            subCity: 3,         // Location fields moderate importance
+            woreda: 2,
+            address: 2,
+            buildingName: 1     // Building name least important
+        },
+        name: 'service_text_search'
+    }
+);
 
 // Auto-calculate daily capacity before saving
 ServiceSchema.pre('save', function() {

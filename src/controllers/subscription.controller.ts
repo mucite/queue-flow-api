@@ -213,9 +213,13 @@ export const listAllSubscriptions = async (req: Request, res: Response) => {
         const subscriptions = await ProviderSubscription.find(query)
             .sort({ createdAt: -1 })
             .populate('providerId', 'firstName fatherName phone email businessName')
-            .limit(100);
+            .limit(100)
+            .lean();
 
-        res.json(subscriptions);
+        // Filter out subscriptions with deleted providers (providerId is null)
+        const validSubscriptions = subscriptions.filter(sub => sub.providerId !== null);
+
+        res.json(validSubscriptions);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

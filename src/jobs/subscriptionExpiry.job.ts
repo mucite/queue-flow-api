@@ -30,6 +30,21 @@ export const checkExpiredSubscriptions = async () => {
         let gracePeriodCount = 0;
         let downgradedCount = 0;
 
+        // Pre-fetch all provider data to avoid N+1 query in loop
+        const expiredSubscriptions = await ProviderSubscription.find({
+            tier: { $in: ['STANDARD', 'PRO'] },
+            status: 'ACTIVE',
+            expiresAt: { $lt: now }
+        }).select('providerId tier period expiresAt scheduledDowngradeTo amount status autoRenew').lean();
+
+        const providerIds = expiredSubscriptions.map(s => s.providerId);
+        const User = (await import('../models/User.js')).default;
+        const providers = await User.find({ _id: { $in: providerIds } })
+            .select('firstName fatherName email businessName')
+            .lean();
+
+        const providerMap = new Map(providers.map(p => [String(p._id), p]));
+
         const result = await processBatch(
             ProviderSubscription,
             {
@@ -38,9 +53,7 @@ export const checkExpiredSubscriptions = async () => {
                 expiresAt: { $lt: now }
             },
             async (subscription) => {
-                await subscription.populate('providerId', 'firstName fatherName email businessName');
-
-                const providerId = String(subscription.providerId._id);
+                const providerId = String(subscription.providerId);
                 const expiryDate = subscription.expiresAt!;
                 const timeSinceExpiry = now.getTime() - expiryDate.getTime();
                 const daysExpired = Math.floor(timeSinceExpiry / (24 * 60 * 60 * 1000));

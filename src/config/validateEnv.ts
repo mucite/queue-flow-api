@@ -105,7 +105,7 @@ export function validateEnv(): ValidationResult {
     }
 
     // Validate boolean environment variables
-    const booleanVars = ['MAINTENANCE_MODE', 'SMS_ENABLED', 'LOAD_TEST_MODE'];
+    const booleanVars = ['MAINTENANCE_MODE', 'SMS_ENABLED'];
     for (const key of booleanVars) {
         const value = process.env[key];
         if (value && !['true', 'false'].includes(value.toLowerCase())) {

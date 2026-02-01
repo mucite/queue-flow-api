@@ -45,21 +45,28 @@ export async function getProviderSubscription(providerId: string, fresh: boolean
         }
     }
 
-    let subscription = await ProviderSubscription.findOne({
-        providerId,
-        period: currentPeriod
-    }).lean();
-
-    // If no subscription exists, create a FREE tier subscription
-    if (!subscription) {
-        subscription = await ProviderSubscription.create({
+    // Use findOneAndUpdate with upsert to avoid race conditions
+    // This ensures atomic operation - no duplicate creation
+    const subscription = await ProviderSubscription.findOneAndUpdate(
+        {
             providerId,
-            period: currentPeriod,
-            tier: 'FREE',
-            amount: 0,
-            status: 'ACTIVE'
-        });
-    }
+            period: currentPeriod
+        },
+        {
+            $setOnInsert: {
+                providerId,
+                period: currentPeriod,
+                tier: 'FREE',
+                amount: 0,
+                status: 'ACTIVE'
+            }
+        },
+        {
+            upsert: true,
+            new: true,
+            lean: true
+        }
+    );
 
     await cache.set(cacheKey, subscription, { ttl: SUBSCRIPTION_CACHE_TTL });
     return subscription;

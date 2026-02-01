@@ -17,37 +17,25 @@ import { startPaymentReservationJob } from './jobs/paymentReservationJob.js';
 import { startSmartSmsJob } from './jobs/smartSms.job.js';
 import { startSubscriptionExpiryJob } from './jobs/subscriptionExpiry.job.js';
 import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job.js';
-import { getRedisClient, closeRedis } from './config/redis.config.js';
+import { initRedis, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
 import { validateAndLogEnv } from './config/validateEnv.js';
+import { connectDatabase } from './config/database.js';
 
 dotenv.config();
 
 // Validate environment variables on startup
 validateAndLogEnv();
 
-// MongoDB connection options for production scalability
-const mongoOptions = {
-    maxPoolSize: process.env.MONGO_POOL_SIZE ? parseInt(process.env.MONGO_POOL_SIZE) : 100,
-    minPoolSize: process.env.MONGO_MIN_POOL_SIZE ? parseInt(process.env.MONGO_MIN_POOL_SIZE) : 10,
-    serverSelectionTimeoutMS: 5000,
-    socketTimeoutMS: 45000,
-    family: 4, // Use IPv4
-    retryWrites: true,
-    retryReads: true,
-};
-
-mongoose.connect(process.env.MONGO_URI!, mongoOptions)
-    .then(async ()=>{
-        console.log(`MongoDB connected: ${mongoose.connection.name}`);
-        console.log(`MongoDB Pool Size: ${mongoOptions.maxPoolSize}`);
-        console.log(`MongoDB URI: ${process.env.MONGO_URI}`);
+// Connect to MongoDB using centralized configuration (using async/await pattern)
+(async () => {
+    try {
+        // Connect to MongoDB
+        await connectDatabase(process.env.MONGO_URI!);
 
         // Initialize Redis client
         try {
-            const redis = getRedisClient();
-            await redis.connect();
-            console.log('[Redis] Client initialized');
+            await initRedis();
         } catch (error) {
             console.warn('[Redis] Failed to initialize, using in-memory fallback:', error);
         }
@@ -124,11 +112,11 @@ mongoose.connect(process.env.MONGO_URI!, mongoOptions)
 
         process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
         process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-    })
-    .catch(err=>{
+    } catch (err) {
         console.error('MongoDB connection error:', err);
         process.exit(1);
-    });
+    }
+})();
 
 // Handle unhandled rejections
 process.on('unhandledRejection', (reason, promise) => {

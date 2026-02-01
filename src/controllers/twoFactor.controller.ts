@@ -163,10 +163,21 @@ export const setup2FA = async (req: Request, res: Response) => {
     try {
         const { tempToken } = req.body;
 
+        if (!tempToken) {
+            return res.status(400).json({ message: 'Temporary token is required' });
+        }
+
         // Verify temp token
-        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        let decoded: any;
+        try {
+            decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        } catch (jwtError: any) {
+            console.error('JWT verification failed:', jwtError.message);
+            return res.status(401).json({ message: 'Invalid or expired token. Please login again.' });
+        }
+
         if (decoded.type !== 'temp') {
-            return res.status(401).json({ message: 'Invalid token' });
+            return res.status(401).json({ message: 'Invalid token type' });
         }
 
         const user = await User.findById(decoded.userId || decoded.id);
@@ -176,13 +187,27 @@ export const setup2FA = async (req: Request, res: Response) => {
 
         // Generate secret
         const secret = speakeasy.generateSecret({
-            name: `ተራ - Tera (${user.phone})`,
+            name: `Tera (${user.phone})`,
             issuer: 'Tera Queue Management',
             length: 32
         });
 
+        if (!secret.otpauth_url) {
+            console.error('Failed to generate otpauth_url from speakeasy');
+            return res.status(500).json({ message: 'Failed to generate 2FA secret' });
+        }
+
         // Generate QR code as data URL
-        const qrCodeUrl = await QRCode.toDataURL(secret.otpauth_url!);
+        let qrCodeUrl: string;
+        try {
+            qrCodeUrl = await QRCode.toDataURL(secret.otpauth_url);
+        } catch (qrError: any) {
+            console.error('QR code generation failed:', qrError);
+            return res.status(500).json({
+                message: 'Failed to generate QR code',
+                details: qrError.message
+            });
+        }
 
         // Store secret temporarily (5 minutes expiry)
         setupSecrets.set(String(user._id), {
@@ -208,7 +233,10 @@ export const setup2FA = async (req: Request, res: Response) => {
         });
     } catch (error: any) {
         console.error('Setup 2FA error:', error);
-        return res.status(500).json({ message: 'Failed to generate QR code' });
+        return res.status(500).json({
+            message: 'Failed to generate QR code. Please try again.',
+            error: process.env.NODE_ENV === 'development' ? error.message : undefined
+        });
     }
 };
 
@@ -236,7 +264,7 @@ export const verify2FASetup = async (req: Request, res: Response) => {
         const setupData = setupSecrets.get(String(user._id));
         if (!setupData) {
             return res.status(400).json({
-                message: 'Setup session expired. Please try again.'
+                message: 'Setup session expired. Please start setup again from login.'
             });
         }
 
@@ -244,7 +272,7 @@ export const verify2FASetup = async (req: Request, res: Response) => {
         if (setupData.expiry < Date.now()) {
             setupSecrets.delete(String(user._id));
             return res.status(400).json({
-                message: 'Setup session expired. Please try again.'
+                message: 'Setup session expired. Please start setup again from login.'
             });
         }
 
@@ -253,7 +281,7 @@ export const verify2FASetup = async (req: Request, res: Response) => {
             secret: setupData.secret,
             encoding: 'base32',
             token: code,
-            window: 2 // Allow ±60 seconds drift
+            window: 6 // Allow ±3 minutes drift for setup
         });
 
         if (!isValid) {
@@ -275,12 +303,7 @@ export const verify2FASetup = async (req: Request, res: Response) => {
         // ✅ Code is valid - Enable 2FA permanently
         user.twoFactorSecret = encrypt(setupData.secret);
         user.twoFactorEnabled = true;
-
-        // Generate backup codes (optional)
-        const backupCodes = generateBackupCodes(10);
-        user.twoFactorBackupCodes = await Promise.all(
-            backupCodes.map(code => bcrypt.hash(code, 10))
-        );
+        user.twoFactorBackupCodes = []; // No backup codes
 
         await user.save();
 
@@ -323,8 +346,7 @@ export const verify2FASetup = async (req: Request, res: Response) => {
                 phone: user.phone,
                 role: user.role,
                 firstName: user.firstName
-            },
-            backupCodes // Show ONCE to user - they should save these securely
+            }
         });
     } catch (error: any) {
         console.error('Verify 2FA setup error:', error);
@@ -360,7 +382,7 @@ export const verifyTOTP = async (req: Request, res: Response) => {
             secret,
             encoding: 'base32',
             token: code,
-            window: 2 // Allow ±60 seconds drift
+            window: 4 // Allow ±2 minutes drift for login
         });
 
         if (!isValid) {

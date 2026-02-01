@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import Service from '../models/Service.js';
+import { cacheService } from '../services/cache.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -35,6 +36,9 @@ export const activateService = async (req: AuthRequest, res: Response) => {
         }
         await service.save();
 
+        // Invalidate service list cache
+        await cacheService.invalidateServiceList('services:list:*');
+
         res.json({
             message: `Service "${service.name} - ${service.branch}" activated successfully`,
             service
@@ -60,6 +64,9 @@ export const deactivateService = async (req: AuthRequest, res: Response) => {
 
         service.isActive = false;
         await service.save();
+
+        // Invalidate service list cache
+        await cacheService.invalidateServiceList('services:list:*');
 
         res.json({
             message: `Service "${service.name} - ${service.branch}" deactivated`,
@@ -98,6 +105,9 @@ export const bulkActivateByPriority = async (req: AuthRequest, res: Response) =>
                 }
             }
         );
+
+        // Invalidate service list cache after bulk activation
+        await cacheService.invalidateServiceList('services:list:*');
 
         res.json({
             message: `Activated ${result.modifiedCount} services with priority ${priority}`,
@@ -238,6 +248,9 @@ export const updateServiceMetadata = async (req: AuthRequest, res: Response) => 
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });
         }
+
+        // Invalidate service list cache
+        await cacheService.invalidateServiceList('services:list:*');
 
         res.json({
             message: 'Service metadata updated',

@@ -12,7 +12,9 @@
     "monitor:redis": "bash scripts/monitor-redis.sh",
     "clear:rate-limits": "bash scripts/clear-rate-limits.sh",
     "analyze:audits": "ts-node scripts/analyze-audits.ts",
-    "cleanup:audits": "ts-node scripts/cleanup-audits.ts"
+    "cleanup:audits": "ts-node scripts/cleanup-audits.ts",
+    "seed:test": "tsx src/scripts/testAccounts.ts",
+    "seed:test:delete": "tsx src/scripts/testAccounts.ts --delete"
   },
   "keywords": [],
   "author": "",
@@ -21,13 +23,15 @@
     "node": "20.x"
   },
   "dependencies": {
+    "@types/compression": "^1.8.1",
     "axios": "^1.13.3",
     "bcryptjs": "^3.0.3",
+    "compression": "^1.8.1",
     "cors": "^2.8.6",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
     "express-validator": "^7.3.1",
-    "fast-xml-parser": "^4.4.1",
+    "fast-xml-parser": "5.3.4",
     "ioredis": "^5.9.2",
     "jose": "^6.1.3",
     "jsonwebtoken": "^9.0.3",

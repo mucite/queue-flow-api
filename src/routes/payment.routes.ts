@@ -14,12 +14,13 @@ const router = Router();
 router.post('/initialize-payment',
     auth,
     validate([
-        body('appointmentId').isMongoId().withMessage('Invalid appointment ID'),
-        body('amount').isFloat({ min: 0, max: 100000 }).withMessage('Amount must be between 0 and 100,000'),
-        body('firstName').isString().isLength({ min: 2, max: 50 }).withMessage('firstName: 2-50 characters'),
-        body('lastName').isString().isLength({ min: 2, max: 50 }).withMessage('lastName: 2-50 characters'),
-        body('email').isEmail().normalizeEmail().withMessage('Invalid email'),
-        body('phone').optional().matches(/^0[79]\d{8}$/).withMessage('Invalid Ethiopian phone (09xxxxxxxx or 07xxxxxxxx)'),
+        body('serviceId').isMongoId().withMessage('Invalid service ID'),
+        body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
+        body('providerName').optional().isString().withMessage('Invalid provider name'),
+        body('subCity').optional().isString().withMessage('Invalid sub city'),
+        body('woreda').optional().isString().withMessage('Invalid woreda'),
+        body('slotInterval').optional().isInt({ min: 5, max: 120 }).withMessage('Slot interval must be between 5-120 minutes'),
+        body('estimatedTravelMinutes').optional().isInt({ min: 0, max: 180 }).withMessage('Travel time must be between 0-180 minutes'),
     ]),
     initializeBookingPayment
 );

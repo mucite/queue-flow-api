@@ -11,35 +11,48 @@ let cachedItems: string[] = [];
 let cachedAt = 0;
 let isRefreshing = false;
 
-const fetchFeed = (url: string, redirectsLeft = 3) => new Promise<string>((resolve, reject) => {
-    const client = url.startsWith('https') ? https : http;
-    const req = client.get(url, {
-        headers: {
-            'User-Agent': 'QueueBoard/1.0 (+https://example.local)',
-            Accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8'
-        }
-    }, res => {
-        const status = res.statusCode || 0;
-        const location = res.headers.location;
-        if ([301, 302, 307, 308].includes(status) && location && redirectsLeft > 0) {
-            const nextUrl = location.startsWith('http') ? location : new URL(location, url).toString();
-            res.resume();
-            fetchFeed(nextUrl, redirectsLeft - 1).then(resolve).catch(reject);
-            return;
-        }
-        if (status >= 400) {
-            reject(new Error(`Feed request failed: ${status}`));
-            return;
-        }
-        const encoding = String(res.headers['content-encoding'] || '').toLowerCase();
-        const stream = encoding.includes('gzip') ? res.pipe(zlib.createGunzip()) : res;
-        const chunks: Buffer[] = [];
-        stream.on('data', chunk => chunks.push(Buffer.from(chunk)));
-        stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-        stream.on('error', reject);
+const fetchFeed = async (url: string, redirectsLeft = 3): Promise<string> => {
+    return new Promise<string>((resolve, reject) => {
+        const client = url.startsWith('https') ? https : http;
+        const req = client.get(url, {
+            headers: {
+                'User-Agent': 'QueueBoard/1.0 (+https://example.local)',
+                Accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8'
+            }
+        }, async (res) => {
+            const status = res.statusCode || 0;
+            const location = res.headers.location;
+
+            // Handle redirects
+            if ([301, 302, 307, 308].includes(status) && location && redirectsLeft > 0) {
+                const nextUrl = location.startsWith('http') ? location : new URL(location, url).toString();
+                res.resume();
+                try {
+                    const result = await fetchFeed(nextUrl, redirectsLeft - 1);
+                    resolve(result);
+                } catch (error) {
+                    reject(error);
+                }
+                return;
+            }
+
+            // Handle errors
+            if (status >= 400) {
+                reject(new Error(`Feed request failed: ${status}`));
+                return;
+            }
+
+            // Handle response
+            const encoding = String(res.headers['content-encoding'] || '').toLowerCase();
+            const stream = encoding.includes('gzip') ? res.pipe(zlib.createGunzip()) : res;
+            const chunks: Buffer[] = [];
+            stream.on('data', chunk => chunks.push(Buffer.from(chunk)));
+            stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+            stream.on('error', reject);
+        });
+        req.on('error', reject);
     });
-    req.on('error', reject);
-});
+};
 
 const extractTitles = (xml: string) => {
     const parser = new XMLParser({

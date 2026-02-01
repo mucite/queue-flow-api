@@ -176,17 +176,32 @@ export async function initRedis(): Promise<boolean> {
  * Close Redis connection gracefully
  */
 export async function closeRedis(): Promise<void> {
-  if (redisClient) {
-    try {
-      await redisClient.quit();
+  if (!redisClient) {
+    return;
+  }
+
+  // Store reference to avoid race conditions
+  const client = redisClient;
+  redisClient = null;
+  isConnecting = false;
+
+  try {
+    // Check if connection is still active before attempting quit
+    if (client.status === 'ready' || client.status === 'connect') {
+      await client.quit();
       console.log('[Redis] Connection closed gracefully');
-    } catch (error) {
-      console.error('[Redis] Error closing connection:', error);
-      // Force disconnect if quit fails
-      redisClient.disconnect();
-    } finally {
-      redisClient = null;
-      isConnecting = false;
+    } else {
+      console.log(`[Redis] Connection already in state: ${client.status}, skipping quit`);
+    }
+  } catch (error) {
+    console.error('[Redis] Error closing connection:', error);
+    // Force disconnect if quit fails and client still exists
+    try {
+      if (client && typeof client.disconnect === 'function') {
+        client.disconnect();
+      }
+    } catch (disconnectError) {
+      console.error('[Redis] Error during force disconnect:', disconnectError);
     }
   }
 }

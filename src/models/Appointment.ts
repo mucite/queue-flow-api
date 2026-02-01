@@ -71,5 +71,9 @@ AppointmentSchema.index({ serviceId: 1, appointmentDate: 1 });
 AppointmentSchema.index({ userId: 1, status: 1 });
 // Index for timeout/reminder jobs
 AppointmentSchema.index({ status: 1, sms2HourReminderSent: 1, appointmentDate: 1 });
+// Compound index for user appointment queries (overlapping appointment checks)
+AppointmentSchema.index({ userId: 1, appointmentDate: 1, status: 1 });
+// Dedicated index for availability queries without date filter (getAvailability endpoint)
+AppointmentSchema.index({ serviceId: 1, status: 1 });
 
 export default model<IAppointment>('Appointment', AppointmentSchema);

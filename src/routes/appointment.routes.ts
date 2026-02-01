@@ -25,8 +25,21 @@ router.get('/',
     auth,
     validate([
         ...validators.pagination,
-        query('status').optional().isIn(['WAITING', 'SERVING', 'COMPLETED', 'MISSED', 'CANCELLED']),
+        query('status')
+            .optional()
+            .custom((value) => {
+                // Support comma-separated status values
+                const statuses = String(value).split(',').map(s => s.trim()).filter(Boolean);
+                const validStatuses = ['WAITING', 'SERVING', 'COMPLETED', 'MISSED', 'CANCELLED', 'MISSED_TIMEOUT', 'MISSED_EXPIRED'];
+                const allValid = statuses.every(s => validStatuses.includes(s));
+                if (!allValid) {
+                    throw new Error('Invalid status value(s). Must be one or more of: WAITING, SERVING, COMPLETED, MISSED, CANCELLED, MISSED_TIMEOUT, MISSED_EXPIRED');
+                }
+                return true;
+            }),
         query('activeOnly').optional().isBoolean(),
+        query('startDate').optional().isISO8601().withMessage('Invalid startDate format'),
+        query('endDate').optional().isISO8601().withMessage('Invalid endDate format'),
     ]),
     getAllAppointments
 );

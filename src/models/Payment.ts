@@ -56,5 +56,12 @@ PaymentSchema.index({ userId: 1, status: 1 });
 PaymentSchema.index({ status: 1, createdAt: 1 });
 // Index for finding active reservations
 PaymentSchema.index({ 'appointmentData.serviceId': 1, status: 1, reservedUntil: 1 });
+// Compound index for capacity check queries (critical for booking flow)
+PaymentSchema.index({
+    'appointmentData.serviceId': 1,
+    'appointmentData.appointmentDate': 1,
+    status: 1,
+    reservedUntil: 1
+});
 
 export default model<IPayment>('Payment', PaymentSchema);

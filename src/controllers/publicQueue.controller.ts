@@ -37,14 +37,40 @@ const buildQueuePayload = async (serviceIds: string[]) => {
     const today = new Date().toISOString().split('T')[0];
     const startOfDay = `${today}T00:00:00.000Z`;
     const endOfDay = `${today}T23:59:59.999Z`;
-    const list = await Appointment.find({
-        serviceId: { $in: serviceIds },
-        status: { $in: ['WAITING', 'SERVING'] },
-        appointmentDate: { $gte: startOfDay, $lt: endOfDay }
-    })
-        .sort({ appointmentDate: 1, queueNumber: 1 })
-        .populate('userId', 'firstName fatherName')
-        .select('queueNumber status appointmentDate userId assignedDeskNumber');
+
+    // Use aggregation with $lookup to avoid N+1 query (1 query instead of 101 for 100 appointments)
+    const list = await Appointment.aggregate([
+        {
+            $match: {
+                serviceId: { $in: serviceIds.map(id => new mongoose.Types.ObjectId(id)) },
+                status: { $in: ['WAITING', 'SERVING'] },
+                appointmentDate: { $gte: startOfDay, $lt: endOfDay }
+            }
+        },
+        { $sort: { appointmentDate: 1, queueNumber: 1 } },
+        {
+            $lookup: {
+                from: 'users',
+                localField: 'userId',
+                foreignField: '_id',
+                as: 'user'
+            }
+        },
+        { $unwind: { path: '$user', preserveNullAndEmptyArrays: true } },
+        {
+            $project: {
+                queueNumber: 1,
+                status: 1,
+                appointmentDate: 1,
+                assignedDeskNumber: 1,
+                userId: {
+                    _id: '$user._id',
+                    firstName: '$user.firstName',
+                    fatherName: '$user.fatherName'
+                }
+            }
+        }
+    ]);
 
     const serving = list.filter(item => item.status === 'SERVING');
     const waiting = list.filter(item => item.status === 'WAITING');

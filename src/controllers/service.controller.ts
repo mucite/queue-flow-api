@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
+import { cacheService } from '../services/cache.service.js';
 
 export const getServices = async (req: Request, res: Response) => {
     try {
@@ -43,35 +44,63 @@ export const getServices = async (req: Request, res: Response) => {
             query.woreda = woreda;
         }
 
-        // Add search functionality
+        // Add search functionality (optimized with text search)
+        let textSearchUsed = false;
         if (searchQuery) {
-            // First, search for matching providers
-            const matchingProviders = await User.find({
-                role: 'PROVIDER',
-                $or: [
-                    { firstName: new RegExp(searchQuery, 'i') },
-                    { fatherName: new RegExp(searchQuery, 'i') },
-                    { businessName: new RegExp(searchQuery, 'i') },
-                    { phone: new RegExp(searchQuery, 'i') }
-                ]
-            }).select('_id').lean();
+            // Check if search query looks like a phone number (for exact match)
+            const isPhoneSearch = /^\d+$/.test(searchQuery);
 
-            const providerIds = matchingProviders.map(p => p._id);
+            if (isPhoneSearch) {
+                // For phone numbers, use exact match and find provider directly
+                const matchingProviders = await User.find({
+                    role: 'PROVIDER',
+                    phone: new RegExp(searchQuery)
+                }).select('_id').limit(50).lean();
 
-            // Build query that searches both service fields and provider matches
-            query = {
-                ...query,
-                $or: [
-                    { name: new RegExp(searchQuery, 'i') },
-                    { providerName: new RegExp(searchQuery, 'i') },
-                    { subCity: new RegExp(searchQuery, 'i') },
-                    { woreda: new RegExp(searchQuery, 'i') },
-                    { address: new RegExp(searchQuery, 'i') },
-                    { buildingName: new RegExp(searchQuery, 'i') },
-                    { branch: new RegExp(searchQuery, 'i') },
-                    ...(providerIds.length > 0 ? [{ providerUserId: { $in: providerIds } }] : [])
-                ]
-            };
+                const providerIds = matchingProviders.map(p => p._id);
+                if (providerIds.length > 0) {
+                    query = {
+                        ...query,
+                        providerUserId: { $in: providerIds }
+                    };
+                }
+            } else {
+                // For text search, use MongoDB text index for better performance
+                // Search providers using text index
+                const matchingProviders = await User.find(
+                    {
+                        role: 'PROVIDER',
+                        $text: { $search: searchQuery }
+                    },
+                    { score: { $meta: 'textScore' } }
+                )
+                .select('_id')
+                .limit(100) // Limit to prevent memory issues
+                .lean();
+
+                const providerIds = matchingProviders.map(p => p._id);
+
+                // Use text search for services with branch fallback
+                const searchConditions: any[] = [
+                    { $text: { $search: searchQuery } }
+                ];
+
+                // Add branch regex search (not in text index)
+                if (searchQuery.length > 2) {
+                    searchConditions.push({ branch: new RegExp(searchQuery, 'i') });
+                }
+
+                // Add provider ID search if we found matching providers
+                if (providerIds.length > 0) {
+                    searchConditions.push({ providerUserId: { $in: providerIds } });
+                }
+
+                query = {
+                    ...query,
+                    $or: searchConditions
+                };
+                textSearchUsed = true;
+            }
         }
 
         // Group by category if requested (useful for frontend UI)
@@ -113,17 +142,52 @@ export const getServices = async (req: Request, res: Response) => {
             });
         }
 
+        // Build cache key based on query parameters
+        const cacheKey = `services:list:${JSON.stringify({
+            page,
+            limit,
+            showAll,
+            category,
+            priority,
+            onlyActive,
+            subCity,
+            woreda,
+            searchQuery
+        })}`;
+
+        // Try cache first (only for non-search or common queries)
+        const shouldCache = !groupByCategory && !textSearchUsed;
+        if (shouldCache) {
+            const cached = await cacheService.getServiceList(cacheKey);
+            if (cached) {
+                return res.json(cached);
+            }
+        }
+
+        // Build query with optional text search scoring
+        const projection = textSearchUsed ? { score: { $meta: 'textScore' } } : {};
+        const sortOptions: any = textSearchUsed
+            ? { score: { $meta: 'textScore' }, priority: 1 } // Sort by relevance first when searching
+            : { priority: 1, createdAt: -1 }; // Default sort
+
         const [services, total] = await Promise.all([
-            Service.find(query)
+            Service.find(query, projection)
                 .skip(skip)
                 .limit(limit)
                 .populate('providerUserId', 'firstName fatherName businessName phone')
-                .sort({ priority: 1, createdAt: -1 }) // Sort by priority first, then creation date
+                .sort(sortOptions)
                 .lean(),
             Service.countDocuments(query)
         ]);
 
-        res.json({ items: services, total, page, limit });
+        const result = { items: services, total, page, limit };
+
+        // Cache the result for future requests
+        if (shouldCache) {
+            await cacheService.setServiceList(cacheKey, result);
+        }
+
+        res.json(result);
     } catch (err: any) {
         res.status(500).json({ message: err.message });
     }
@@ -148,6 +212,9 @@ export const updateService = async (req: Request, res: Response) => {
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });
         }
+
+        // Invalidate all service list caches
+        await cacheService.invalidateServiceList('services:list:*');
 
         res.json(service);
     } catch (err: any) {
