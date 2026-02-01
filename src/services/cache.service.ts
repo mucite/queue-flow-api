@@ -131,10 +131,8 @@ export class CacheService {
             async () => {
                 const cached = await this.redis.get(key);
                 if (cached) {
-                    console.log(`[Cache HIT] Availability: ${key}`);
                     return JSON.parse(cached);
                 }
-                console.log(`[Cache MISS] Availability: ${key}`);
                 return null;
             },
             null,
@@ -144,11 +142,10 @@ export class CacheService {
 
     async setAvailability(serviceId: string, date: string, slots: any[]): Promise<void> {
         const key = `availability:${serviceId}:${date}`;
-        const TTL = 120; // 2 minutes - AGGRESSIVE SHORT TTL for booking data
+        const TTL = 5; // 5 seconds - Very short TTL to prevent double-booking
         return this.safeExecute(
             async () => {
                 await this.redis.setex(key, TTL, JSON.stringify(slots));
-                console.log(`[Cache SET] Availability: ${key} (TTL: ${TTL}s)`);
             },
             undefined,
             'setAvailability'
@@ -165,7 +162,6 @@ export class CacheService {
                 if (date) {
                     // Single key deletion
                     await this.redis.del(pattern);
-                    console.log(`[Cache INVALIDATE] Availability: ${pattern}`);
                 } else {
                     // Pattern deletion for all dates
                     const keys = await this.redis.keys(pattern);
