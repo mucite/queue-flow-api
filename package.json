@@ -9,12 +9,11 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "jest --runInBand",
+    "create:admin": "tsx src/scripts/createAdmin.ts",
     "monitor:redis": "bash scripts/monitor-redis.sh",
     "clear:rate-limits": "bash scripts/clear-rate-limits.sh",
     "analyze:audits": "ts-node scripts/analyze-audits.ts",
-    "cleanup:audits": "ts-node scripts/cleanup-audits.ts",
-    "seed:test": "tsx src/scripts/testAccounts.ts",
-    "seed:test:delete": "tsx src/scripts/testAccounts.ts --delete"
+    "cleanup:audits": "ts-node scripts/cleanup-audits.ts"
   },
   "keywords": [],
   "author": "",
