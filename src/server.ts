@@ -19,7 +19,12 @@ import { startSubscriptionExpiryJob } from './jobs/subscriptionExpiry.job.js';
 import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job.js';
 import { getRedisClient, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
+import { validateAndLogEnv } from './config/validateEnv.js';
+
 dotenv.config();
+
+// Validate environment variables on startup
+validateAndLogEnv();
 
 // MongoDB connection options for production scalability
 const mongoOptions = {

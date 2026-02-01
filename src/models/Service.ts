@@ -12,6 +12,7 @@ export type ServiceCategory =
     | 'EMBASSY_CONSULAR'
     | 'LEGAL_NOTARY'
     | 'LAND_PROPERTY'
+    | 'BEAUTY_SALON'
     | 'OTHER';
 
 export interface IService extends Document {
@@ -68,6 +69,7 @@ const ServiceSchema = new Schema<IService>({
             'EMBASSY_CONSULAR',
             'LEGAL_NOTARY',
             'LAND_PROPERTY',
+            'BEAUTY_SALON',
             'OTHER'
         ]
     },

@@ -3,17 +3,92 @@ import { createAppointment, todayAppointments, serveAppointment, requeueAppointm
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { checkCanBookAppointment } from '../middleware/subscriptionLimits.js';
+import { validate, validators } from '../middleware/validation.js';
+import { body, query } from 'express-validator';
 
 const router = Router();
-router.post('/', auth, checkCanBookAppointment, createAppointment);
-router.get('/', auth, getAllAppointments);
+
+// POST /appointments - Create appointment with validation
+router.post('/',
+    auth,
+    checkCanBookAppointment,
+    validate([
+        body('serviceId').isMongoId().withMessage('Invalid service ID'),
+        body('appointmentDate').isISO8601().toDate().withMessage('Invalid appointment date'),
+        validators.positiveInt('queueNumber'),
+    ]),
+    createAppointment
+);
+
+// GET /appointments - Get all appointments with pagination validation
+router.get('/',
+    auth,
+    validate([
+        ...validators.pagination,
+        query('status').optional().isIn(['WAITING', 'SERVING', 'COMPLETED', 'MISSED', 'CANCELLED']),
+        query('activeOnly').optional().isBoolean(),
+    ]),
+    getAllAppointments
+);
+
+// GET /appointments/availability - Get availability
 router.get('/availability', auth, getAvailability);
-router.get('/today', auth, todayAppointments);
-router.patch('/:id/cancel', auth, role('CUSTOMER'), cancelAppointment);
-router.patch('/:id/serve', auth, role('STAFF'), serveAppointment);
-router.patch('/:id/requeue', auth, role('STAFF'), requeueAppointment);
-router.patch('/:id/complete', auth, role('STAFF'), completeAppointment);
-router.patch('/:id/miss', auth, role('STAFF'), missAppointment);
-router.patch('/:id/release', auth, role('STAFF', 'ADMIN'), releaseAppointment);
+
+// GET /appointments/today - Get today's appointments with date validation
+router.get('/today',
+    auth,
+    validate([
+        query('date').optional().isISO8601().withMessage('Invalid date format'),
+    ]),
+    todayAppointments
+);
+
+// PATCH /appointments/:id/cancel - Cancel appointment
+router.patch('/:id/cancel',
+    auth,
+    role('CUSTOMER'),
+    validate([validators.mongoId('id')]),
+    cancelAppointment
+);
+
+// PATCH /appointments/:id/serve - Serve appointment
+router.patch('/:id/serve',
+    auth,
+    role('STAFF'),
+    validate([validators.mongoId('id')]),
+    serveAppointment
+);
+
+// PATCH /appointments/:id/requeue - Requeue appointment
+router.patch('/:id/requeue',
+    auth,
+    role('STAFF'),
+    validate([validators.mongoId('id')]),
+    requeueAppointment
+);
+
+// PATCH /appointments/:id/complete - Complete appointment
+router.patch('/:id/complete',
+    auth,
+    role('STAFF'),
+    validate([validators.mongoId('id')]),
+    completeAppointment
+);
+
+// PATCH /appointments/:id/miss - Mark appointment as missed
+router.patch('/:id/miss',
+    auth,
+    role('STAFF'),
+    validate([validators.mongoId('id')]),
+    missAppointment
+);
+
+// PATCH /appointments/:id/release - Release appointment
+router.patch('/:id/release',
+    auth,
+    role('STAFF', 'ADMIN'),
+    validate([validators.mongoId('id')]),
+    releaseAppointment
+);
 
 export default router;

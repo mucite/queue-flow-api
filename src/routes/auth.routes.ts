@@ -11,20 +11,87 @@ import {
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { createLoginLimiter } from '../middleware/rateLimit.js';
+import { validate, userValidators, validators } from '../middleware/validation.js';
+import { body } from 'express-validator';
+
 const router = Router();
 
-// Standard authentication routes
-router.post('/register', register);
-router.post('/login', createLoginLimiter(), login);
-router.post('/logout', logout);
-router.post('/register/staff', auth, role('ADMIN'), registerStaff);
+// Standard authentication routes with validation
+router.post('/register',
+    validate(userValidators.register),
+    register
+);
 
-// Two-Factor Authentication routes
-router.post('/business-login', createLoginLimiter(), adminLogin); // Step 1: Password auth (for ADMIN, STAFF, PROVIDER)
-router.post('/setup-2fa', setup2FA); // Step 2: Generate QR code (first-time)
-router.post('/verify-2fa-setup', verify2FASetup); // Step 3: Verify setup code (first-time)
-router.post('/verify-totp', verifyTOTP); // Step 3: Verify code (regular login)
-router.post('/use-backup-code', useBackupCode); // Optional: Backup code recovery
-router.post('/admin/reset-2fa', auth, role('ADMIN'), adminReset2FA); // Admin only: Reset user 2FA
+router.post('/login',
+    createLoginLimiter(),
+    validate(userValidators.login),
+    login
+);
+
+router.post('/logout', logout);
+
+router.post('/register/staff',
+    auth,
+    role('ADMIN'),
+    validate([
+        validators.string('firstName', 2, 50),
+        validators.string('fatherName', 2, 50),
+        validators.ethiopianPhone,
+        body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
+        body('role').isIn(['STAFF', 'ADMIN']).withMessage('Role must be STAFF or ADMIN'),
+    ]),
+    registerStaff
+);
+
+// Two-Factor Authentication routes with validation
+router.post('/business-login',
+    createLoginLimiter(),
+    validate([
+        validators.ethiopianPhone,
+        body('password').notEmpty().withMessage('Password is required'),
+    ]),
+    adminLogin
+);
+
+router.post('/setup-2fa',
+    validate([
+        validators.ethiopianPhone,
+        body('password').notEmpty().withMessage('Password is required'),
+    ]),
+    setup2FA
+);
+
+router.post('/verify-2fa-setup',
+    validate([
+        validators.ethiopianPhone,
+        body('token').isLength({ min: 6, max: 6 }).withMessage('Token must be 6 digits'),
+    ]),
+    verify2FASetup
+);
+
+router.post('/verify-totp',
+    validate([
+        validators.ethiopianPhone,
+        body('token').isLength({ min: 6, max: 6 }).withMessage('Token must be 6 digits'),
+    ]),
+    verifyTOTP
+);
+
+router.post('/use-backup-code',
+    validate([
+        validators.ethiopianPhone,
+        body('backupCode').notEmpty().withMessage('Backup code is required'),
+    ]),
+    useBackupCode
+);
+
+router.post('/admin/reset-2fa',
+    auth,
+    role('ADMIN'),
+    validate([
+        body('userId').isMongoId().withMessage('Invalid user ID'),
+    ]),
+    adminReset2FA
+);
 
 export default router;
