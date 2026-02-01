@@ -7,18 +7,30 @@ import User from '../models/User.js';
 import { encrypt, decrypt, generateBackupCodes } from '../utils/crypto.js';
 import { logSecurityEvent } from '../utils/security.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
+import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 
-const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
+const JWT_SECRET = process.env.JWT_SECRET!;
 
-const normalizeEthiopianPhone = (value: unknown) => {
-    const digits = normalizePhone(value);
-    if (digits.length === 12 && digits.startsWith('251')) {
-        return `0${digits.slice(3)}`;
-    }
-    if (digits.length === 9 && (digits.startsWith('9') || digits.startsWith('7'))) {
-        return `0${digits}`;
-    }
-    return digits;
+/**
+ * Helper: Generate auth token and set cookie for successful 2FA verification
+ */
+const generateTokenAndSetCookie = (res: Response, user: any): string => {
+    const tokenExpiry = user.role === 'ADMIN' ? '1h' : '8h';
+    const token = jwt.sign(
+        { id: user._id, role: user.role },
+        JWT_SECRET,
+        { expiresIn: tokenExpiry }
+    );
+
+    res.cookie('qf_token', token, {
+        httpOnly: true,
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: user.role === 'ADMIN' ? 60 * 60 * 1000 : 8 * 60 * 60 * 1000,
+        path: '/'
+    });
+
+    return token;
 };
 
 // In-memory store for temporary 2FA setup secrets (replace with Redis in production)
@@ -45,8 +57,8 @@ export const adminLogin = async (req: Request, res: Response) => {
         const { phone, password, role } = req.body;
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
-        // Find user
-        const user = await User.findOne({ phone: normalizedPhone });
+        // Optimized: Find user with only needed fields for business login
+        const user = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive deletedAt twoFactorEnabled twoFactorSecret');
         if (!user || user.deletedAt) {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
@@ -114,11 +126,11 @@ export const adminLogin = async (req: Request, res: Response) => {
                 role: user.role,
                 type: 'temp'
             },
-            process.env.JWT_SECRET!,
+            JWT_SECRET,
             { expiresIn: '5m' }
         );
 
-        await logAudit({
+        void logAudit({
             userId: user._id,
             userRole: user.role as any,
             action: 'BUSINESS_LOGIN_INITIATED',
@@ -170,7 +182,7 @@ export const setup2FA = async (req: Request, res: Response) => {
         // Verify temp token
         let decoded: any;
         try {
-            decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+            decoded = jwt.verify(tempToken, JWT_SECRET) as any;
         } catch (jwtError: any) {
             console.error('JWT verification failed:', jwtError.message);
             return res.status(401).json({ message: 'Invalid or expired token. Please login again.' });
@@ -180,7 +192,8 @@ export const setup2FA = async (req: Request, res: Response) => {
             return res.status(401).json({ message: 'Invalid token type' });
         }
 
-        const user = await User.findById(decoded.userId || decoded.id);
+        // Optimized: Select only needed fields
+        const user = await User.findById(decoded.userId || decoded.id).select('_id phone role');
         if (!user) {
             return res.status(404).json({ message: 'User not found' });
         }
@@ -215,7 +228,7 @@ export const setup2FA = async (req: Request, res: Response) => {
             expiry: Date.now() + 5 * 60 * 1000
         });
 
-        await logAudit({
+        void logAudit({
             userId: user._id,
             userRole: user.role as any,
             action: '2FA_SETUP_INITIATED',
@@ -250,12 +263,13 @@ export const verify2FASetup = async (req: Request, res: Response) => {
         const { tempToken, code } = req.body;
 
         // Verify temp token
-        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        const decoded = jwt.verify(tempToken, JWT_SECRET) as any;
         if (decoded.type !== 'temp') {
             return res.status(401).json({ message: 'Invalid token' });
         }
 
-        const user = await User.findById(decoded.userId || decoded.id);
+        // Optimized: Select only needed fields
+        const user = await User.findById(decoded.userId || decoded.id).select('_id phone role');
         if (!user) {
             return res.status(404).json({ message: 'User not found' });
         }
@@ -300,7 +314,6 @@ export const verify2FASetup = async (req: Request, res: Response) => {
             });
         }
 
-        // ✅ Code is valid - Enable 2FA permanently
         user.twoFactorSecret = encrypt(setupData.secret);
         user.twoFactorEnabled = true;
         user.twoFactorBackupCodes = []; // No backup codes
@@ -310,24 +323,10 @@ export const verify2FASetup = async (req: Request, res: Response) => {
         // Clear temporary secret
         setupSecrets.delete(String(user._id));
 
-        // Generate full auth token
-        const tokenExpiry = user.role === 'ADMIN' ? '1h' : '8h';
-        const token = jwt.sign(
-            { id: user._id, role: user.role },
-            process.env.JWT_SECRET!,
-            { expiresIn: tokenExpiry }
-        );
+        // Generate token and set cookie
+        const token = generateTokenAndSetCookie(res, user);
 
-        // Set cookie
-        res.cookie('qf_token', token, {
-            httpOnly: true,
-            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-            secure: process.env.NODE_ENV === 'production',
-            maxAge: user.role === 'ADMIN' ? 60 * 60 * 1000 : 8 * 60 * 60 * 1000,
-            path: '/'
-        });
-
-        await logAudit({
+        void logAudit({
             userId: user._id,
             userRole: user.role as any,
             action: '2FA_ENABLED',
@@ -364,12 +363,13 @@ export const verifyTOTP = async (req: Request, res: Response) => {
         const { tempToken, code } = req.body;
 
         // Verify temp token
-        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        const decoded = jwt.verify(tempToken, JWT_SECRET) as any;
         if (decoded.type !== 'temp') {
             return res.status(401).json({ message: 'Invalid token' });
         }
 
-        const user = await User.findById(decoded.userId || decoded.id);
+        // Optimized: Select only needed fields for TOTP verification
+        const user = await User.findById(decoded.userId || decoded.id).select('_id phone role twoFactorEnabled twoFactorSecret');
         if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
             return res.status(400).json({ message: 'Invalid request' });
         }
@@ -401,24 +401,9 @@ export const verifyTOTP = async (req: Request, res: Response) => {
             });
         }
 
-        // ✅ Code is valid - Generate full auth token
-        const tokenExpiry = user.role === 'ADMIN' ? '1h' : '8h';
-        const token = jwt.sign(
-            { id: user._id, role: user.role },
-            process.env.JWT_SECRET!,
-            { expiresIn: tokenExpiry }
-        );
+        const token = generateTokenAndSetCookie(res, user);
 
-        // Set cookie
-        res.cookie('qf_token', token, {
-            httpOnly: true,
-            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-            secure: process.env.NODE_ENV === 'production',
-            maxAge: user.role === 'ADMIN' ? 60 * 60 * 1000 : 8 * 60 * 60 * 1000,
-            path: '/'
-        });
-
-        await logAudit({
+        void logAudit({
             userId: user._id,
             userRole: user.role as any,
             action: 'LOGIN_WITH_2FA',
@@ -454,7 +439,7 @@ export const useBackupCode = async (req: Request, res: Response) => {
         const { tempToken, backupCode } = req.body;
 
         // Verify temp token
-        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET!) as any;
+        const decoded = jwt.verify(tempToken, JWT_SECRET) as any;
         if (decoded.type !== 'temp') {
             return res.status(401).json({ message: 'Invalid token' });
         }
@@ -495,7 +480,7 @@ export const useBackupCode = async (req: Request, res: Response) => {
         // Generate full auth token (short session with backup code)
         const token = jwt.sign(
             { id: user._id, role: user.role },
-            process.env.JWT_SECRET!,
+            JWT_SECRET,
             { expiresIn: '1h' }
         );
 
@@ -507,7 +492,7 @@ export const useBackupCode = async (req: Request, res: Response) => {
             path: '/'
         });
 
-        await logAudit({
+        void logAudit({
             userId: user._id,
             userRole: user.role as any,
             action: 'LOGIN_WITH_BACKUP_CODE',
@@ -571,7 +556,7 @@ export const adminReset2FA = async (req: Request, res: Response) => {
         await targetUser.save();
 
         // Log audit trail
-        await logAudit({
+        void logAudit({
             userId: adminUser.id,
             userRole: 'ADMIN',
             action: '2FA_RESET_BY_ADMIN',

@@ -1,45 +1,18 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import User, { IUser } from '../models/User.js';
+import User from '../models/User.js';
 import Service from '../models/Service.js';
 import { logSecurityEvent } from '../utils/security.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
+import {
+    normalizeEthiopianPhone,
+    buildPhoneCandidates,
+    buildFlexibleRegex
+} from '../utils/phoneUtils.js';
 
-const normalizePhone = (value: unknown) => String(value || '').replace(/\D/g, '');
-
-const normalizeEthiopianPhone = (value: unknown) => {
-    const digits = normalizePhone(value);
-    if (digits.length === 12 && digits.startsWith('251')) {
-        return `0${digits.slice(3)}`;
-    }
-    if (digits.length === 9 && (digits.startsWith('9') || digits.startsWith('7'))) {
-        return `0${digits}`;
-    }
-    return digits;
-};
-
-const buildFlexibleRegex = (digits: string) => {
-    if (!digits) return null;
-    const spaced = digits.split('').join('\\D*');
-    return new RegExp(`^\\D*${spaced}\\D*$`);
-};
-
-const buildPhoneCandidates = (normalized: string) => {
-    const candidates = new Set<string>();
-    if (!normalized) return [];
-    candidates.add(normalized);
-    if (normalized.startsWith('0') && normalized.length === 10) {
-        candidates.add(`251${normalized.slice(1)}`);
-    }
-    if (normalized.startsWith('251') && normalized.length === 12) {
-        candidates.add(`0${normalized.slice(3)}`);
-    }
-    if (normalized.length === 9 && (normalized.startsWith('9') || normalized.startsWith('7'))) {
-        candidates.add(`0${normalized}`);
-    }
-    return Array.from(candidates);
-};
+// Cache JWT_SECRET at module level to avoid repeated env lookups
+const JWT_SECRET = process.env.JWT_SECRET!;
 
 export const register = async (req: Request, res: Response) => {
     try {
@@ -73,7 +46,8 @@ export const register = async (req: Request, res: Response) => {
             role: 'CUSTOMER' // Force role to CUSTOMER for public registration
         });
 
-        await logAudit({
+        // Non-blocking audit log for better performance
+        void logAudit({
             userId: user._id,
             userRole: 'CUSTOMER',
             action: 'REGISTER',
@@ -101,14 +75,22 @@ export const login = async (req: Request, res: Response) => {
     try {
         const { phone, password, role } = req.body;
         const normalizedPhone = normalizeEthiopianPhone(phone);
-        const candidates = buildPhoneCandidates(normalizedPhone);
-        const regexes = candidates.map(buildFlexibleRegex).filter(Boolean) as RegExp[];
-        const orConditions = [
-            ...candidates.map(candidate => ({ phone: candidate })),
-            ...regexes.map(regex => ({ phone: { $regex: regex } }))
-        ];
-        const query = orConditions.length > 0 ? { $or: orConditions } : { phone: normalizedPhone };
-        const user = await User.findOne(query);
+
+        // Optimized: Try exact match first (fastest path for 95%+ of logins)
+        let user: any = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive isFrozen frozenReason deletedAt');
+
+        // Fallback: Try alternative formats only if exact match fails
+        if (!user) {
+            const candidates = buildPhoneCandidates(normalizedPhone);
+            const regexes = candidates.map(buildFlexibleRegex).filter(Boolean) as RegExp[];
+            const orConditions = [
+                ...candidates.map(candidate => ({ phone: candidate })),
+                ...regexes.map(regex => ({ phone: { $regex: regex } }))
+            ];
+            const query = orConditions.length > 0 ? { $or: orConditions } : { phone: normalizedPhone };
+            user = await User.findOne(query).select('_id phone password role isActive isFrozen frozenReason deletedAt');
+        }
+
         if (!user || user.deletedAt) {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
@@ -178,7 +160,7 @@ export const login = async (req: Request, res: Response) => {
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
 
-        const token = jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET!, { expiresIn: '2h' });
+        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '2h' });
         res.cookie('qf_token', token, {
             httpOnly: true,
             sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
@@ -187,7 +169,8 @@ export const login = async (req: Request, res: Response) => {
             path: '/'
         });
 
-        await logAudit({
+        // Non-blocking audit log (fire-and-forget for better performance)
+        void logAudit({
             userId: user._id,
             userRole: user.role as any,
             action: 'LOGIN',
@@ -263,7 +246,8 @@ export const registerStaff = async (req: Request, res: Response) => {
         });
 
         const adminUser = (req as any).user;
-        await logAudit({
+        // Non-blocking audit log
+        void logAudit({
             userId: adminUser?.id,
             userRole: adminUser?.role || 'ADMIN',
             action: 'STAFF_CREATE',
@@ -288,7 +272,8 @@ export const logout = async (req: Request, res: Response) => {
     const user = (req as any).user;
 
     if (user) {
-        await logAudit({
+        // Non-blocking audit log
+        void logAudit({
             userId: user.id,
             userRole: user.role,
             action: 'LOGOUT',
