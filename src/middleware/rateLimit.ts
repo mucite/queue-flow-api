@@ -315,6 +315,32 @@ export async function clearRateLimit(keyPrefix: string, identifier: string): Pro
 }
 
 /**
+ * Booking rate limiter - prevents booking spam and system overload
+ * Reasonable limits that don't impact legitimate users
+ */
+export const createBookingLimiter = () => createRateLimiter({
+    windowMs: 60 * 1000, // 1-minute window
+    max: 10, // 10 booking attempts per minute (more than enough for legitimate users)
+    blockMs: 5 * 60 * 1000, // Block for 5 minutes
+    keyPrefix: 'booking',
+    getKey: req => {
+        const userId = (req as any).user?.userId || req.ip;
+        return userId;
+    },
+    onLimit: req => {
+        void logSecurityEvent({
+            type: 'BOOKING_RATE_LIMIT',
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent'],
+            path: req.originalUrl,
+            method: req.method,
+            message: 'Booking rate limit exceeded - possible spam or abuse',
+            meta: { userId: (req as any).user?.userId }
+        });
+    }
+});
+
+/**
  * Get rate limit status for a key
  */
 export async function getRateLimitStatus(keyPrefix: string, identifier: string): Promise<{

@@ -117,6 +117,28 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             });
         }
 
+        const [slotBookings, slotReservations] = await Promise.all([
+            Appointment.countDocuments({
+                serviceId,
+                appointmentDate,
+                status: { $in: ['WAITING', 'SERVING'] }
+            }),
+            Payment.countDocuments({
+                'appointmentData.serviceId': serviceId,
+                'appointmentData.appointmentDate': appointmentDate,
+                status: 'PENDING',
+                reservedUntil: { $gt: now }
+            })
+        ]);
+
+        const slotOccupied = slotBookings + slotReservations;
+
+        if (slotOccupied >= capacity) {
+            return res.status(400).json({
+                message: 'This time slot is already booked. Please select another time.'
+            });
+        }
+
         // Create payment record with reservation
         const createdPayment = await Payment.create({
             userId: req.user.id,
