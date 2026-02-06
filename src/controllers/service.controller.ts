@@ -312,6 +312,7 @@ export const getServiceCategories = async (req: Request, res: Response) => {
             'EMBASSY_CONSULAR': { icon: '🌍', label: 'Embassy Services' },
             'LEGAL_NOTARY': { icon: '⚖️', label: 'Legal & Notary' },
             'LAND_PROPERTY': { icon: '🏘️', label: 'Land & Property' },
+            'BEAUTY_SALON': { icon: '💇', label: 'Hair Salon & Barbers' },
             'OTHER': { icon: '📦', label: 'Other Services' }
         };
 

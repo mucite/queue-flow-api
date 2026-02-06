@@ -18,7 +18,7 @@ const OTPSchema = new Schema<IOTP>({
         enum: ['PHONE_VERIFICATION', 'LOGIN', 'PASSWORD_RESET'],
         required: true
     },
-    expiresAt: { type: Date, required: true, index: true },
+    expiresAt: { type: Date, required: true },
     attempts: { type: Number, default: 0 },
     verified: { type: Boolean, default: false }
 }, { timestamps: true });

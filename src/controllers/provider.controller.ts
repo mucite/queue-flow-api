@@ -163,6 +163,7 @@ export const registerProvider = async (req: Request, res: Response) => {
             'EMBASSY_CONSULAR',
             'LEGAL_NOTARY',
             'LAND_PROPERTY',
+            'BEAUTY_SALON',
             'OTHER'
         ];
 
@@ -383,6 +384,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             'EMBASSY_CONSULAR',
             'LEGAL_NOTARY',
             'LAND_PROPERTY',
+            'BEAUTY_SALON',
             'OTHER'
         ];
 
