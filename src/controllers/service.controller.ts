@@ -125,6 +125,7 @@ export const getServices = async (req: Request, res: Response) => {
                                 availableDays: '$availableDays',
                                 startTime: '$startTime',
                                 endTime: '$endTime',
+                                breakPeriods: '$breakPeriods',
                                 priority: '$priority',
                                 isActive: '$isActive'
                             }
@@ -242,7 +243,7 @@ export const getMvpServices = async (req: Request, res: Response) => {
         if (woreda) query.woreda = woreda;
 
         const services = await Service.find(query)
-            .select('name branch category subCity woreda address bookingFee deskCount dailyCapacity slotInterval availableDays startTime endTime')
+            .select('name branch category subCity woreda address bookingFee deskCount dailyCapacity slotInterval availableDays startTime endTime breakPeriods')
             .sort({ category: 1, name: 1 })
             .lean();
 

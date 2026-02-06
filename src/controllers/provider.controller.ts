@@ -341,7 +341,7 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
 
 export const createProviderService = async (req: AuthRequest, res: Response) => {
     try {
-        const { name, category, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime } = req.body;
+        const { name, category, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime, breakPeriods } = req.body;
         const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda');
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
@@ -404,7 +404,8 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             publicSlug,
             availableDays: finalDays,
             startTime: finalStartTime,
-            endTime: finalEndTime
+            endTime: finalEndTime,
+            breakPeriods: Array.isArray(breakPeriods) ? breakPeriods : []
         });
         sendToRole('ADMIN', 'provider-service-created', {
             count: 1,
@@ -451,7 +452,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });
         }
-        const { name, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime } = req.body;
+        const { name, subCity, woreda, deskCount, slotInterval, address, availableDays, startTime, endTime, breakPeriods } = req.body;
         if (name) service.name = name;
         const provider = await User.findById(req.user.id).select('providerSubCity providerWoreda');
         if (provider?.providerSubCity && provider?.providerWoreda) {
@@ -492,6 +493,9 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
             }
             service.startTime = nextStart;
             service.endTime = nextEnd;
+        }
+        if (Array.isArray(breakPeriods)) {
+            service.breakPeriods = breakPeriods;
         }
         await service.save();
 

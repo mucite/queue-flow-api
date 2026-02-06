@@ -15,6 +15,14 @@ export type ServiceCategory =
     | 'BEAUTY_SALON'
     | 'OTHER';
 
+export interface IBreakPeriod {
+    startTime: string;
+    endTime: string;
+    type: 'lunch' | 'coffee' | 'meeting' | 'custom';
+    label?: string;
+    daysOfWeek?: number[]; // 0=Sunday, 1=Monday, ..., 6=Saturday
+}
+
 export interface IService extends Document {
     name: string;
     subCity: string;
@@ -40,6 +48,7 @@ export interface IService extends Document {
     availableDays?: number[];
     startTime?: string;
     endTime?: string;
+    breakPeriods?: IBreakPeriod[];
 
     // Analytics
     totalBookings?: number;
@@ -90,6 +99,17 @@ const ServiceSchema = new Schema<IService>({
     availableDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
     startTime: { type: String, default: '08:00' },
     endTime: { type: String, default: '17:00' },
+    breakPeriods: [{
+        startTime: { type: String, required: true },
+        endTime: { type: String, required: true },
+        type: {
+            type: String,
+            enum: ['lunch', 'coffee', 'meeting', 'custom'],
+            default: 'custom'
+        },
+        label: { type: String },
+        daysOfWeek: [{ type: Number, min: 0, max: 6 }]
+    }],
 
     // Analytics
     totalBookings: { type: Number, default: 0 },
@@ -137,7 +157,19 @@ ServiceSchema.pre('save', function() {
         const endMinutes = parseTime(this.endTime);
 
         if (startMinutes !== null && endMinutes !== null && endMinutes > startMinutes) {
-            const totalMinutes = endMinutes - startMinutes;
+            let totalMinutes = endMinutes - startMinutes;
+
+            // Subtract break period durations (assuming breaks apply to all days for capacity calc)
+            if (this.breakPeriods && this.breakPeriods.length > 0) {
+                for (const breakPeriod of this.breakPeriods) {
+                    const breakStart = parseTime(breakPeriod.startTime);
+                    const breakEnd = parseTime(breakPeriod.endTime);
+                    if (breakStart !== null && breakEnd !== null && breakEnd > breakStart) {
+                        totalMinutes -= (breakEnd - breakStart);
+                    }
+                }
+            }
+
             const slotsPerDesk = Math.floor(totalMinutes / this.slotInterval);
             this.dailyCapacity = slotsPerDesk * this.deskCount;
         }
