@@ -2,9 +2,7 @@ import { Schema, model, Document, Types } from 'mongoose';
 
 export type AuditAction =
     // Authentication
-    | 'LOGIN' | 'LOGOUT' | 'REGISTER' | 'PASSWORD_CHANGE'
-    // FIN/VeriFayda Authentication
-    | 'FIN_LOGIN' | 'FIN_REGISTRATION_INITIATED' | 'FIN_REGISTRATION_COMPLETED' | 'FIN_AUTH_FAILED' | 'FIN_LINKED'
+    | 'LOGIN' | 'LOGOUT' | 'REGISTER' | 'QUICK_REGISTER' | 'PASSWORD_CHANGE' | 'OTP_REQUESTED' | 'PHONE_VERIFIED'
     // Two-Factor Authentication
     | 'BUSINESS_LOGIN_INITIATED' | '2FA_SETUP_INITIATED' | '2FA_ENABLED' | 'LOGIN_WITH_2FA' | 'LOGIN_WITH_BACKUP_CODE' | '2FA_RESET_BY_ADMIN'
     // Service Management

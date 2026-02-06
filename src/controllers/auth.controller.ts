@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import OTP from '../models/OTP.js';
 import Service from '../models/Service.js';
 import { logSecurityEvent } from '../utils/security.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
@@ -10,40 +11,146 @@ import {
     buildPhoneCandidates,
     buildFlexibleRegex
 } from '../utils/phoneUtils.js';
+import { generateOTP, sendOTP } from '../services/sms.service.js';
 
 // Cache JWT_SECRET at module level to avoid repeated env lookups
 const JWT_SECRET = process.env.JWT_SECRET!;
 
+// Quick Register - Clean Entry (3 fields only)
+export const quickRegister = async (req: Request, res: Response) => {
+    try {
+        const { phone, firstName, fatherName } = req.body;
+
+        // Minimal validation
+        if (!phone || !firstName || !fatherName) {
+            return res.status(400).json({ message: 'Missing required fields: phone, firstName, fatherName' });
+        }
+
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        // Check if user already exists
+        const existingUser = await User.findOne({ phone: normalizedPhone });
+        if (existingUser) {
+            // Don't block - just log them in if they exist
+            const token = jwt.sign({ id: existingUser._id, role: existingUser.role }, JWT_SECRET, { expiresIn: '2h' });
+            res.cookie('qf_token', token, {
+                httpOnly: true,
+                sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+                secure: process.env.NODE_ENV === 'production',
+                maxAge: 2 * 60 * 60 * 1000,
+                path: '/'
+            });
+
+            return res.status(200).json({
+                token,
+                userId: existingUser._id,
+                role: existingUser.role,
+                message: 'Welcome back!',
+                phoneVerified: existingUser.phoneVerified || false
+            });
+        }
+
+        // Create user - no password required yet
+        const user = await User.create({
+            phone: normalizedPhone,
+            firstName: firstName.toUpperCase(),
+            fatherName: fatherName.toUpperCase(),
+            grandfatherName: '', // Optional
+            phoneVerified: false,
+            role: 'CUSTOMER',
+            verificationStatus: 'NONE'
+        });
+
+        // Give them a token immediately
+        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '2h' });
+        res.cookie('qf_token', token, {
+            httpOnly: true,
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            maxAge: 2 * 60 * 60 * 1000,
+            path: '/'
+        });
+
+        // Non-blocking audit log
+        void logAudit({
+            userId: user._id,
+            userRole: 'CUSTOMER',
+            action: 'QUICK_REGISTER',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: normalizedPhone, firstName, fatherName },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        res.status(201).json({
+            token,
+            userId: user._id,
+            role: user.role,
+            message: 'Account created! Start booking.',
+            phoneVerified: false
+        });
+    } catch (error: any) {
+        if (error?.code === 11000) {
+            return res.status(400).json({ message: 'Phone already registered' });
+        }
+        res.status(500).json({ message: error.message });
+    }
+};
+
+// Traditional Register - Keep for backward compatibility with password and FIN
 export const register = async (req: Request, res: Response) => {
     try {
         const { firstName, fatherName, grandfatherName, phone, fin, password } = req.body;
-        const normalizedPhone = normalizeEthiopianPhone(phone);
 
-        // Validate FIN format: 12 digits, can be spaced as 4-4-4
-        // The requirement says "as in _ _ _ _  _ _ _ _  _ _ _ _ and all digits"
-        // We will remove spaces to check for 12 digits and store it.
-        const cleanFin = fin.replace(/\s/g, '');
-        if (!/^\d{12}$/.test(cleanFin)) {
-            return res.status(400).json({ message: 'FIN must be 12 digits' });
+        // Validate required fields
+        if (!phone || !firstName || !fatherName) {
+            return res.status(400).json({ message: 'Missing required fields: phone, firstName, fatherName' });
         }
 
-        // Re-format FIN to 4-4-4 for consistency if desired, or just store clean
-        const formattedFin = cleanFin.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3');
+        const normalizedPhone = normalizeEthiopianPhone(phone);
 
-        const existingUser = await User.findOne({ $or: [{ phone: normalizedPhone }, { fin: formattedFin }] });
+        // Validate phone format
+        if (!/^(09|07)\d{8}$/.test(normalizedPhone)) {
+            return res.status(400).json({ message: 'Phone number must start with 09 or 07 and be 10 digits long' });
+        }
+
+        // Validate FIN format if provided
+        let formattedFin = undefined;
+        if (fin) {
+            const cleanFin = String(fin).replace(/\s/g, '');
+            if (!/^\d{12}$/.test(cleanFin)) {
+                return res.status(400).json({ message: 'FIN must be 12 digits' });
+            }
+            formattedFin = cleanFin.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3');
+        }
+
+        const existingUser = await User.findOne({
+            $or: [
+                { phone: normalizedPhone },
+                ...(formattedFin ? [{ fin: formattedFin }] : [])
+            ]
+        });
         if (existingUser) {
             return res.status(400).json({ message: 'Phone or FIN already registered' });
+        }
+
+        if (!password || password.length < 6) {
+            return res.status(400).json({ message: 'Password must be at least 6 characters' });
         }
 
         const hashed = await bcrypt.hash(password, 10);
         const user = await User.create({
             firstName,
             fatherName,
-            grandfatherName,
+            grandfatherName: grandfatherName || '',
             phone: normalizedPhone,
             fin: formattedFin,
             password: hashed,
-            role: 'CUSTOMER' // Force role to CUSTOMER for public registration
+            role: 'CUSTOMER',
+            phoneVerified: false,
+            finVerified: false,
+            verificationStatus: 'NONE'
         });
 
         // Non-blocking audit log for better performance
@@ -53,7 +160,7 @@ export const register = async (req: Request, res: Response) => {
             action: 'REGISTER',
             resource: 'User',
             resourceId: user._id,
-            details: { phone: normalizedPhone, firstName, fatherName },
+            details: { phone: normalizedPhone, firstName, fatherName, hasFin: !!formattedFin },
             ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
@@ -291,4 +398,194 @@ export const logout = async (req: Request, res: Response) => {
         path: '/'
     });
     res.json({ success: true });
+};
+
+// ========== OTP VERIFICATION ENDPOINTS ==========
+
+/**
+ * Request OTP - Send verification code via SMS
+ */
+export const requestOTP = async (req: Request, res: Response) => {
+    try {
+        const { phone, purpose = 'PHONE_VERIFICATION' } = req.body;
+
+        if (!phone || typeof phone !== 'string') {
+            return res.status(400).json({ message: 'Phone number is required' });
+        }
+
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        if (!/^(09|07)\d{8}$/.test(normalizedPhone)) {
+            return res.status(400).json({ message: 'Phone number must start with 09 or 07 and be 10 digits long' });
+        }
+
+        // Check if user exists
+        const user = await User.findOne({ phone: normalizedPhone });
+        if (!user) {
+            return res.status(404).json({ message: 'User not found. Please register first.' });
+        }
+
+        // Check if there's an existing valid OTP (within 5 minutes, not expired)
+        const existingOTP = await OTP.findOne({
+            phone: normalizedPhone,
+            purpose,
+            verified: false,
+            expiresAt: { $gt: new Date() }
+        }).sort({ createdAt: -1 });
+
+        let otpCode: string;
+        let expiresAt: Date;
+
+        if (existingOTP) {
+            // Reuse existing OTP
+            otpCode = existingOTP.otp;
+            expiresAt = existingOTP.expiresAt;
+        } else {
+            // Rate limiting: Max 3 NEW OTP requests per phone per hour
+            const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+            const recentOTPs = await OTP.countDocuments({
+                phone: normalizedPhone,
+                createdAt: { $gte: oneHourAgo }
+            });
+
+            if (recentOTPs >= 3) {
+                return res.status(429).json({
+                    message: 'Too many OTP requests. Please wait an hour before trying again.'
+                });
+            }
+
+            // Generate new OTP
+            otpCode = generateOTP();
+            expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+
+            // Delete old expired OTPs for this phone and purpose
+            await OTP.deleteMany({
+                phone: normalizedPhone,
+                purpose,
+                verified: false
+            });
+
+            // Create new OTP
+            await OTP.create({
+                phone: normalizedPhone,
+                otp: otpCode,
+                purpose,
+                expiresAt,
+                attempts: 0,
+                verified: false
+            });
+        }
+
+        // Send SMS
+        const smsSent = await sendOTP(normalizedPhone, otpCode);
+
+        if (!smsSent) {
+            console.error('[OTP] Failed to send SMS to', normalizedPhone);
+            // Still return success to avoid revealing SMS failures
+        }
+
+        // Non-blocking audit log
+        void logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: 'OTP_REQUESTED',
+            resource: 'OTP',
+            details: { phone: normalizedPhone, purpose, isReused: !!existingOTP },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        // Calculate remaining time
+        const timeRemaining = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+
+        res.status(200).json({
+            message: existingOTP
+                ? 'Previous verification code resent to your phone'
+                : 'Verification code sent to your phone',
+            expiresIn: timeRemaining
+        });
+    } catch (error: any) {
+        console.error('[OTP] Error requesting OTP:', error);
+        res.status(500).json({ message: 'Failed to send verification code' });
+    }
+};
+
+/**
+ * Verify OTP - Validate the code and mark phone as verified
+ */
+export const verifyOTP = async (req: Request, res: Response) => {
+    try {
+        const { phone, otp, purpose = 'PHONE_VERIFICATION' } = req.body;
+
+        if (!phone || !otp || typeof phone !== 'string' || typeof otp !== 'string') {
+            return res.status(400).json({ message: 'Phone and OTP are required' });
+        }
+
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        // Find the most recent un verified OTP
+        const otpRecord = await OTP.findOne({
+            phone: normalizedPhone,
+            purpose,
+            verified: false,
+            expiresAt: { $gt: new Date() }
+        }).sort({ createdAt: -1 });
+
+        if (!otpRecord) {
+            return res.status(400).json({
+                message: 'Invalid or expired verification code. Please request a new one.'
+            });
+        }
+
+        // Check attempts (max 5)
+        if (otpRecord.attempts >= 5) {
+            await OTP.deleteOne({ _id: otpRecord._id });
+            return res.status(429).json({
+                message: 'Too many failed attempts. Please request a new verification code.'
+            });
+        }
+
+        // Verify OTP
+        if (otpRecord.otp !== otp) {
+            otpRecord.attempts += 1;
+            await otpRecord.save();
+
+            return res.status(400).json({
+                message: `Invalid verification code. ${5 - otpRecord.attempts} attempts remaining.`
+            });
+        }
+
+        // OTP is correct - Mark as verified
+        otpRecord.verified = true;
+        await otpRecord.save();
+
+        // Update user's phone verification status
+        const user = await User.findOne({ phone: normalizedPhone });
+        if (user) {
+            user.phoneVerified = true;
+            user.phoneVerifiedAt = new Date();
+            user.verificationStatus = 'PHONE_ONLY';
+            await user.save();
+
+            // Non-blocking audit log
+            void logAudit({
+                userId: user._id,
+                userRole: user.role as any,
+                action: 'PHONE_VERIFIED',
+                resource: 'User',
+                resourceId: user._id,
+                details: { phone: normalizedPhone },
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent']
+            });
+        }
+
+        res.status(200).json({
+            message: 'Phone verified successfully!',
+            phoneVerified: true
+        });
+    } catch (error: any) {
+        console.error('[OTP] Error verifying OTP:', error);
+        res.status(500).json({ message: 'Failed to verify code' });
+    }
 };

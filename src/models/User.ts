@@ -3,11 +3,11 @@ import { Schema, model, Document, Types } from 'mongoose';
 export interface IUser extends Document {
     firstName: string;
     fatherName: string;
-    grandfatherName: string;
+    grandfatherName?: string; // Optional for clean entry
     phone: string;
     email?: string;
-    fin?: string; // Fayda ID
-    password: string;
+    fin?: string; // National ID (FIN)
+    password?: string; // Optional - can use OTP login
     profilePicture?: string;
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
     walletDebt: number;
@@ -42,21 +42,26 @@ export interface IUser extends Document {
     twoFactorSecret?: string; // Encrypted TOTP secret
     twoFactorEnabled: boolean; // Whether 2FA is active
     twoFactorBackupCodes?: string[]; // Hashed backup codes (optional)
-    // Telegram Integration
-    telegramChatId?: number; // Telegram user ID for notifications
-    telegramUsername?: string; // Telegram username
-    telegramLinkedAt?: Date; // When Telegram was linked
-    isPhoneVerified?: boolean; // Phone verification status
+    // Clean Entry & Progressive Verification
+    phoneVerified: boolean; // Phone OTP verification status
+    phoneVerifiedAt?: Date; // When phone was verified
+    finVerified: boolean; // FIN verification status
+    finVerifiedAt?: Date;
+    finDocument?: string; // S3 URL to uploaded FIN/ID photo
+    verificationStatus: 'NONE' | 'PHONE_ONLY' | 'FIN_PENDING' | 'FIN_VERIFIED';
+    trustScore: number; // 0-100, calculated based on activity
+    completedAppointments: number;
+    missedAppointments: number;
 }
 
 const UserSchema = new Schema<IUser>({
     firstName: { type: String, required: true },
     fatherName: { type: String, required: true },
-    grandfatherName: { type: String, required: true },
+    grandfatherName: { type: String, default: '' }, // Optional for clean entry
     phone: { type: String, required: true, unique: true },
     email: { type: String },
-    fin: { type: String, unique: true, sparse: true },
-    password: { type: String, required: true },
+    fin: { type: String, unique: true, sparse: true }, // National ID (FIN)
+    password: { type: String }, // Optional - can use OTP login
     profilePicture: { type: String },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
     walletDebt: { type: Number, default: 0 },
@@ -91,12 +96,17 @@ const UserSchema = new Schema<IUser>({
     twoFactorSecret: { type: String }, // Encrypted TOTP secret
     twoFactorEnabled: { type: Boolean, default: false }, // Whether 2FA is active
     twoFactorBackupCodes: [{ type: String }], // Hashed backup codes (optional)
-    // Telegram Integration
-    telegramChatId: { type: Number, unique: true, sparse: true },
-    telegramUsername: { type: String },
-    telegramLinkedAt: { type: Date },
-    isPhoneVerified: { type: Boolean, default: false }
-});
+    // Clean Entry & Progressive Verification
+    phoneVerified: { type: Boolean, default: false },
+    phoneVerifiedAt: { type: Date },
+    finVerified: { type: Boolean, default: false },
+    finVerifiedAt: { type: Date },
+    finDocument: { type: String }, // S3 URL to uploaded FIN/ID photo
+    verificationStatus: { type: String, enum: ['NONE', 'PHONE_ONLY', 'FIN_PENDING', 'FIN_VERIFIED'], default: 'NONE' },
+    trustScore: { type: Number, default: 0 },
+    completedAppointments: { type: Number, default: 0 },
+    missedAppointments: { type: Number, default: 0 }
+}, { timestamps: true });
 
 // Performance indexes for role-based queries
 UserSchema.index({ role: 1, isActive: 1 });

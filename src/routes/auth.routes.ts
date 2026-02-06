@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { register, login, registerStaff, logout } from '../controllers/auth.controller.js';
+import { register, login, registerStaff, logout, quickRegister, requestOTP, verifyOTP } from '../controllers/auth.controller.js';
 import {
     adminLogin,
     setup2FA,
@@ -29,6 +29,30 @@ router.post('/login',
 );
 
 router.post('/logout', logout);
+
+// Quick Register - Clean Entry (3 fields only)
+router.post('/quick-register',
+    validate([
+        validators.ethiopianPhone,
+        validators.string('firstName', 2, 50),
+        validators.string('fatherName', 2, 50)
+    ]),
+    quickRegister
+);
+
+// OTP Verification
+router.post('/request-otp',
+    validate([validators.ethiopianPhone]),
+    requestOTP
+);
+
+router.post('/verify-otp',
+    validate([
+        validators.ethiopianPhone,
+        body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits')
+    ]),
+    verifyOTP
+);
 
 router.post('/register/staff',
     auth,

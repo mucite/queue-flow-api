@@ -20,10 +20,8 @@ interface TurnstileResponse {
  */
 export async function verifyTurnstile(token: string, ip?: string): Promise<boolean> {
     const secretKey = process.env.TURNSTILE_SECRET_KEY;
-
     if (!secretKey) {
-        console.warn('[Turnstile] Secret key not configured - skipping verification');
-        return true; // Allow in development without breaking
+        return true;
     }
 
     if (!token) {
@@ -57,7 +55,6 @@ export async function verifyTurnstile(token: string, ip?: string): Promise<boole
         return true;
     } catch (error) {
         console.error('[Turnstile] Verification error:', error);
-        // On error, fail closed (reject) for security
         return false;
     }
 }
@@ -68,6 +65,11 @@ export async function verifyTurnstile(token: string, ip?: string): Promise<boole
  */
 export function requireTurnstile() {
     return async (req: any, res: any, next: any) => {
+        const secretKey = process.env.TURNSTILE_SECRET_KEY;
+        if (!secretKey) {
+            return next();
+        }
+
         const token = req.body?.turnstileToken;
         const ip = req.ip || req.headers['x-forwarded-for'] || req.connection.remoteAddress;
 

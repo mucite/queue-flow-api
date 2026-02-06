@@ -1,9 +1,8 @@
 import axios from 'axios';
 
-// AfroMessage API Configuration
 const AFROMESSAGE_API_URL = process.env.AFROMESSAGE_API_URL || 'https://api.afromessage.com';
 const AFROMESSAGE_API_KEY = process.env.AFROMESSAGE_API_KEY || '';
-const AFROMESSAGE_SENDER_ID = process.env.AFROMESSAGE_SENDER_ID || 'Easymaz';
+const AFROMESSAGE_SENDER_ID = process.env.AFROMESSAGE_SENDER_ID || '';
 const SMS_ENABLED = process.env.SMS_ENABLED === 'true';
 
 interface AfroMessageResponse {
@@ -58,7 +57,6 @@ export const sendSMS = async (to: string, message: string): Promise<boolean> => 
             }
         );
 
-        // Check if response is successful
         if (response.status === 200 && response.data.acknowledge === 'success') {
             console.log('[SMS] Sent successfully to', normalizedPhone);
             return true;
@@ -105,12 +103,53 @@ export const sendSmartQueueSMS = async (
 📊 ${peopleAhead > 0 ? `${peopleAhead} ${peopleAhead === 1 ? 'person' : 'people'} ahead` : 'You\'re next!'}
 ${queueSpeed}
 
-Please head over soon. Have your Fayda ID ready!`;
+Please head over soon. Have your ID ready!`;
+
+    return sendSMS(phone, message);
+};
+
+/**
+ * Generate 6-digit OTP code
+ */
+export const generateOTP = (): string => {
+    return Math.floor(100000 + Math.random() * 900000).toString();
+};
+
+/**
+ * Send OTP verification SMS
+ */
+export const sendOTP = async (phone: string, otp: string): Promise<boolean> => {
+    const message = `Your Tera verification code is: ${otp}
+
+Valid for 5 minutes. Do not share this code.`;
+
+    return sendSMS(phone, message);
+};
+
+/**
+ * Send booking confirmation SMS
+ */
+export const sendBookingConfirmation = async (
+    phone: string,
+    serviceName: string,
+    date: string,
+    queueNumber: number
+): Promise<boolean> => {
+    const message = `✅ Appointment Confirmed!
+
+📅 Service: ${serviceName}
+📆 Date: ${date}
+🎫 Queue #${queueNumber}
+
+Tera - Smart Queue Management`;
 
     return sendSMS(phone, message);
 };
 
 export default {
     sendSMS,
-    sendSmartQueueSMS
+    sendSmartQueueSMS,
+    generateOTP,
+    sendOTP,
+    sendBookingConfirmation
 };
