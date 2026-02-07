@@ -1,12 +1,12 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
 export interface ISubscriptionPayment extends Document {
-    userId: Types.ObjectId;  // Provider user ID
-    subscriptionId: Types.ObjectId;  // ProviderSubscription ID
-    serviceId?: Types.ObjectId;  // Legacy field, no longer used
-    period: string;  // e.g., "2025-01"
+    userId: Types.ObjectId;
+    subscriptionId: Types.ObjectId;
+    serviceId?: Types.ObjectId;
+    period: string;
     amount: number;
-    chapaReference: string;  // tx_ref from Chapa
+    chapaReference: string;
     status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED';
     chapaResponse?: any;
     completedAt?: Date;
@@ -18,7 +18,7 @@ export interface ISubscriptionPayment extends Document {
 const SubscriptionPaymentSchema = new Schema<ISubscriptionPayment>({
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'ProviderSubscription', required: true },
-    serviceId: { type: Schema.Types.ObjectId, ref: 'Service' },  // Legacy field, optional
+    serviceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     period: { type: String, required: true },
     amount: { type: Number, required: true },
     chapaReference: { type: String, required: true, unique: true },
@@ -32,7 +32,6 @@ const SubscriptionPaymentSchema = new Schema<ISubscriptionPayment>({
 
 SubscriptionPaymentSchema.index({ userId: 1, status: 1 });
 SubscriptionPaymentSchema.index({ subscriptionId: 1 });
-// chapaReference index created by unique: true in field definition
 SubscriptionPaymentSchema.index({ expiresAt: 1 });
 
 export default model<ISubscriptionPayment>('SubscriptionPayment', SubscriptionPaymentSchema);

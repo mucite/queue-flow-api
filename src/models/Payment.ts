@@ -52,9 +52,7 @@ const PaymentSchema = new Schema<IPayment>({
 
 // Performance indexes
 PaymentSchema.index({ userId: 1, status: 1 });
-// chapaReference index created by unique: true in field definition
 PaymentSchema.index({ status: 1, createdAt: 1 });
-// Index for finding active reservations
 PaymentSchema.index({ 'appointmentData.serviceId': 1, status: 1, reservedUntil: 1 });
 // Compound index for capacity check queries (critical for booking flow)
 PaymentSchema.index({

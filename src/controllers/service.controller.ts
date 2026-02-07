@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
+import { QueryOptimizer, projections } from '../utils/queryOptimizer.js';
 
 export const getServices = async (req: Request, res: Response) => {
     try {
@@ -44,14 +45,11 @@ export const getServices = async (req: Request, res: Response) => {
             query.woreda = woreda;
         }
 
-        // Add search functionality (optimized with text search)
         let textSearchUsed = false;
         if (searchQuery) {
-            // Check if search query looks like a phone number (for exact match)
             const isPhoneSearch = /^\d+$/.test(searchQuery);
 
             if (isPhoneSearch) {
-                // For phone numbers, use exact match and find provider directly
                 const matchingProviders = await User.find({
                     role: 'PROVIDER',
                     phone: new RegExp(searchQuery)
@@ -65,8 +63,6 @@ export const getServices = async (req: Request, res: Response) => {
                     };
                 }
             } else {
-                // For text search, use MongoDB text index for better performance
-                // Search providers using text index
                 const matchingProviders = await User.find(
                     {
                         role: 'PROVIDER',
@@ -75,22 +71,19 @@ export const getServices = async (req: Request, res: Response) => {
                     { score: { $meta: 'textScore' } }
                 )
                 .select('_id')
-                .limit(100) // Limit to prevent memory issues
+                .limit(100)
                 .lean();
 
                 const providerIds = matchingProviders.map(p => p._id);
 
-                // Use text search for services with branch fallback
                 const searchConditions: any[] = [
                     { $text: { $search: searchQuery } }
                 ];
 
-                // Add branch regex search (not in text index)
                 if (searchQuery.length > 2) {
                     searchConditions.push({ branch: new RegExp(searchQuery, 'i') });
                 }
 
-                // Add provider ID search if we found matching providers
                 if (providerIds.length > 0) {
                     searchConditions.push({ providerUserId: { $in: providerIds } });
                 }
@@ -143,7 +136,6 @@ export const getServices = async (req: Request, res: Response) => {
             });
         }
 
-        // Build cache key based on query parameters
         const cacheKey = `services:list:${JSON.stringify({
             page,
             limit,
@@ -156,7 +148,6 @@ export const getServices = async (req: Request, res: Response) => {
             searchQuery
         })}`;
 
-        // Try cache first (only for non-search or common queries)
         const shouldCache = !groupByCategory && !textSearchUsed;
         if (shouldCache) {
             const cached = await cacheService.getServiceList(cacheKey);
@@ -165,20 +156,19 @@ export const getServices = async (req: Request, res: Response) => {
             }
         }
 
-        // Build query with optional text search scoring
         const projection = textSearchUsed ? { score: { $meta: 'textScore' } } : {};
         const sortOptions: any = textSearchUsed
-            ? { score: { $meta: 'textScore' }, priority: 1 } // Sort by relevance first when searching
-            : { priority: 1, createdAt: -1 }; // Default sort
+            ? { score: { $meta: 'textScore' }, priority: 1 }
+            : { priority: 1, createdAt: -1 };
 
         const [services, total] = await Promise.all([
             Service.find(query, projection)
                 .skip(skip)
                 .limit(limit)
-                .populate('providerUserId', 'firstName fatherName businessName phone')
+                .populate('providerUserId', projections.user.profile)
                 .sort(sortOptions)
                 .lean(),
-            Service.countDocuments(query)
+            QueryOptimizer.fastCount(Service, query)
         ]);
 
         const result = { items: services, total, page, limit };
