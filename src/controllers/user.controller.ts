@@ -66,7 +66,7 @@ export const assignProvider = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Service assignment is required' });
         }
 
-        const services = await Service.find({ _id: { $in: requestedServiceIds }, deletedAt: null });
+        const services = await Service.find({ _id: { $in: requestedServiceIds }, deletedAt: null }).lean();
         if (services.length !== requestedServiceIds.length) {
             return res.status(404).json({ message: 'Service not found' });
         }
@@ -351,7 +351,7 @@ export const activateUser = async (req: AuthRequest, res: Response) => {
 export const deleteUser = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
-        const user = await User.findById(id).select('role');
+        const user = await User.findById(id).select('role').lean();
         if (!user) return res.status(404).json({ message: 'User not found' });
         if (user.role === 'ADMIN') {
             return res.status(400).json({ message: 'Cannot delete admin account' });
@@ -371,7 +371,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
                     serviceId: { $in: serviceIds },
                     appointmentDate: { $gte: today },
                     status: { $in: ['WAITING', 'SERVING'] }
-                }).populate('userId', 'walletDebt');
+                }).populate('userId', 'walletDebt').lean();
 
                 // Step 3: Freeze all services (prevent new bookings)
                 await Service.updateMany(
@@ -603,7 +603,8 @@ export const listSecurityEvents = async (req: AuthRequest, res: Response) => {
         const events = await SecurityEvent.find({})
             .sort({ createdAt: -1 })
             .limit(limit)
-            .populate('userId', 'firstName fatherName phone role');
+            .populate('userId', 'firstName fatherName phone role')
+            .lean();
         res.json(events);
     } catch (error: any) {
         res.status(500).json({ message: error.message });

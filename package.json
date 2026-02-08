@@ -38,7 +38,9 @@
     "mongoose": "^9.1.5",
     "node-cron": "^3.0.3",
     "qrcode": "^1.5.4",
-    "speakeasy": "^2.0.0"
+    "queue-validation-shared": "file:../queue-validation-shared",
+    "speakeasy": "^2.0.0",
+    "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

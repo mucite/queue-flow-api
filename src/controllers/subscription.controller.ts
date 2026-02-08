@@ -67,8 +67,10 @@ export const getMySubscription = async (req: Request, res: Response) => {
             return res.status(401).json({ message: 'Unauthorized' });
         }
 
-        const subscription = await getProviderSubscription(providerId);
-        const usageStats = await getProviderUsageStats(providerId);
+        const [subscription, usageStats] = await Promise.all([
+            getProviderSubscription(providerId),
+            getProviderUsageStats(providerId)
+        ]);
 
         res.json({
             subscription,

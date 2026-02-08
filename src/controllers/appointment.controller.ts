@@ -4,6 +4,7 @@ import Service from '../models/Service.js';
 import User from '../models/User.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import Payment from '../models/Payment.js';
+import mongoose from 'mongoose';
 import {
     DEFAULT_PAGE_LIMIT,
     LAST_MINUTE_CANCEL_FEE,
@@ -82,7 +83,7 @@ const getServiceSlotWindow = (service: any) => {
 };
 
 const loadProviderScope = async (userId: string) => {
-    const user = await User.findById(userId).select('assignedServiceId assignedServiceIds');
+    const user = await User.findById(userId).select('assignedServiceId assignedServiceIds').lean();
     if (!user) {
         return null;
     }
@@ -185,12 +186,12 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         serviceId,
         appointmentDate: { $gte: nowIso },
         status: { $in: UNCOMPLETED_STATUSES }
-    });
+    }).lean();
     if (existingUserBooking) {
         return res.status(400).json({ message: 'You already have an upcoming appointment for this service. Please cancel it first.' });
     }
 
-    const service = await Service.findById(serviceId);
+    const service = await Service.findById(serviceId).lean();
     const serviceValidation = validateServiceAvailability(service, 'message');
     if (!serviceValidation.valid) {
         return res.status(serviceValidation.errorResponse!.status)
@@ -211,7 +212,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         userId: req.user.id,
         appointmentDate: { $gte: startOfDay, $lt: endOfDay },
         status: { $in: UNCOMPLETED_STATUSES }
-    });
+    }).lean();
 
     const requestedEnd = new Date(requestedStart.getTime() + requestedSlotInterval * 60 * 1000);
     const overlapping = existingUserAppointments.some(existingAppointment => {
@@ -273,7 +274,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         if (req.user.role === 'CUSTOMER') {
             query.userId = req.user.id;
         } else if (req.user.role === 'PROVIDER') {
-            const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
+            const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id').lean();
             const serviceIds = services.map(s => s._id);
             if (serviceIds.length === 0) {
                 return res.json({ items: [], total: 0, page: 1, limit: normalizedLimit });
@@ -301,15 +302,80 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
 
         const normalizedPage = Math.max(1, Number(page) || 1);
 
+        // Convert string IDs to ObjectIds for aggregation
+        const aggregationQuery = { ...query };
+        if (aggregationQuery.serviceId && typeof aggregationQuery.serviceId === 'string') {
+            aggregationQuery.serviceId = new mongoose.Types.ObjectId(aggregationQuery.serviceId);
+        }
+        if (aggregationQuery.serviceId?.$in) {
+            aggregationQuery.serviceId.$in = aggregationQuery.serviceId.$in.map((id: any) =>
+                typeof id === 'string' ? new mongoose.Types.ObjectId(id) : id
+            );
+        }
+        if (aggregationQuery.userId && typeof aggregationQuery.userId === 'string') {
+            aggregationQuery.userId = new mongoose.Types.ObjectId(aggregationQuery.userId);
+        }
+
         if (page || limit) {
             const [items, total] = await Promise.all([
-                Appointment.find(query)
-                    .sort({ appointmentDate: -1 })
-                    .skip((normalizedPage - 1) * normalizedLimit)
-                    .limit(normalizedLimit)
-                    .populate('serviceId', 'name providerName subCity woreda bookingFee slotInterval category')
-                    .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
-                    .lean(),
+                Appointment.aggregate([
+                    { $match: aggregationQuery },
+                    { $sort: { appointmentDate: -1 } },
+                    { $skip: (normalizedPage - 1) * normalizedLimit },
+                    { $limit: normalizedLimit },
+                    {
+                        $lookup: {
+                            from: 'services',
+                            localField: 'serviceId',
+                            foreignField: '_id',
+                            as: 'serviceData'
+                        }
+                    },
+                    {
+                        $lookup: {
+                            from: 'users',
+                            localField: 'userId',
+                            foreignField: '_id',
+                            as: 'userData'
+                        }
+                    },
+                    {
+                        $addFields: {
+                            serviceId: {
+                                $cond: {
+                                    if: { $gt: [{ $size: '$serviceData' }, 0] },
+                                    then: {
+                                        _id: { $arrayElemAt: ['$serviceData._id', 0] },
+                                        name: { $arrayElemAt: ['$serviceData.name', 0] },
+                                        providerName: { $arrayElemAt: ['$serviceData.providerName', 0] },
+                                        subCity: { $arrayElemAt: ['$serviceData.subCity', 0] },
+                                        woreda: { $arrayElemAt: ['$serviceData.woreda', 0] },
+                                        bookingFee: { $arrayElemAt: ['$serviceData.bookingFee', 0] },
+                                        slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
+                                        category: { $arrayElemAt: ['$serviceData.category', 0] }
+                                    },
+                                    else: null
+                                }
+                            },
+                            userId: {
+                                $cond: {
+                                    if: { $gt: [{ $size: '$userData' }, 0] },
+                                    then: {
+                                        _id: { $arrayElemAt: ['$userData._id', 0] },
+                                        firstName: { $arrayElemAt: ['$userData.firstName', 0] },
+                                        fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
+                                        grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
+                                        phone: { $arrayElemAt: ['$userData.phone', 0] },
+                                        fin: { $arrayElemAt: ['$userData.fin', 0] },
+                                        profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
+                                    },
+                                    else: null
+                                }
+                            }
+                        }
+                    },
+                    { $project: { serviceData: 0, userData: 0 } }
+                ]),
                 Appointment.countDocuments(query)
             ]);
             return res.json({
@@ -320,11 +386,62 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        const list = await Appointment.find(query)
-            .sort({ appointmentDate: -1 })
-            .populate('serviceId', 'name providerName subCity woreda bookingFee slotInterval category')
-            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
-            .lean();
+        const list = await Appointment.aggregate([
+            { $match: aggregationQuery },
+            { $sort: { appointmentDate: -1 } },
+            {
+                $lookup: {
+                    from: 'services',
+                    localField: 'serviceId',
+                    foreignField: '_id',
+                    as: 'serviceData'
+                }
+            },
+            {
+                $lookup: {
+                    from: 'users',
+                    localField: 'userId',
+                    foreignField: '_id',
+                    as: 'userData'
+                }
+            },
+            {
+                $addFields: {
+                    serviceId: {
+                        $cond: {
+                            if: { $gt: [{ $size: '$serviceData' }, 0] },
+                            then: {
+                                _id: { $arrayElemAt: ['$serviceData._id', 0] },
+                                name: { $arrayElemAt: ['$serviceData.name', 0] },
+                                providerName: { $arrayElemAt: ['$serviceData.providerName', 0] },
+                                subCity: { $arrayElemAt: ['$serviceData.subCity', 0] },
+                                woreda: { $arrayElemAt: ['$serviceData.woreda', 0] },
+                                bookingFee: { $arrayElemAt: ['$serviceData.bookingFee', 0] },
+                                slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
+                                category: { $arrayElemAt: ['$serviceData.category', 0] }
+                            },
+                            else: null
+                        }
+                    },
+                    userId: {
+                        $cond: {
+                            if: { $gt: [{ $size: '$userData' }, 0] },
+                            then: {
+                                _id: { $arrayElemAt: ['$userData._id', 0] },
+                                firstName: { $arrayElemAt: ['$userData.firstName', 0] },
+                                fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
+                                grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
+                                phone: { $arrayElemAt: ['$userData.phone', 0] },
+                                fin: { $arrayElemAt: ['$userData.fin', 0] },
+                                profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
+                            },
+                            else: null
+                        }
+                    }
+                }
+            },
+            { $project: { serviceData: 0, userData: 0 } }
+        ]);
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -522,7 +639,7 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
         const appointmentId = validation.appointmentId!;
 
         // Get staff desk number
-        const staff = await User.findById(req.user.id).select('assignedDeskNumber');
+        const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
 
         // Use service layer for business logic
         const updated = await queueService.serveAppointment(
@@ -532,7 +649,7 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
          );
 
         // Invalidate provider caches after status change
-        const service = await Service.findById(updated.serviceId).select('providerUserId');
+        const service = await Service.findById(updated.serviceId).select('providerUserId').lean();
         if (service) {
             await invalidateProviderCaches(String(service.providerUserId));
         }
@@ -581,7 +698,7 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
         }
         const appointmentId = validation.appointmentId!;
         const updated = await queueService.completeAppointment(appointmentId);
-        const service = await Service.findById(updated.serviceId).select('providerUserId');
+        const service = await Service.findById(updated.serviceId).select('providerUserId').lean();
         if (service) {
             await invalidateProviderCaches(String(service.providerUserId));
         }
@@ -614,7 +731,7 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
         const updated = await queueService.missAppointment(appointmentId);
 
         // Invalidate provider caches after miss
-        const service = await Service.findById(updated.serviceId).select('providerUserId');
+        const service = await Service.findById(updated.serviceId).select('providerUserId').lean();
         if (service) {
             await invalidateProviderCaches(String(service.providerUserId));
         }
@@ -665,7 +782,7 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     await appointment.save();
 
     // Invalidate provider caches after release
-    const service = await Service.findById(appointment.serviceId).select('providerUserId');
+    const service = await Service.findById(appointment.serviceId).select('providerUserId').lean();
     if (service) {
         await invalidateProviderCaches(String(service.providerUserId));
     }
@@ -982,7 +1099,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             return res.status(403).json({ error: 'Only staff can use this endpoint' });
         }
 
-        const service = await Service.findById(serviceId);
+        const service = await Service.findById(serviceId).lean();
         const serviceValidation = validateServiceAvailability(service, 'error');
         if (!serviceValidation.valid) {
             return res.status(serviceValidation.errorResponse!.status)
@@ -1110,7 +1227,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             userId: citizen._id,
             serviceId: validService._id,
             status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
-        });
+        }).lean();
 
         if (existingServiceAppointment) {
             const ethiopianDate = formatEthiopianDateForSMS(existingServiceAppointment.appointmentDate);
@@ -1138,7 +1255,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             userId: citizen._id,
             appointmentDate: { $gte: startOfDay, $lt: endOfDay },
             status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
-        });
+        }).lean();
 
         if (existingAppointment) {
             return res.status(400).json({

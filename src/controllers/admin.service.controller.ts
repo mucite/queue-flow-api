@@ -186,8 +186,10 @@ export const getRolloutStatus = async (req: AuthRequest, res: Response) => {
             }
         });
 
-        const totalActive = await Service.countDocuments({ isActive: true, status: 'ACTIVE', deletedAt: null });
-        const totalPending = await Service.countDocuments({ isActive: false, status: 'PENDING', deletedAt: null });
+        const [totalActive, totalPending] = await Promise.all([
+            Service.countDocuments({ isActive: true, status: 'ACTIVE', deletedAt: null }),
+            Service.countDocuments({ isActive: false, status: 'PENDING', deletedAt: null })
+        ]);
 
         res.json({
             summary: {

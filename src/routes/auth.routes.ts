@@ -12,19 +12,21 @@ import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { createLoginLimiter } from '../middleware/rateLimit.js';
 import { validate, userValidators, validators } from '../middleware/validation.js';
+import { validateZod } from '../middleware/zodValidation.js';
+import { userRegistrationSchema, userLoginSchema } from 'queue-validation-shared';
 import { body } from 'express-validator';
 
 const router = Router();
 
-// Standard authentication routes with validation
+// Standard authentication routes with Zod validation (shared with frontend)
 router.post('/register',
-    validate(userValidators.register),
+    validateZod(userRegistrationSchema),
     register
 );
 
 router.post('/login',
     createLoginLimiter(),
-    validate(userValidators.login),
+    validateZod(userLoginSchema),
     login
 );
 

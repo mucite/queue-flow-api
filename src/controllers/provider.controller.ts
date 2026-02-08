@@ -138,7 +138,7 @@ const validateDeskNumber = (deskNumber: number, maxDeskCount: number): { valid: 
 
 // Common operations
 const getProviderServiceIds = async (providerId: string): Promise<any[]> => {
-    const services = await Service.find({ providerUserId: providerId, deletedAt: null }).select('_id');
+    const services = await Service.find({ providerUserId: providerId, deletedAt: null }).select('_id').lean();
     return services.map(s => s._id);
 };
 
@@ -224,7 +224,7 @@ export const registerProvider = async (req: Request, res: Response) => {
         }
 
         // Check existing user
-        const existingUser = await User.findOne({ $or: [{ phone: normalizedPhone }, { licenseNumber }] });
+        const existingUser = await User.findOne({ $or: [{ phone: normalizedPhone }, { licenseNumber }] }).lean();
         if (existingUser) {
             if (existingUser.role === 'PROVIDER') {
                 if (!existingUser.isActive) {
@@ -336,7 +336,7 @@ export const registerProvider = async (req: Request, res: Response) => {
 
 export const getMyServices = async (req: AuthRequest, res: Response) => {
     try {
-        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null });
+        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).lean();
         const needsSlug = services.filter(service => !service.publicSlug);
 
         if (needsSlug.length > 0) {
@@ -367,7 +367,7 @@ export const getMyServices = async (req: AuthRequest, res: Response) => {
 
 export const getMyProfile = async (req: AuthRequest, res: Response) => {
     try {
-        const provider = await User.findById(req.user.id).select(PROVIDER_PROFILE_FIELDS);
+        const provider = await User.findById(req.user.id).select(PROVIDER_PROFILE_FIELDS).lean();
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
         }
@@ -432,7 +432,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             address, availableDays, startTime, endTime, breakPeriods
         } = req.body;
 
-        const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda');
+        const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda').lean();
         if (!provider) {
             return res.status(404).json({ message: 'Provider not found' });
         }
@@ -713,7 +713,7 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
 
 export const deleteProviderAccount = async (req: AuthRequest, res: Response) => {
     try {
-        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
+        const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id').lean();
 
         if (services.length > 0) {
             const pending = await ProviderSubscription.countDocuments({
@@ -751,7 +751,8 @@ export const getMyStaff = async (req: AuthRequest, res: Response) => {
         })
             .populate('assignedServiceId', 'name subCity woreda')
             .populate('assignedServiceIds', 'name subCity woreda')
-            .select(STAFF_SELECT_FIELDS);
+            .select(STAFF_SELECT_FIELDS)
+            .lean();
         res.json(staff);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -782,13 +783,13 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
             _id: { $in: requestedServiceIds },
             providerUserId: req.user.id,
             deletedAt: null
-        });
+        }).lean();
 
         if (services.length !== requestedServiceIds.length) {
             return res.status(404).json({ message: 'Service not found' });
         }
 
-        const existingUser = await User.findOne({ phone });
+        const existingUser = await User.findOne({ phone }).lean();
         if (existingUser) {
             return res.status(400).json({ message: 'Phone already registered' });
         }
