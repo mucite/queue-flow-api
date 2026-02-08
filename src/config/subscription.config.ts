@@ -6,9 +6,9 @@
 export type SubscriptionTier = 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';
 
 export interface TierPricing {
-    monthly: number;  // For ENTERPRISE, use 0 (contact sales for actual price)
+    monthly: number;
     currency: 'ETB';
-    displayAsCustom?: boolean;  // Display as "Custom" in UI
+    displayAsCustom?: boolean;
 }
 
 export interface TierLimits {
@@ -96,7 +96,6 @@ export const SUBSCRIPTION_CONFIG: Record<SubscriptionTier, TierConfig> = {
             advancedAnalytics: true,
             analytics: true,
             emailSupport: true
-            // Plus: Dedicated account manager, custom integrations, SLA, 24/7 support
         },
         isActive: true
     }

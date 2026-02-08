@@ -1,22 +1,16 @@
-import { Request, Response } from 'express';
+import {Request, Response} from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
 import Service from '../models/Service.js';
-import { logSecurityEvent } from '../utils/security.js';
-import { logAudit, getClientIp } from '../utils/audit.js';
-import {
-    normalizeEthiopianPhone,
-    buildPhoneCandidates,
-    buildFlexibleRegex
-} from '../utils/phoneUtils.js';
-import { generateOTP, sendOTP } from '../services/sms.service.js';
+import {logSecurityEvent} from '../utils/security.js';
+import {getClientIp, logAudit} from '../utils/audit.js';
+import {buildFlexibleRegex, buildPhoneCandidates, normalizeEthiopianPhone} from '../utils/phoneUtils.js';
+import {generateOTP, sendOTP} from '../services/sms.service.js';
 
-// Cache JWT_SECRET at module level to avoid repeated env lookups
 const JWT_SECRET = process.env.JWT_SECRET!;
 
-// Quick Register - Clean Entry (3 fields only)
 export const quickRegister = async (req: Request, res: Response) => {
     try {
         const { phone, firstName, fatherName } = req.body;
@@ -693,19 +687,14 @@ export const upgradeToOnline = async (req: Request, res: Response) => {
             });
         }
 
-        // Hash password
-        const hashedPassword = await bcrypt.hash(password, 12);
-
         // Upgrade user to online
-        user.password = hashedPassword;
+        user.password = await bcrypt.hash(password, 12);
         user.isAssistedUser = false;
         user.phoneVerified = true;
         user.phoneVerifiedAt = new Date();
         await user.save();
 
         console.log(`[Upgrade] User ${normalizedPhone} upgraded from assisted to online`);
-
-        // Generate JWT token for immediate login
         const token = jwt.sign(
             { id: user._id.toString(), role: user.role },
             process.env.JWT_SECRET || 'default-secret-key',

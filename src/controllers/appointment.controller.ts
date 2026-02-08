@@ -18,7 +18,6 @@ import {queueService} from '../services/queue.service.js';
 import {FinancialService} from '../services/financial.service.js';
 import {invalidateProviderCaches} from '../utils/providerQueries.js';
 import {cacheService} from '../services/cache.service.js';
-import {sendSMS} from '../services/sms.service.js';
 import {normalizeEthiopianPhone} from '../utils/phoneUtils.js';
 import {formatEthiopianDateForSMS, formatEthiopianTimeForSMS} from '../utils/ethiopianDate.js';
 
@@ -581,17 +580,12 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
                 .json(validation.errorResponse!.json);
         }
         const appointmentId = validation.appointmentId!;
-
-        // Use the service layer for business logic
         const updated = await queueService.completeAppointment(appointmentId);
-
-        // Invalidate provider caches after completion
         const service = await Service.findById(updated.serviceId).select('providerUserId');
         if (service) {
             await invalidateProviderCaches(String(service.providerUserId));
         }
 
-        // Log audit trail
         await logAuditAction(
             req,
             req.user.id,
@@ -889,7 +883,6 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     appointment.cancelledAt = new Date();
     await appointment.save();
 
-    // Invalidate capacity and availability caches immediately
     const dateString = typeof appointment.appointmentDate === 'string'
         ? appointment.appointmentDate.split('T')[0]
         : (appointment.appointmentDate as Date).toISOString().split('T')[0];
@@ -898,7 +891,6 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString)
     ]);
 
-    // Invalidate provider caches after cancellation
     const service = await Service.findById(appointment.serviceId).select('providerUserId');
     if (service) {
         await invalidateProviderCaches(String(service.providerUserId));
@@ -971,17 +963,13 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             forceBook
         } = req.body;
 
-        // Convert appointmentDate to string to ensure consistency
         const appointmentDate = String(rawAppointmentDate || '');
-
-        // Validation
         if (!citizenPhone || !serviceId || !appointmentDate || !appointmentTime) {
             return res.status(400).json({
                 error: 'Missing required fields: citizenPhone, serviceId, appointmentDate, appointmentTime'
             });
         }
 
-        // Normalize and validate phone number
         const normalizedPhone = normalizeEthiopianPhone(citizenPhone);
         if (!/^0[97]\d{8}$/.test(normalizedPhone)) {
             return res.status(400).json({
@@ -990,12 +978,10 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        // Verify staff user
         if (!req.user || !['STAFF', 'ADMIN', 'PROVIDER'].includes(req.user.role)) {
             return res.status(403).json({ error: 'Only staff can use this endpoint' });
         }
 
-        // Validate service
         const service = await Service.findById(serviceId);
         const serviceValidation = validateServiceAvailability(service, 'error');
         if (!serviceValidation.valid) {
@@ -1003,17 +989,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 .json(serviceValidation.errorResponse!.json);
         }
 
-        // Service is guaranteed to be valid here
         const validService = service!;
-
-        // Parse and validate date/time
-        console.log('[Staff-Assisted] Received appointmentDate:', appointmentDate, 'type:', typeof appointmentDate);
-        console.log('[Staff-Assisted] Received appointmentTime:', appointmentTime, 'type:', typeof appointmentTime);
-
-        // Parse the date - handle various formats
         let parsedDate: Date;
         try {
-            // Try to create a Date object from the input
             parsedDate = new Date(appointmentDate);
             if (isNaN(parsedDate.getTime())) {
                 throw new Error('Invalid date');
@@ -1026,21 +1004,13 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        // Extract YYYY-MM-DD format from the parsed date
         const year = parsedDate.getFullYear();
         const month = String(parsedDate.getMonth() + 1).padStart(2, '0');
         const day = String(parsedDate.getDate()).padStart(2, '0');
         const dateOnly = `${year}-${month}-${day}`;
 
-        // Build ISO datetime string for the appointment
-        // appointmentTime is in 24-hour Ethiopian local time (UTC+3)
-        // Create date in Ethiopian timezone (UTC+3) which will be converted to UTC for storage
         const ethiopianDateTimeString = `${dateOnly}T${appointmentTime}:00.000+03:00`;
         const appointmentDateTime = new Date(ethiopianDateTimeString);
-
-        console.log('[Staff-Assisted] Appointment time (Ethiopian):', ethiopianDateTimeString);
-        console.log('[Staff-Assisted] Stored as UTC:', appointmentDateTime.toISOString());
-
         if (isNaN(appointmentDateTime.getTime())) {
             return res.status(400).json({
                 error: 'Invalid time format',
@@ -1071,9 +1041,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 });
                 console.log(`[Staff-Assisted] Created new ASSISTED user for phone ${normalizedPhone}`);
             } catch (createError: any) {
-                // Handle duplicate phone error (E11000)
                 if (createError.code === 11000 || createError.message?.includes('duplicate key')) {
-                    // Phone already exists - fetch to check role
                     const existingUser = await User.findOne({ phone: normalizedPhone });
                     if (!existingUser) {
                         return res.status(500).json({
@@ -1082,7 +1050,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                         });
                     }
 
-                    // Check if phone is registered as staff/admin/provider
                     if (existingUser.role !== 'CUSTOMER') {
                         return res.status(400).json({
                             error: 'Phone number already registered',
@@ -1091,18 +1058,13 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                         });
                     }
 
-                    // It's a customer, use the existing user
                     citizen = existingUser;
-                    isNewUser = false;
-                    isOnlineUser = citizen.password !== undefined && citizen.password !== null;
                     console.log(`[Staff-Assisted] Phone ${normalizedPhone} already exists as CUSTOMER, using existing user`);
                 } else {
-                    // Other database error, rethrow
                     throw createError;
                 }
             }
         } else {
-            // User exists - verify it's a customer
             if (citizen.role !== 'CUSTOMER') {
                 return res.status(400).json({
                     error: 'Phone number already registered',
@@ -1144,7 +1106,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             console.log(`[Staff-Assisted] Force booking despite ${recentNoShows} no-shows for ${normalizedPhone} (staff override)`);
         }
 
-        // Check if citizen already has an active appointment for this service (any date)
         const existingServiceAppointment = await Appointment.findOne({
             userId: citizen._id,
             serviceId: validService._id,
@@ -1152,7 +1113,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         });
 
         if (existingServiceAppointment) {
-            // formatEthiopianDateForSMS handles UTC to Ethiopian timezone conversion
             const ethiopianDate = formatEthiopianDateForSMS(existingServiceAppointment.appointmentDate);
             const ethiopianTime = existingServiceAppointment.appointmentTime
                 ? formatEthiopianTimeForSMS(existingServiceAppointment.appointmentTime)
