@@ -10,6 +10,8 @@ import SecurityEvent from '../models/SecurityEvent.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 import { sendSMS } from '../services/sms.service.js';
+import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
+import { cacheService } from '../services/cache.service.js';
 
 interface AuthRequest extends ExpressRequest {
     user?: any;
@@ -87,6 +89,9 @@ export const assignProvider = async (req: Request, res: Response) => {
 
         if (!user) return res.status(404).json({ message: 'User not found' });
 
+        // Invalidate staff service cache (for /today endpoint performance)
+        await cacheService.del(`staff:services:${id}`);
+
         res.json(user);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -143,8 +148,8 @@ export const approveProviderService = async (req: Request, res: Response) => {
 
         if (subscription) {
             // Subscription exists from registration
-            if (subscription.tier === 'FREE') {
-                // Activate the FREE tier immediately
+            if (subscription.tier === 'STARTER') {
+                // Activate the STARTER tier immediately with 30-day trial
                 subscription.status = 'ACTIVE';
                 subscription.paidAt = now;
                 const expiresAt = new Date(now);
@@ -154,11 +159,17 @@ export const approveProviderService = async (req: Request, res: Response) => {
 
                 // Send SMS: Approved - you can login
                 if (provider) {
-                    await sendSMS(provider.phone, `✅ Approved! Your FREE account is active. Login at teraye.com`);
+                    await sendSMS(provider.phone, `✅ Approved! Your STARTER account is active. Login at teraye.com`);
+                }
+            } else if (subscription.tier === 'ENTERPRISE') {
+                // ENTERPRISE - keep PENDING, admin needs to set custom pricing via /subscriptions/admin/change-tier
+                // Provider can login but subscription shows PENDING until admin sets pricing
+                if (provider) {
+                    await sendSMS(provider.phone, `✅ Approved! Our team will contact you to finalize ENTERPRISE pricing. Login at teraye.com`);
                 }
             } else {
-                // STANDARD or PRO - keep subscription PENDING, but allow login
-                // Provider will see payment requirement in dashboard
+                // PROFESSIONAL - keep subscription PENDING, but allow login
+                // Provider will see payment requirement in dashboard and can pay via Chapa
                 if (provider) {
                     await sendSMS(provider.phone, `✅ Approved! Login at teraye.com to activate your ${subscription.tier} plan`);
                 }
@@ -184,7 +195,7 @@ export const approveProviderService = async (req: Request, res: Response) => {
                     await ProviderSubscription.create({
                         providerId: service.providerUserId,
                         period,
-                        tier: 'FREE',
+                        tier: 'STARTER',
                         amount: 0,
                         status: 'ACTIVE',
                         paidAt: new Date()
@@ -193,7 +204,7 @@ export const approveProviderService = async (req: Request, res: Response) => {
                     await ProviderSubscription.create({
                         providerId: service.providerUserId,
                         period,
-                        tier: 'FREE',
+                        tier: 'STARTER',
                         amount: PROVIDER_SUBSCRIPTION_FLAT,
                         status: 'PENDING'
                     });
@@ -476,6 +487,9 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
                     refundedAppointments: refundSummary.length
                 });
 
+                // Invalidate provider service cache
+                await cacheService.del(`provider:services:${id}`);
+
                 res.json({
                     success: true,
                     message: 'Provider deleted, services frozen, and customers refunded',
@@ -485,10 +499,25 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             } else {
                 // No services - hard delete provider
                 await User.findByIdAndDelete(id);
+
+                // Invalidate provider service cache
+                await cacheService.del(`provider:services:${id}`);
+
                 res.json({ success: true, message: 'Provider deleted (no services found)' });
             }
+        } else if (user.role === 'STAFF') {
+            // For staff: soft delete and invalidate cache
+            await User.findByIdAndUpdate(
+                id,
+                { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
+            );
+
+            // Invalidate staff service cache
+            await cacheService.del(`staff:services:${id}`);
+
+            res.json({ success: true });
         } else {
-            // For non-providers: soft delete
+            // For non-providers/non-staff: soft delete
             await User.findByIdAndUpdate(
                 id,
                 { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
@@ -576,6 +605,37 @@ export const listSecurityEvents = async (req: AuthRequest, res: Response) => {
             .limit(limit)
             .populate('userId', 'firstName fatherName phone role');
         res.json(events);
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const checkPhoneExists = async (req: Request, res: Response) => {
+    try {
+        const { phone } = req.query;
+
+        if (!phone || typeof phone !== 'string') {
+            return res.status(400).json({ message: 'Phone number is required' });
+        }
+
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+        const user = await User.findOne({
+            phone: normalizedPhone,
+            role: 'CUSTOMER'
+        }).select('firstName fatherName isAssistedUser password');
+
+        if (user) {
+            return res.json({
+                exists: true,
+                user: {
+                    firstName: user.firstName,
+                    fatherName: user.fatherName,
+                    isOnlineUser: !!user.password
+                }
+            });
+        }
+
+        return res.json({ exists: false });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

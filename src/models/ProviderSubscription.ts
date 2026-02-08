@@ -3,15 +3,16 @@ import { Schema, model, Document, Types } from 'mongoose';
 export interface IProviderSubscription extends Document {
     providerId: Types.ObjectId;  // Changed from serviceId to providerId
     period: string;              // Current billing period (YYYY-MM)
-    tier: 'FREE' | 'STANDARD' | 'PRO';  // Subscription tier
-    amount: number;              // 0 for FREE, 1000 for STANDARD, 2000 for PRO
+    tier: 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';  // Subscription tier (updated from FREE/STANDARD/PRO)
+    amount: number;              // Current price: 1500 for STARTER, 2500 for PROFESSIONAL, custom for ENTERPRISE
+    paidAmount?: number;         // Amount actually paid for this period (locked after payment, protects from price changes)
     status: 'ACTIVE' | 'PENDING' | 'CANCELLED' | 'EXPIRED';
     paymentId?: Types.ObjectId;  // Links to SubscriptionPayment record
     txId?: string;               // Chapa transaction reference
     paidAt?: Date;               // When payment was completed
     expiresAt?: Date;            // When subscription expires (for paid tiers)
     autoRenew: boolean;          // Whether to auto-generate next month invoice
-    scheduledDowngradeTo?: 'FREE' | 'STANDARD' | 'PRO';  // Tier to downgrade to when current period ends
+    scheduledDowngradeTo?: 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';  // Tier to downgrade to when current period ends
     createdAt: Date;
     updatedAt: Date;
 }
@@ -19,15 +20,16 @@ export interface IProviderSubscription extends Document {
 const ProviderSubscriptionSchema = new Schema<IProviderSubscription>({
     providerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     period: { type: String, required: true },
-    tier: { type: String, enum: ['FREE', 'STANDARD', 'PRO'], default: 'FREE' },
-    amount: { type: Number, required: true, default: 0 },
+    tier: { type: String, enum: ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'], default: 'STARTER' },
+    amount: { type: Number, required: true, default: 1500 },
+    paidAmount: { type: Number },  // Amount actually paid for this period (locked after payment)
     status: { type: String, enum: ['ACTIVE', 'PENDING', 'CANCELLED', 'EXPIRED'], default: 'ACTIVE' },
     paymentId: { type: Schema.Types.ObjectId, ref: 'SubscriptionPayment' },
     txId: { type: String },
     paidAt: { type: Date },
     expiresAt: { type: Date },
-    autoRenew: { type: Boolean, default: true },
-    scheduledDowngradeTo: { type: String, enum: ['FREE', 'STANDARD', 'PRO'] },
+    autoRenew: { type: Boolean, default: false }, // Chapa requires manual payment per transaction
+    scheduledDowngradeTo: { type: String, enum: ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'] },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now }
 });
@@ -45,15 +47,11 @@ ProviderSubscriptionSchema.pre('save', function() {
 
 // Helper methods
 ProviderSubscriptionSchema.methods.isActive = function(): boolean {
-    if (this.tier === 'FREE') return this.status === 'ACTIVE';
-    if (this.tier === 'STANDARD' || this.tier === 'PRO') {
-        return this.status === 'ACTIVE' && (!this.expiresAt || this.expiresAt > new Date());
-    }
-    return false;
+    // All tiers require payment now (no FREE tier)
+    return this.status === 'ACTIVE' && (!this.expiresAt || this.expiresAt > new Date());
 };
 
 ProviderSubscriptionSchema.methods.isExpired = function(): boolean {
-    if (this.tier === 'FREE') return false;
     return this.expiresAt && this.expiresAt < new Date();
 };
 

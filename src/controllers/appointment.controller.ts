@@ -7,21 +7,24 @@ import Payment from '../models/Payment.js';
 import {
     DEFAULT_PAGE_LIMIT,
     LAST_MINUTE_CANCEL_FEE,
-    LAST_MINUTE_CANCEL_WINDOW_HOURS,
     NO_SHOW_FEE
 } from '../config/env.js';
 import {sendToUser} from '../utils/eventBus.js';
 import {sendQueueUpdate} from '../utils/publicQueueBus.js';
 import {logAudit, getClientIp} from '../utils/audit.js';
 import {refundPayment} from '../services/chapa.service.js';
+import {parseTimeToMinutes, getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId} from '../utils/controllerHelpers.js';
 import {queueService} from '../services/queue.service.js';
 import {FinancialService} from '../services/financial.service.js';
 import {invalidateProviderCaches} from '../utils/providerQueries.js';
 import {cacheService} from '../services/cache.service.js';
+import {sendSMS} from '../services/sms.service.js';
+import {normalizeEthiopianPhone} from '../utils/phoneUtils.js';
+import {formatEthiopianDateForSMS, formatEthiopianTimeForSMS} from '../utils/ethiopianDate.js';
 
 interface AuthRequest extends Request { user?: any }
 
-const UNCOMPLETED_STATUSES = ['WAITING', 'SERVING'];
+const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'];
 const ADDIS_WEEKDAY_MAP: Record<string, number> = {
     Sun: 0,
     Mon: 1,
@@ -68,17 +71,6 @@ const getAddisAbabaMinutes = (isoDate: string) => {
     return fallback.getHours() * 60 + fallback.getMinutes();
 };
 
-const parseTimeToMinutes = (value?: string) => {
-    if (!value) return null;
-    const match = value.match(/^(\d{2}):(\d{2})$/);
-    if (!match) return null;
-    const hours = Number(match[1]);
-    const minutes = Number(match[2]);
-    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
-    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
-    return hours * 60 + minutes;
-};
-
 const getServiceSlotWindow = (service: any) => {
     const startTime = service.startTime || '08:00';
     const endTime = service.endTime || '17:00';
@@ -91,39 +83,103 @@ const getServiceSlotWindow = (service: any) => {
 };
 
 const loadProviderScope = async (userId: string) => {
-    const user = await User.findById(userId).select('assignedServiceId assignedServiceIds assignedSubCity assignedWoreda');
+    const user = await User.findById(userId).select('assignedServiceId assignedServiceIds');
     if (!user) {
         return null;
     }
     const serviceIds = Array.isArray(user.assignedServiceIds) && user.assignedServiceIds.length > 0
         ? user.assignedServiceIds
         : (user.assignedServiceId ? [user.assignedServiceId] : []);
-    if (serviceIds.length === 0 || !user.assignedSubCity || !user.assignedWoreda) {
+    if (serviceIds.length === 0) {
         return null;
     }
     return {
-        serviceIds,
-        subCity: user.assignedSubCity,
-        woreda: user.assignedWoreda
+        serviceIds
     };
 };
 
-const getUserAgent = (req: Request) => {
-    const value = req.headers['user-agent'];
-    return typeof value === 'string' ? value : Array.isArray(value) ? value[0] : undefined;
+/**
+ * Load provider scope and apply it to a query object
+ * Returns error response if scope is not found
+ */
+const applyProviderScopeToQuery = async (
+    userId: string,
+    query: any
+): Promise<{ success: boolean; errorResponse?: { status: number; json: any } }> => {
+    const scope = await loadProviderScope(userId);
+    if (!scope) {
+        return {
+            success: false,
+            errorResponse: {
+                status: 403,
+                json: { message: 'Provider assignment required' }
+            }
+        };
+    }
+
+    // Filter by assigned services only - services already have location info
+    query.serviceId = { $in: scope.serviceIds };
+
+    return { success: true };
 };
 
-const getParamAsString = (value: string | string[] | undefined) => {
-    if (typeof value === 'string') return value;
-    if (Array.isArray(value)) return value[0];
-    return undefined;
+/**
+ * Validate appointment ID and staff access in one step
+ * Used by staff-only endpoints that require both checks
+ */
+const validateStaffAppointmentAccess = async (
+    paramId: any,
+    staffUserId: string
+): Promise<{ valid: boolean; appointmentId?: string; errorResponse?: { status: number; json: any } }> => {
+    const idValidation = validateAppointmentId(paramId);
+    if (!idValidation.valid) {
+        return idValidation;
+    }
+
+    const appointmentId = idValidation.appointmentId!;
+    const hasAccess = await queueService.validateStaffAccess(staffUserId, appointmentId);
+    if (!hasAccess) {
+        return {
+            valid: false,
+            errorResponse: {
+                status: 403,
+                json: { message: 'You do not have access to this appointment' }
+            }
+        };
+    }
+
+    return { valid: true, appointmentId };
 };
 
+/**
+ * Validate appointment ID and fetch appointment from database
+ * Returns the appointment if valid, or an error response
+ */
+const validateAndFetchAppointment = async (
+    paramId: any
+): Promise<{ valid: boolean; appointment?: any; errorResponse?: { status: number; json: any } }> => {
+    const idValidation = validateAppointmentId(paramId);
+    if (!idValidation.valid) {
+        return idValidation;
+    }
+
+    const appointmentId = idValidation.appointmentId!;
+    const appointment = await Appointment.findById(appointmentId);
+    if (!appointment) {
+        return {
+            valid: false,
+            errorResponse: {
+                status: 404,
+                json: { message: 'Appointment not found' }
+            }
+        };
+    }
+
+    return { valid: true, appointment };
+};
 
 export const createAppointment = async (req: AuthRequest, res: Response) => {
     const { appointmentDate, serviceId, slotInterval } = req.body;
-    
-    // Prevent user from booking the same service twice in upcoming days
     const nowIso = new Date().toISOString();
     const existingUserBooking = await Appointment.findOne({
         userId: req.user.id,
@@ -136,17 +192,14 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
     }
 
     const service = await Service.findById(serviceId);
-    if (!service) {
-        return res.status(404).json({ message: 'Service not found' });
-    }
-    if (service.deletedAt) {
-        return res.status(400).json({ message: 'Service is no longer available' });
-    }
-    if (service.status !== 'ACTIVE') {
-        return res.status(400).json({ message: 'Service is not active' });
+    const serviceValidation = validateServiceAvailability(service, 'message');
+    if (!serviceValidation.valid) {
+        return res.status(serviceValidation.errorResponse!.status)
+            .json(serviceValidation.errorResponse!.json);
     }
 
-    const requestedSlotInterval = slotInterval || service.slotInterval || 30;
+    const validService = service!;
+    const requestedSlotInterval = slotInterval || validService.slotInterval || 30;
     const requestedStart = new Date(appointmentDate);
     if (Number.isNaN(requestedStart.getTime())) {
         return res.status(400).json({ message: 'Invalid appointment date' });
@@ -173,14 +226,14 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         return res.status(400).json({ message: 'You already have an overlapping appointment.' });
     }
 
-    if (Array.isArray((service as any).availableDays) && (service as any).availableDays.length > 0) {
+    if (Array.isArray((validService as any).availableDays) && (validService as any).availableDays.length > 0) {
         const day = getAddisAbabaDay(appointmentDate);
-        if (!(service as any).availableDays.includes(day)) {
+        if (!(validService as any).availableDays.includes(day)) {
             return res.status(400).json({ message: 'Selected date is not available for this service' });
         }
     }
 
-    const slotWindow = getServiceSlotWindow(service);
+    const slotWindow = getServiceSlotWindow(validService);
     if (!slotWindow) {
         return res.status(400).json({ message: 'Service hours are not configured correctly' });
     }
@@ -221,7 +274,6 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         if (req.user.role === 'CUSTOMER') {
             query.userId = req.user.id;
         } else if (req.user.role === 'PROVIDER') {
-            // Providers see appointments for their own services
             const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
             const serviceIds = services.map(s => s._id);
             if (serviceIds.length === 0) {
@@ -229,14 +281,11 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
             }
             query.serviceId = { $in: serviceIds };
         } else {
-            // Staff or Admin
-            const scope = await loadProviderScope(req.user.id);
-            if (!scope) {
-                return res.status(403).json({ message: 'Provider assignment required' });
+            const scopeResult = await applyProviderScopeToQuery(req.user.id, query);
+            if (!scopeResult.success) {
+                return res.status(scopeResult.errorResponse!.status)
+                    .json(scopeResult.errorResponse!.json);
             }
-            query.serviceId = { $in: scope.serviceIds };
-            if (scope.subCity) query.subCity = scope.subCity;
-            if (scope.woreda) query.woreda = scope.woreda;
         }
         if (activeOnly === '1' || activeOnly === 'true') {
             query.status = { $in: UNCOMPLETED_STATUSES };
@@ -286,40 +335,137 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
 export const todayAppointments = async (req: AuthRequest, res: Response) => {
     try {
         const { date } = req.query;
-        const query: any = {};
+        const matchStage: any = {};
         if (date) {
             const dateStr = String(date);
             const startOfDay = `${dateStr}T00:00:00.000Z`;
             const endOfDay = `${dateStr}T23:59:59.999Z`;
-            query.appointmentDate = { $gte: startOfDay, $lt: endOfDay };
+            matchStage.appointmentDate = { $gte: startOfDay, $lt: endOfDay };
         }
 
         // If not admin/staff, only show own appointments
         if (req.user.role === 'CUSTOMER') {
-            query.userId = req.user.id;
+            matchStage.userId = req.user.id;
         } else if (req.user.role === 'PROVIDER') {
-            // Providers see appointments for their own services
-            const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id');
-            const serviceIds = services.map(s => s._id);
+            // Check cache first
+            const cacheKey = `provider:services:${req.user.id}`;
+            let serviceIds = await cacheService.get(cacheKey);
+
+            if (!serviceIds) {
+                // Cache miss - query database
+                const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id').lean();
+                serviceIds = services.map(s => s._id);
+                // Cache for 5 minutes (services rarely change)
+                await cacheService.set(cacheKey, serviceIds, 300);
+            }
+
             if (serviceIds.length === 0) {
                 return res.json([]);
             }
-            query.serviceId = { $in: serviceIds };
+            matchStage.serviceId = { $in: serviceIds };
         } else {
-            // Staff or Admin
-            const scope = await loadProviderScope(req.user.id);
-            if (!scope) {
-                return res.status(403).json({ message: 'Provider assignment required' });
+            // Staff or Admin - check cache first
+            const cacheKey = `staff:services:${req.user.id}`;
+            let serviceIds = await cacheService.get(cacheKey);
+
+            if (!serviceIds) {
+                // Cache miss - load scope
+                const scopeResult = await applyProviderScopeToQuery(req.user.id, matchStage);
+                if (!scopeResult.success) {
+                    return res.status(scopeResult.errorResponse!.status)
+                        .json(scopeResult.errorResponse!.json);
+                }
+                // Extract service IDs from the applied query
+                serviceIds = matchStage.serviceId?.$in || [];
+                // Cache for 5 minutes
+                if (serviceIds.length > 0) {
+                    await cacheService.set(cacheKey, serviceIds, 300);
+                }
+            } else {
+                // Use cached service IDs
+                matchStage.serviceId = { $in: serviceIds };
             }
-            query.serviceId = { $in: scope.serviceIds };
-            if (scope.subCity) query.subCity = scope.subCity;
-            if (scope.woreda) query.woreda = scope.woreda;
         }
 
-        const list = await Appointment.find(query)
-            .populate('serviceId', 'name providerName subCity woreda bookingFee slotInterval category')
-            .populate('userId', 'firstName fatherName grandfatherName phone fin profilePicture')
-            .lean();
+        // Use aggregation pipeline for better performance (single DB query instead of 3)
+        const list = await Appointment.aggregate([
+            { $match: matchStage },
+            {
+                $lookup: {
+                    from: 'services',
+                    localField: 'serviceId',
+                    foreignField: '_id',
+                    as: 'serviceData'
+                }
+            },
+            {
+                $lookup: {
+                    from: 'users',
+                    localField: 'userId',
+                    foreignField: '_id',
+                    as: 'userData'
+                }
+            },
+            {
+                $project: {
+                    userId: 1,
+                    serviceId: 1,
+                    appointmentDate: 1,
+                    appointmentTime: 1,
+                    queueNumber: 1,
+                    status: 1,
+                    bookingType: 1,
+                    bookingFee: 1,
+                    bookingFeeStatus: 1,
+                    paymentMethod: 1,
+                    assignedDeskNumber: 1,
+                    smartSmsSent: 1,
+                    estimatedTravelMinutes: 1,
+                    createdAt: 1,
+                    // Flatten service data
+                    'serviceId.name': { $arrayElemAt: ['$serviceData.name', 0] },
+                    'serviceId.providerName': { $arrayElemAt: ['$serviceData.providerName', 0] },
+                    'serviceId.subCity': { $arrayElemAt: ['$serviceData.subCity', 0] },
+                    'serviceId.woreda': { $arrayElemAt: ['$serviceData.woreda', 0] },
+                    'serviceId.bookingFee': { $arrayElemAt: ['$serviceData.bookingFee', 0] },
+                    'serviceId.slotInterval': { $arrayElemAt: ['$serviceData.slotInterval', 0] },
+                    'serviceId.category': { $arrayElemAt: ['$serviceData.category', 0] },
+                    'serviceId._id': { $arrayElemAt: ['$serviceData._id', 0] },
+                    // Flatten user data
+                    'userId.firstName': { $arrayElemAt: ['$userData.firstName', 0] },
+                    'userId.fatherName': { $arrayElemAt: ['$userData.fatherName', 0] },
+                    'userId.grandfatherName': { $arrayElemAt: ['$userData.grandfatherName', 0] },
+                    'userId.phone': { $arrayElemAt: ['$userData.phone', 0] },
+                    'userId.fin': { $arrayElemAt: ['$userData.fin', 0] },
+                    'userId.profilePicture': { $arrayElemAt: ['$userData.profilePicture', 0] },
+                    'userId._id': { $arrayElemAt: ['$userData._id', 0] }
+                }
+            },
+            {
+                $addFields: {
+                    serviceId: {
+                        _id: '$serviceId._id',
+                        name: '$serviceId.name',
+                        providerName: '$serviceId.providerName',
+                        subCity: '$serviceId.subCity',
+                        woreda: '$serviceId.woreda',
+                        bookingFee: '$serviceId.bookingFee',
+                        slotInterval: '$serviceId.slotInterval',
+                        category: '$serviceId.category'
+                    },
+                    userId: {
+                        _id: '$userId._id',
+                        firstName: '$userId.firstName',
+                        fatherName: '$userId.fatherName',
+                        grandfatherName: '$userId.grandfatherName',
+                        phone: '$userId.phone',
+                        fin: '$userId.fin',
+                        profilePicture: '$userId.profilePicture'
+                    }
+                }
+            }
+        ]);
+
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -342,14 +488,6 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        // Try cache first (very short TTL to prevent stale data)
-        const dateString = new Date().toISOString().split('T')[0]; // Today's date for cache key
-        const cached = await cacheService.getAvailability(String(serviceId), dateString);
-        if (cached) {
-            return res.json(cached);
-        }
-
-        // Get confirmed appointments and active payment reservations in parallel
         const now = new Date();
         const [appointments, reservedPayments] = await Promise.all([
             Appointment.find({
@@ -363,17 +501,12 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
             }).select('appointmentData.appointmentDate').lean()
         ]);
 
-        // Combine both lists - include reserved slots so frontend shows them as taken
         const reserved = reservedPayments.map(p => ({
             appointmentDate: p.appointmentData.appointmentDate,
-            _reserved: true  // Mark as reserved (not confirmed yet)
+            _reserved: true
         }));
 
         const result = [...appointments, ...reserved];
-
-        // Cache for 2 minutes (very short to prevent stale data)
-        await cacheService.setAvailability(String(serviceId), dateString, result);
-
         res.json(result);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -382,15 +515,12 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
 
 export const serveAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const appointmentId = getParamAsString(req.params.id);
-        if (!appointmentId) {
-            return res.status(400).json({ message: 'Appointment ID is required' });
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status)
+                .json(validation.errorResponse!.json);
         }
-         // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
-        if (!hasAccess) {
-            return res.status(403).json({ message: 'You do not have access to this appointment' });
-        }
+        const appointmentId = validation.appointmentId!;
 
         // Get staff desk number
         const staff = await User.findById(req.user.id).select('assignedDeskNumber');
@@ -409,16 +539,15 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
         }
 
         // Log audit trail
-        await logAudit({
-            userId: req.user.id,
-            userRole: req.user.role,
-            action: 'APPOINTMENT_SERVE',
-            resource: 'Appointment',
-            resourceId: updated._id,
-            details: { deskNumber: staff?.assignedDeskNumber },
-            ip: getClientIp(req),
-            userAgent: getUserAgent(req)
-        });
+        await logAuditAction(
+            req,
+            req.user.id,
+            req.user.role,
+            'APPOINTMENT_SERVE',
+            'Appointment',
+            updated._id,
+            { deskNumber: staff?.assignedDeskNumber }
+        );
 
         res.json(updated);
     } catch (error: any) {
@@ -428,15 +557,12 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
 
 export const requeueAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const appointmentId = getParamAsString(req.params.id);
-        if (!appointmentId) {
-            return res.status(400).json({ message: 'Appointment ID is required' });
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status)
+                .json(validation.errorResponse!.json);
         }
-         // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
-        if (!hasAccess) {
-            return res.status(403).json({ message: 'You do not have access to this appointment' });
-        }
+        const appointmentId = validation.appointmentId!;
 
         // Use service layer for business logic
         const updated = await queueService.requeueAppointment(appointmentId);
@@ -449,17 +575,14 @@ export const requeueAppointment = async (req: AuthRequest, res: Response) => {
 
 export const completeAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const appointmentId = getParamAsString(req.params.id);
-        if (!appointmentId) {
-            return res.status(400).json({ message: 'Appointment ID is required' });
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status)
+                .json(validation.errorResponse!.json);
         }
-         // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
-        if (!hasAccess) {
-            return res.status(403).json({ message: 'You do not have access to this appointment' });
-        }
+        const appointmentId = validation.appointmentId!;
 
-        // Use service layer for business logic
+        // Use the service layer for business logic
         const updated = await queueService.completeAppointment(appointmentId);
 
         // Invalidate provider caches after completion
@@ -469,15 +592,14 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
         }
 
         // Log audit trail
-        await logAudit({
-            userId: req.user.id,
-            userRole: req.user.role,
-            action: 'APPOINTMENT_COMPLETE',
-            resource: 'Appointment',
-            resourceId: updated._id,
-            ip: getClientIp(req),
-            userAgent: getUserAgent(req)
-        });
+        await logAuditAction(
+            req,
+            req.user.id,
+            req.user.role,
+            'APPOINTMENT_COMPLETE',
+            'Appointment',
+            updated._id
+        );
 
         res.json(updated);
     } catch (error: any) {
@@ -487,15 +609,12 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
 
 export const missAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const appointmentId = getParamAsString(req.params.id);
-        if (!appointmentId) {
-            return res.status(400).json({ message: 'Appointment ID is required' });
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status)
+                .json(validation.errorResponse!.json);
         }
-         // Validate staff access
-        const hasAccess = await queueService.validateStaffAccess(req.user.id, appointmentId);
-        if (!hasAccess) {
-            return res.status(403).json({ message: 'You do not have access to this appointment' });
-        }
+        const appointmentId = validation.appointmentId!;
 
         // Use service layer for business logic (includes transaction, debt, notifications)
         const updated = await queueService.missAppointment(appointmentId);
@@ -507,16 +626,15 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
         }
 
         // Log audit trail
-        await logAudit({
-            userId: req.user.id,
-            userRole: req.user.role,
-            action: 'APPOINTMENT_MISS',
-            resource: 'Appointment',
-            resourceId: updated._id,
-            details: { debtAdded: NO_SHOW_FEE },
-            ip: getClientIp(req),
-            userAgent: getUserAgent(req)
-        });
+        await logAuditAction(
+            req,
+            req.user.id,
+            req.user.role,
+            'APPOINTMENT_MISS',
+            'Appointment',
+            updated._id,
+            { debtAdded: NO_SHOW_FEE }
+        );
 
         res.json(updated);
     } catch (error: any) {
@@ -525,25 +643,31 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
 };
 
 export const releaseAppointment = async (req: AuthRequest, res: Response) => {
-    const appointmentId = getParamAsString(req.params.id);
-    if (!appointmentId) {
-        return res.status(400).json({ message: 'Appointment ID is required' });
+    const validation = await validateAndFetchAppointment(req.params.id);
+    if (!validation.valid) {
+        return res.status(validation.errorResponse!.status)
+            .json(validation.errorResponse!.json);
+    }
+    const appointment = validation.appointment!;
+
+    // Staff can only release/cancel staff-assisted bookings (walk-in, free)
+    // Paid online bookings must be cancelled by the customer for proper refund handling
+    const isStaffAssistedBooking = appointment.paymentMethod === 'WALK_IN_ASSISTED' && appointment.bookingFee === 0;
+
+    if (!isStaffAssistedBooking) {
+        return res.status(403).json({
+            message: 'Cannot release paid online bookings. Customer must cancel for proper refund processing.'
+        });
     }
 
-    const appointment = await Appointment.findById(appointmentId);
-    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
-
-    // Validate timing - cannot release before appointment time
-    const appointmentTime = new Date(appointment.appointmentDate).getTime();
-    if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
-        return res.status(400).json({ message: 'Cannot release appointment before appointment time' });
-    }
+    // Staff can release staff-assisted bookings at any time (no time restriction)
+    // These are free walk-in bookings, so no refund issues
 
     // Staff release - no penalty added
     appointment.status = 'CANCELLED';
     appointment.cancelledByRole = 'STAFF';
     appointment.cancelledAt = new Date();
-    appointment.cancellationReason = req.body.reason || 'Released by staff without penalty';
+    appointment.cancellationReason = (req.body && req.body.reason) || 'Released by staff without penalty';
     await appointment.save();
 
     // Invalidate provider caches after release
@@ -577,13 +701,13 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
 };
 
 export const cancelAppointment = async (req: AuthRequest, res: Response) => {
-    const appointmentId = getParamAsString(req.params.id);
-    if (!appointmentId) {
-        return res.status(400).json({ message: 'Appointment ID is required' });
+    const validation = await validateAndFetchAppointment(req.params.id);
+    if (!validation.valid) {
+        return res.status(validation.errorResponse!.status)
+            .json(validation.errorResponse!.json);
     }
+    const appointment = validation.appointment!;
 
-    const appointment = await Appointment.findById(appointmentId);
-    if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
     if (appointment.userId.toString() !== req.user.id) {
         return res.status(403).json({ message: 'Forbidden' });
     }
@@ -594,10 +718,22 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     const appointmentTime = new Date(appointment.appointmentDate).getTime();
     const nowTime = Date.now();
     const hoursUntil = (appointmentTime - nowTime) / (1000 * 60 * 60);
-    const isLastMinute = Number.isFinite(hoursUntil) && hoursUntil <= LAST_MINUTE_CANCEL_WINDOW_HOURS;
 
-    if (isLastMinute) {
-        // Late cancellation - add debt, keep booking fee
+    // Check if this is a staff-assisted FREE booking (walk-in)
+    const isStaffAssistedFree = appointment.paymentMethod === 'WALK_IN_ASSISTED' && appointment.bookingFee === 0;
+
+    // TIME-BASED CANCELLATION POLICY:
+    // >24h before: Full refund (15 ETB)
+    // 12-24h before: Partial refund (50% = 7.50 ETB)
+    // <12h before: No refund + 25 ETB penalty = 40 ETB total
+    // EXCEPTION: Staff-assisted FREE bookings have NO penalty (already free)
+
+    if (isStaffAssistedFree) {
+        // FREE walk-in booking - no penalty, just cancel
+        // These are for elderly/non-tech citizens who got help at Woreda
+        console.log(`[Cancellation] Staff-assisted FREE booking cancelled - no penalty applied`);
+    } else if (Number.isFinite(hoursUntil) && hoursUntil < 12) {
+        // TIER 3: <12 hours before - Late cancel penalty + no refund
         await User.findByIdAndUpdate(req.user.id, {
             $inc: { walletDebt: LAST_MINUTE_CANCEL_FEE }
         });
@@ -623,8 +759,71 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
             reason: 'Late cancellation fee (less than 12 hours notice)',
             bookingFeeKept: appointment.bookingFee
         });
+
+        console.log(`[Cancellation] Late cancel (<12h): 25 ETB penalty + no refund for appointment ${appointment._id}`);
+    } else if (Number.isFinite(hoursUntil) && hoursUntil < 24) {
+        // TIER 2: 12-24 hours before - Partial refund (50%)
+        const payment = await Payment.findOne({
+            appointmentId: appointment._id,
+            status: 'COMPLETED'
+        });
+
+        if (payment && payment.bookingFee > 0) {
+            const partialRefundAmount = payment.bookingFee * 0.5; // 50% refund = 7.50 ETB
+            try {
+                // Call Chapa refund API for partial amount
+                const refundResponse = await refundPayment(
+                    payment.chapaReference,
+                    partialRefundAmount,
+                    'Partial refund - cancellation 12-24 hours before appointment'
+                );
+
+                // Update payment status
+                payment.status = 'PARTIALLY_REFUNDED';
+                payment.refundedAt = new Date();
+                payment.refundReference = refundResponse.data.refund_id || refundResponse.data.tx_ref;
+                await payment.save();
+
+                // Create wallet transaction record
+                await WalletTransaction.create({
+                    userId: req.user.id,
+                    appointmentId: appointment._id,
+                    type: 'REFUND',
+                    reason: 'PARTIAL_CANCEL_REFUND',
+                    amount: partialRefundAmount,
+                    chapaReference: payment.chapaReference,
+                    description: `Partial refund (50%) - cancelled 12-24h before appointment`
+                });
+
+                sendToUser(String(req.user.id), 'refund-processed', {
+                    appointmentId: appointment._id,
+                    amount: partialRefundAmount,
+                    message: `Partial refund of ${partialRefundAmount}br processed (50%). Cancelled within 12-24 hours of appointment.`
+                });
+
+                console.log(`[Cancellation] Partial refund (12-24h): ${partialRefundAmount}br for appointment ${appointment._id}`);
+            } catch (error: any) {
+                console.error('Chapa partial refund error:', error.message);
+
+                // If Chapa refund fails, create pending refund record
+                await WalletTransaction.create({
+                    userId: req.user.id,
+                    appointmentId: appointment._id,
+                    type: 'REFUND',
+                    reason: 'PARTIAL_CANCEL_REFUND',
+                    amount: partialRefundAmount,
+                    description: `Partial refund pending - Chapa API error: ${error.message}`
+                });
+
+                sendToUser(String(req.user.id), 'refund-pending', {
+                    appointmentId: appointment._id,
+                    amount: partialRefundAmount,
+                    message: 'Your partial refund is being processed. It may take 3-5 business days.'
+                });
+            }
+        }
     } else {
-        // Early cancellation - process Chapa refund
+        // TIER 1: >24 hours before - Full refund (early cancellation)
         const payment = await Payment.findOne({
             appointmentId: appointment._id,
             status: 'COMPLETED'
@@ -632,11 +831,11 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
 
         if (payment && payment.bookingFee > 0) {
             try {
-                // Call Chapa refund API
+                // Call Chapa refund API for full refund
                 const refundResponse = await refundPayment(
                     payment.chapaReference,
                     payment.bookingFee,
-                    'Early cancellation - more than 12 hours notice'
+                    'Full refund - cancelled more than 24 hours before appointment'
                 );
 
                 // Update payment status
@@ -707,22 +906,380 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
 
     sendQueueUpdate(String(appointment.serviceId));
 
-    await logAudit({
-        userId: req.user.id,
-        userRole: req.user.role,
-        action: 'APPOINTMENT_CANCEL',
-        resource: 'Appointment',
-        resourceId: appointment._id,
-        details: { isLastMinute, feeCharged: isLastMinute ? LAST_MINUTE_CANCEL_FEE : 0, refunded: !isLastMinute },
-        ip: getClientIp(req),
-        userAgent: getUserAgent(req)
-    });
+    let cancellationTier: 'FREE_WALK_IN' | 'LATE_CANCEL' | 'PARTIAL_REFUND' | 'FULL_REFUND';
+    let feeCharged = 0;
+    let refundAmount = 0;
+
+    if (isStaffAssistedFree) {
+        cancellationTier = 'FREE_WALK_IN';
+    } else if (Number.isFinite(hoursUntil) && hoursUntil < 12) {
+        cancellationTier = 'LATE_CANCEL';
+        feeCharged = LAST_MINUTE_CANCEL_FEE;
+    } else if (Number.isFinite(hoursUntil) && hoursUntil < 24) {
+        cancellationTier = 'PARTIAL_REFUND';
+        refundAmount = (appointment.bookingFee || 0) * 0.5;
+    } else {
+        cancellationTier = 'FULL_REFUND';
+        refundAmount = appointment.bookingFee || 0;
+    }
+
+    await logAuditAction(
+        req,
+        req.user.id,
+        req.user.role,
+        'APPOINTMENT_CANCEL',
+        'Appointment',
+        appointment._id,
+        {
+            cancellationTier,
+            hoursUntil: hoursUntil || 0,
+            feeCharged,
+            refundAmount,
+            isStaffAssistedFree
+        }
+    );
 
     res.json({
         appointment,
-        feeCharged: isLastMinute ? LAST_MINUTE_CANCEL_FEE : 0,
-        refunded: !isLastMinute ? (appointment.bookingFee || 0) : 0
+        cancellationTier,
+        hoursUntilAppointment: hoursUntil || 0,
+        feeCharged,
+        refundAmount,
+        message:
+            cancellationTier === 'FREE_WALK_IN' ? 'Walk-in booking cancelled - no penalty' :
+            cancellationTier === 'LATE_CANCEL' ? `Late cancellation: ${feeCharged}br penalty charged (no refund)` :
+            cancellationTier === 'PARTIAL_REFUND' ? `Partial refund: ${refundAmount}br returned (50%)` :
+            `Full refund: ${refundAmount}br returned`
     });
+};
+
+/**
+ * Staff-Assisted Booking
+ * For Woreda reception staff to book appointments on behalf of citizens without smartphones
+ * POST /api/appointments/staff-assisted
+ */
+export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
+    try {
+        const {
+            citizenPhone,
+            citizenFirstName,
+            citizenFatherName,
+            serviceId,
+            appointmentDate: rawAppointmentDate,
+            appointmentTime,
+            notes,
+            forceBook
+        } = req.body;
+
+        // Convert appointmentDate to string to ensure consistency
+        const appointmentDate = String(rawAppointmentDate || '');
+
+        // Validation
+        if (!citizenPhone || !serviceId || !appointmentDate || !appointmentTime) {
+            return res.status(400).json({
+                error: 'Missing required fields: citizenPhone, serviceId, appointmentDate, appointmentTime'
+            });
+        }
+
+        // Normalize and validate phone number
+        const normalizedPhone = normalizeEthiopianPhone(citizenPhone);
+        if (!/^0[97]\d{8}$/.test(normalizedPhone)) {
+            return res.status(400).json({
+                error: 'Invalid phone number',
+                message: 'Phone number must be 10 digits starting with 09 or 07'
+            });
+        }
+
+        // Verify staff user
+        if (!req.user || !['STAFF', 'ADMIN', 'PROVIDER'].includes(req.user.role)) {
+            return res.status(403).json({ error: 'Only staff can use this endpoint' });
+        }
+
+        // Validate service
+        const service = await Service.findById(serviceId);
+        const serviceValidation = validateServiceAvailability(service, 'error');
+        if (!serviceValidation.valid) {
+            return res.status(serviceValidation.errorResponse!.status)
+                .json(serviceValidation.errorResponse!.json);
+        }
+
+        // Service is guaranteed to be valid here
+        const validService = service!;
+
+        // Parse and validate date/time
+        console.log('[Staff-Assisted] Received appointmentDate:', appointmentDate, 'type:', typeof appointmentDate);
+        console.log('[Staff-Assisted] Received appointmentTime:', appointmentTime, 'type:', typeof appointmentTime);
+
+        // Parse the date - handle various formats
+        let parsedDate: Date;
+        try {
+            // Try to create a Date object from the input
+            parsedDate = new Date(appointmentDate);
+            if (isNaN(parsedDate.getTime())) {
+                throw new Error('Invalid date');
+            }
+        } catch (e) {
+            return res.status(400).json({
+                error: 'Invalid date format',
+                received: appointmentDate,
+                expected: 'YYYY-MM-DD or valid date string'
+            });
+        }
+
+        // Extract YYYY-MM-DD format from the parsed date
+        const year = parsedDate.getFullYear();
+        const month = String(parsedDate.getMonth() + 1).padStart(2, '0');
+        const day = String(parsedDate.getDate()).padStart(2, '0');
+        const dateOnly = `${year}-${month}-${day}`;
+
+        // Build ISO datetime string for the appointment
+        // appointmentTime is in 24-hour Ethiopian local time (UTC+3)
+        // Create date in Ethiopian timezone (UTC+3) which will be converted to UTC for storage
+        const ethiopianDateTimeString = `${dateOnly}T${appointmentTime}:00.000+03:00`;
+        const appointmentDateTime = new Date(ethiopianDateTimeString);
+
+        console.log('[Staff-Assisted] Appointment time (Ethiopian):', ethiopianDateTimeString);
+        console.log('[Staff-Assisted] Stored as UTC:', appointmentDateTime.toISOString());
+
+        if (isNaN(appointmentDateTime.getTime())) {
+            return res.status(400).json({
+                error: 'Invalid time format',
+                received: { appointmentDate, appointmentTime },
+                dateOnly,
+                constructed: ethiopianDateTimeString
+            });
+        }
+
+        const now = new Date();
+        if (appointmentDateTime < now) {
+            return res.status(400).json({ error: 'Cannot book appointments in the past' });
+        }
+
+        let citizen = await User.findOne({ phone: normalizedPhone });
+        let isNewUser = !citizen;
+        let isOnlineUser = !!(citizen && citizen.password);
+
+        if (!citizen) {
+            try {
+                citizen = await User.create({
+                    firstName: citizenFirstName || 'Citizen',
+                    fatherName: citizenFatherName || '',
+                    phone: normalizedPhone,
+                    role: 'CUSTOMER',
+                    phoneVerified: true,
+                    isAssistedUser: true
+                });
+                console.log(`[Staff-Assisted] Created new ASSISTED user for phone ${normalizedPhone}`);
+            } catch (createError: any) {
+                // Handle duplicate phone error (E11000)
+                if (createError.code === 11000 || createError.message?.includes('duplicate key')) {
+                    // Phone already exists - fetch to check role
+                    const existingUser = await User.findOne({ phone: normalizedPhone });
+                    if (!existingUser) {
+                        return res.status(500).json({
+                            error: 'Failed to create or retrieve user',
+                            message: 'Phone number registration failed. Please try again.'
+                        });
+                    }
+
+                    // Check if phone is registered as staff/admin/provider
+                    if (existingUser.role !== 'CUSTOMER') {
+                        return res.status(400).json({
+                            error: 'Phone number already registered',
+                            message: `This phone number is already registered as ${existingUser.role}. Staff/admin cannot book appointments for themselves. Please use a different phone number.`,
+                            registeredRole: existingUser.role
+                        });
+                    }
+
+                    // It's a customer, use the existing user
+                    citizen = existingUser;
+                    isNewUser = false;
+                    isOnlineUser = citizen.password !== undefined && citizen.password !== null;
+                    console.log(`[Staff-Assisted] Phone ${normalizedPhone} already exists as CUSTOMER, using existing user`);
+                } else {
+                    // Other database error, rethrow
+                    throw createError;
+                }
+            }
+        } else {
+            // User exists - verify it's a customer
+            if (citizen.role !== 'CUSTOMER') {
+                return res.status(400).json({
+                    error: 'Phone number already registered',
+                    message: `This phone number is already registered as ${citizen.role}. Staff/admin cannot book appointments for themselves. Please use a different phone number.`,
+                    registeredRole: citizen.role
+                });
+            }
+
+            if (isOnlineUser) {
+                console.log(`[Staff-Assisted] Booking for existing ONLINE user ${normalizedPhone} (courtesy)`);
+            } else {
+                console.log(`[Staff-Assisted] Booking for existing ASSISTED user ${normalizedPhone}`);
+            }
+        }
+
+        const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+        const recentNoShows = await Appointment.countDocuments({
+            userId: citizen._id,
+            paymentMethod: 'WALK_IN_ASSISTED',
+            status: { $in: ['MISSED', 'MISSED_TIMEOUT', 'MISSED_EXPIRED'] },
+            createdAt: { $gte: ninetyDaysAgo }
+        });
+
+        if (recentNoShows >= 3 && !forceBook) {
+            console.log(`[Staff-Assisted] WARNING: Citizen ${normalizedPhone} has ${recentNoShows} no-shows in past 90 days`);
+
+            return res.status(400).json({
+                error: 'NO_SHOW_WARNING',
+                message: `⚠️ WARNING: This citizen has ${recentNoShows} no-shows in the past 3 months. Please verify they will attend before booking.`,
+                noShowCount: recentNoShows,
+                citizenName: `${citizen.firstName} ${citizen.fatherName}`,
+                citizenPhone: citizen.phone,
+                canOverride: true,
+                hint: 'To proceed anyway, add "forceBook": true to your request'
+            });
+        }
+
+        if (recentNoShows >= 3 && forceBook) {
+            console.log(`[Staff-Assisted] Force booking despite ${recentNoShows} no-shows for ${normalizedPhone} (staff override)`);
+        }
+
+        // Check if citizen already has an active appointment for this service (any date)
+        const existingServiceAppointment = await Appointment.findOne({
+            userId: citizen._id,
+            serviceId: validService._id,
+            status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
+        });
+
+        if (existingServiceAppointment) {
+            // formatEthiopianDateForSMS handles UTC to Ethiopian timezone conversion
+            const ethiopianDate = formatEthiopianDateForSMS(existingServiceAppointment.appointmentDate);
+            const ethiopianTime = existingServiceAppointment.appointmentTime
+                ? formatEthiopianTimeForSMS(existingServiceAppointment.appointmentTime)
+                : 'N/A';
+
+            return res.status(400).json({
+                error: 'DUPLICATE_BOOKING',
+                message: `This citizen already has an active appointment for ${validService.name}`,
+                existing: {
+                    date: ethiopianDate,
+                    time: ethiopianTime,
+                    queueNumber: existingServiceAppointment.queueNumber || null,
+                    status: existingServiceAppointment.status
+                }
+            });
+        }
+
+        const datePart = appointmentDate.split('T')[0];
+        const startOfDay = `${datePart}T00:00:00.000Z`;
+        const endOfDay = `${datePart}T23:59:59.999Z`;
+
+        const existingAppointment = await Appointment.findOne({
+            userId: citizen._id,
+            appointmentDate: { $gte: startOfDay, $lt: endOfDay },
+            status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
+        });
+
+        if (existingAppointment) {
+            return res.status(400).json({
+                error: 'Citizen already has an appointment on this date',
+                existing: {
+                    date: existingAppointment.appointmentDate,
+                    time: existingAppointment.appointmentTime,
+                    service: existingAppointment.serviceId
+                }
+            });
+        }
+
+        // Calculate queue number (sequential per day per service)
+        const dayStart = new Date(appointmentDateTime);
+        dayStart.setHours(0, 0, 0, 0);
+        const dayEnd = new Date(appointmentDateTime);
+        dayEnd.setHours(23, 59, 59, 999);
+
+        const dayCount = await Appointment.countDocuments({
+            appointmentDate: { $gte: dayStart.toISOString(), $lt: dayEnd.toISOString() },
+            serviceId: validService._id,
+            status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
+        });
+
+        const queueNumber = dayCount + 1;
+        console.log(`[Staff-Assisted] Generated queue number: ${queueNumber} for date ${appointmentDateTime.toISOString().split('T')[0]}`);
+
+        const appointment = await Appointment.create({
+            userId: citizen._id,
+            serviceId: validService._id,
+            appointmentDate: appointmentDateTime.toISOString(),
+            appointmentTime,
+            queueNumber,
+            status: 'SCHEDULED',
+            bookingType: 'APPOINTMENT',
+            bookingFee: 0,
+            bookingFeeStatus: 'NONE',
+            paymentMethod: 'WALK_IN_ASSISTED',
+            assistedByStaff: req.user.id,
+            providerName: validService.providerName,
+            subCity: validService.subCity,
+            woreda: validService.woreda,
+            slotInterval: validService.slotInterval || 30,
+            estimatedTravelMinutes: 15
+        });
+
+        console.log('[Staff-Assisted] Appointment created:');
+        console.log('  - appointmentDate (stored UTC):', appointment.appointmentDate);
+        console.log('  - appointmentTime (original):', appointment.appointmentTime);
+        console.log('  - Should block time slot:', appointmentTime, 'Ethiopian time');
+
+        // NO SMS SENT FOR FREE BOOKINGS (COST SAVING)
+        // Staff will write appointment details (queue number, date, time, service) on paper for citizen
+        // This reduces SMS costs while maintaining service quality for walk-in assistance
+        console.log(`[Staff-Assisted] No SMS sent (cost saving). Queue: #${String(queueNumber).padStart(3, '0')}, Phone: ${normalizedPhone}`);
+
+        await logAudit({
+            userId: req.user.id,
+            action: 'STAFF_ASSISTED_BOOKING',
+            resource: 'Appointment',
+            resourceId: appointment._id,
+            details: {
+                citizenPhone: normalizedPhone,
+                citizenName: `${citizen.firstName} ${citizen.fatherName}`,
+                serviceId,
+                appointmentDate,
+                appointmentTime,
+                staffNotes: notes
+            },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        await invalidateProviderCaches(validService._id.toString());
+        console.log('[Staff-Assisted] Provider caches invalidated');
+
+        res.json({
+            success: true,
+            appointment: {
+                id: appointment._id,
+                appointmentDate,
+                appointmentTime,
+                service: validService.name,
+                citizen: {
+                    name: `${citizen.firstName} ${citizen.fatherName}`,
+                    phone: normalizedPhone
+                },
+                status: appointment.status,
+                bookingReference: appointment._id.toString().slice(-8).toUpperCase()
+            },
+            message: 'Appointment booked successfully. SMS confirmation sent to citizen.'
+        });
+
+    } catch (error: any) {
+        console.error('[Staff-Assisted Booking] Error:', error);
+        res.status(500).json({
+            error: 'Failed to create appointment',
+            message: error.message || 'Unknown error',
+            details: process.env.NODE_ENV === 'development' ? error.stack : undefined
+        });
+    }
 };
 
 

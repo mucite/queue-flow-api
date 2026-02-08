@@ -15,7 +15,8 @@ import {
     freezeProvider,
     unfreezeProvider,
     remindProviderInvoices,
-    listSecurityEvents
+    listSecurityEvents,
+    checkPhoneExists
 } from '../controllers/user.controller.js';
 import { validate, validators } from '../middleware/validation.js';
 import { body, query } from 'express-validator';
@@ -24,6 +25,16 @@ const router = Router();
 
 // User profile routes
 router.get('/me', auth, getMe);
+
+// Check if phone number exists (for staff booking)
+router.get('/check-phone',
+    auth,
+    role('STAFF', 'ADMIN'),
+    validate([
+        query('phone').notEmpty().withMessage('Phone number is required'),
+    ]),
+    checkPhoneExists
+);
 
 router.patch('/me/profile',
     auth,

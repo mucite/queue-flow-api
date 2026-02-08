@@ -311,34 +311,25 @@ export class QueueService {
 
     /**
      * Validate if staff can access this appointment
-     * Checks service assignment and location scope
+     * Checks service assignment (location is already part of service definition)
      */
     async validateStaffAccess(
         staffUserId: string,
         appointmentId: string
     ): Promise<boolean> {
         const [staff, appointment] = await Promise.all([
-            User.findById(staffUserId).select('assignedServiceId assignedServiceIds assignedSubCity assignedWoreda'),
-            Appointment.findById(appointmentId).select('serviceId subCity woreda')
+            User.findById(staffUserId).select('assignedServiceId assignedServiceIds'),
+            Appointment.findById(appointmentId).select('serviceId')
         ]);
 
         if (!staff || !appointment) return false;
 
-        // Check service assignment
+        // Check service assignment - service already has location info
         const serviceIds = Array.isArray(staff.assignedServiceIds) && staff.assignedServiceIds.length > 0
             ? staff.assignedServiceIds.map(id => String(id))
             : (staff.assignedServiceId ? [String(staff.assignedServiceId)] : []);
 
-        if (!serviceIds.includes(String(appointment.serviceId))) {
-            return false;
-        }
-
-        // Check location match
-        if (staff.assignedSubCity && String(staff.assignedSubCity) !== String(appointment.subCity)) {
-            return false;
-        }
-
-        return !(staff.assignedWoreda && String(staff.assignedWoreda) !== String(appointment.woreda));
+        return serviceIds.includes(String(appointment.serviceId));
     }
 }
 

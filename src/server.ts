@@ -17,6 +17,8 @@ import { startPaymentReservationJob } from './jobs/paymentReservationJob.js';
 import { startSmartSmsJob } from './jobs/smartSms.job.js';
 import { startSubscriptionExpiryJob } from './jobs/subscriptionExpiry.job.js';
 import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job.js';
+import { startPaymentReminderJob } from './jobs/subscriptionReminder.job.js';
+import { startAppointmentCleanupJob } from './jobs/appointmentCleanup.job.js';
 import { initRedis, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
 import { validateAndLogEnv } from './config/validateEnv.js';
@@ -84,6 +86,12 @@ validateAndLogEnv();
 
             startSubscriptionRenewalJob();
             console.log('[Cron Job] Subscription renewal job started (runs monthly on 1st at 00:00 Ethiopian Time)');
+
+            startPaymentReminderJob();
+            console.log('[Cron Job] Payment reminder job started (runs daily at 09:00 Ethiopian Time)');
+
+            startAppointmentCleanupJob();
+            console.log('[Cron Job] Appointment cleanup job started (runs daily at 02:00 Ethiopian Time)');
         });
 
         // Graceful shutdown

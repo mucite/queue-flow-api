@@ -92,28 +92,60 @@ export const getQueue = async (req: Request, res: Response) => {
 };
 
 export const connectQueueEvents = async (req: Request, res: Response) => {
-    const { serviceIds, error } = await resolveServiceIds(req.query.serviceId, req.query.slug);
-    if (error) {
-        return res.status(400).json({ message: error });
+    try {
+        const { serviceIds, error } = await resolveServiceIds(req.query.serviceId, req.query.slug);
+        if (error) {
+            return res.status(400).json({ message: error });
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering
+
+        if (typeof (res as any).flushHeaders === 'function') {
+            (res as any).flushHeaders();
+        }
+
+        const clientId = addPublicClient(serviceIds, res);
+
+        // Safe write helper
+        const safeWrite = (data: string): boolean => {
+            if (res.writableEnded || res.destroyed) {
+                return false;
+            }
+            try {
+                return res.write(data);
+            } catch (error) {
+                console.error('SSE write error:', error);
+                return false;
+            }
+        };
+
+        safeWrite('event: connected\n');
+        safeWrite(`data: ${JSON.stringify({ ok: true })}\n\n`);
+
+        const heartbeatId = setInterval(() => {
+            if (!safeWrite(': keep-alive\n\n')) {
+                clearInterval(heartbeatId);
+                removePublicClient(clientId);
+            }
+        }, 25000);
+
+        req.on('close', () => {
+            clearInterval(heartbeatId);
+            removePublicClient(clientId);
+        });
+
+        res.on('error', (error) => {
+            console.error('SSE connection error:', error);
+            clearInterval(heartbeatId);
+            removePublicClient(clientId);
+        });
+    } catch (error) {
+        console.error('Failed to establish SSE connection:', error);
+        if (!res.headersSent) {
+            res.status(500).json({ message: 'Failed to establish event stream' });
+        }
     }
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    if (typeof (res as any).flushHeaders === 'function') {
-        (res as any).flushHeaders();
-    }
-
-    const clientId = addPublicClient(serviceIds, res);
-    res.write('event: connected\n');
-    res.write(`data: ${JSON.stringify({ ok: true })}\n\n`);
-
-    const heartbeatId = setInterval(() => {
-        res.write(': keep-alive\n\n');
-    }, 25000);
-
-    req.on('close', () => {
-        clearInterval(heartbeatId);
-        removePublicClient(clientId);
-    });
 };

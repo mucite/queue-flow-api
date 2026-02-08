@@ -8,7 +8,8 @@ export const CACHE_NAMESPACES = {
   PROVIDER_STATUS: 'status:',
   SERVICE_PROVIDER: 'svc-prov:',
   SERVICE_LIST: 'svc-list:',
-  APPOINTMENT_COUNT: 'appt-count:'
+  APPOINTMENT_COUNT: 'appt-count:',
+  STAFF_COUNT: 'staff-count:'
 };
 
 export class CacheService {

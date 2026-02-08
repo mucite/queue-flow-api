@@ -19,25 +19,29 @@ import {
     updateServiceMetadata,
     getPendingActivation
 } from '../controllers/admin.service.controller.js';
+import {
+    generateTaxReport,
+    generateTaxSummary
+} from '../controllers/taxReport.controller.js';
 
 const router = Router();
 
-// Appointment timeout management
 router.post('/timeout/trigger', auth, role('ADMIN'), triggerTimeoutCheck);
 router.get('/timeout/stats', auth, role('ADMIN'), getTimeoutStats);
 router.get('/timeout/overrides', auth, role('ADMIN'), getOverrideStats);
 
-// Money monitoring and financial statistics
 router.get('/money/overview', auth, role('ADMIN'), getMoneyOverview);
 router.get('/money/transactions', auth, role('ADMIN'), getTransactionHistory);
 router.get('/money/daily-flow', auth, role('ADMIN'), getDailyMoneyFlow);
 
-// Service rollout management
 router.get('/services/rollout-status', auth, role('ADMIN'), getRolloutStatus);
 router.get('/services/pending-activation', auth, role('ADMIN'), getPendingActivation);
 router.post('/services/:id/activate', auth, role('ADMIN'), activateService);
 router.post('/services/:id/deactivate', auth, role('ADMIN'), deactivateService);
 router.post('/services/activate-by-priority', auth, role('ADMIN'), bulkActivateByPriority);
 router.patch('/services/:id/metadata', auth, role('ADMIN'), updateServiceMetadata);
+
+router.get('/tax-report', auth, role('ADMIN'), generateTaxReport);
+router.get('/tax-summary', auth, role('ADMIN'), generateTaxSummary);
 
 export default router;

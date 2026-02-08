@@ -3,11 +3,12 @@
  * Single source of truth for all subscription-related settings
  */
 
-export type SubscriptionTier = 'FREE' | 'STANDARD' | 'PRO';
+export type SubscriptionTier = 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE';
 
 export interface TierPricing {
-    monthly: number;
+    monthly: number;  // For ENTERPRISE, use 0 (contact sales for actual price)
     currency: 'ETB';
+    displayAsCustom?: boolean;  // Display as "Custom" in UI
 }
 
 export interface TierLimits {
@@ -33,50 +34,56 @@ export interface TierConfig {
 
 /**
  * Subscription tier configuration
+ * Updated pricing: STARTER 1,500 ETB | PROFESSIONAL 2,500 ETB | ENTERPRISE custom
+ *
+ * NOTE: STARTER has limited appointments (1,000/month) to match desk capacity
+ * 3 desks × 8 hours/day × 4 appointments/hour × 30 days ≈ 2,880 theoretical max
+ * Setting at 1,000/month gives reasonable capacity with buffer
  */
 export const SUBSCRIPTION_CONFIG: Record<SubscriptionTier, TierConfig> = {
-    FREE: {
+    STARTER: {
         pricing: {
-            monthly: 0,
+            monthly: 1500,
             currency: 'ETB'
         },
         limits: {
-            services: 1,
-            desks: 1,
-            monthlyAppointments: 30,
-            staff: 1
+            services: 3,                  // 3 service locations
+            desks: 3,                     // 3 desks per service
+            monthlyAppointments: 1000,    // 1,000 appointments/month (not unlimited - matches capacity)
+            staff: 5                      // 5 staff members
         },
         features: {
             prioritySupport: false,
             advancedAnalytics: false,
-            analytics: false,
-            emailSupport: false
+            analytics: true,              // Basic analytics
+            emailSupport: true            // Email support
         },
         isActive: true
     },
-    STANDARD: {
+    PROFESSIONAL: {
         pricing: {
-            monthly: 1000,
+            monthly: 2500,
             currency: 'ETB'
         },
         limits: {
-            services: 3,
-            desks: 3,
-            monthlyAppointments: 200,
-            staff: 3
+            services: 10,                 // 10 service locations (not unlimited)
+            desks: 10,                    // 10 desks per service
+            monthlyAppointments: 5000,    // 5,000 appointments/month (not unlimited)
+            staff: 20                     // 20 staff members
         },
         features: {
-            prioritySupport: false,
-            advancedAnalytics: false,
+            prioritySupport: true,        // Priority support
+            advancedAnalytics: true,      // Advanced analytics
             analytics: true,
             emailSupport: true
         },
         isActive: true
     },
-    PRO: {
+    ENTERPRISE: {
         pricing: {
-            monthly: 2000,
-            currency: 'ETB'
+            monthly: 0,                   // Contact sales for pricing (0 = custom pricing)
+            currency: 'ETB',
+            displayAsCustom: true         // Display as "Custom" in UI
         },
         limits: {
             services: Infinity,
@@ -89,6 +96,7 @@ export const SUBSCRIPTION_CONFIG: Record<SubscriptionTier, TierConfig> = {
             advancedAnalytics: true,
             analytics: true,
             emailSupport: true
+            // Plus: Dedicated account manager, custom integrations, SLA, 24/7 support
         },
         isActive: true
     }
@@ -119,9 +127,21 @@ export function getTierConfig(tier: SubscriptionTier): TierConfig {
 
 /**
  * Get price for a specific tier
+ * Returns 0 for ENTERPRISE (custom pricing - contact sales)
  */
 export function getTierPrice(tier: SubscriptionTier): number {
     return SUBSCRIPTION_CONFIG[tier].pricing.monthly;
+}
+
+/**
+ * Get display price for a tier (returns "Custom" for ENTERPRISE)
+ */
+export function getTierDisplayPrice(tier: SubscriptionTier): string | number {
+    const config = SUBSCRIPTION_CONFIG[tier];
+    if (config.pricing.displayAsCustom) {
+        return 'Custom';
+    }
+    return config.pricing.monthly;
 }
 
 /**
@@ -173,7 +193,7 @@ export function isValidTierTransition(fromTier: SubscriptionTier, toTier: Subscr
  * Get available upgrade options for a tier
  */
 export function getAvailableUpgrades(currentTier: SubscriptionTier): SubscriptionTier[] {
-    const tierOrder: SubscriptionTier[] = ['FREE', 'STANDARD', 'PRO'];
+    const tierOrder: SubscriptionTier[] = ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'];
     const currentIndex = tierOrder.indexOf(currentTier);
 
     return tierOrder
@@ -189,7 +209,7 @@ export function getAvailableDowngrades(currentTier: SubscriptionTier): Subscript
         return [];
     }
 
-    const tierOrder: SubscriptionTier[] = ['FREE', 'STANDARD', 'PRO'];
+    const tierOrder: SubscriptionTier[] = ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'];
     const currentIndex = tierOrder.indexOf(currentTier);
 
     return tierOrder
@@ -198,17 +218,17 @@ export function getAvailableDowngrades(currentTier: SubscriptionTier): Subscript
 }
 
 /**
- * Check if tier is an upgrade from current tier
+ * Check if a tier is an upgrade from the current tier
  */
 export function isUpgrade(currentTier: SubscriptionTier, targetTier: SubscriptionTier): boolean {
-    const tierOrder: SubscriptionTier[] = ['FREE', 'STANDARD', 'PRO'];
+    const tierOrder: SubscriptionTier[] = ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'];
     return tierOrder.indexOf(targetTier) > tierOrder.indexOf(currentTier);
 }
 
 /**
- * Check if tier is a downgrade from current tier
+ * Check if a tier is a downgrade from the current tier
  */
 export function isDowngrade(currentTier: SubscriptionTier, targetTier: SubscriptionTier): boolean {
-    const tierOrder: SubscriptionTier[] = ['FREE', 'STANDARD', 'PRO'];
+    const tierOrder: SubscriptionTier[] = ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'];
     return tierOrder.indexOf(targetTier) < tierOrder.indexOf(currentTier);
 }

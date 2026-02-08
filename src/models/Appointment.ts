@@ -4,8 +4,10 @@ export interface IAppointment extends Document {
     userId: Types.ObjectId;
     serviceId: Types.ObjectId;
     appointmentDate: string;
+    appointmentTime?: string; // HH:MM format (e.g., "09:00")
     queueNumber: number;
-    status: 'WAITING' | 'SERVING' | 'COMPLETED' | 'MISSED' | 'CANCELLED' | 'MISSED_TIMEOUT' | 'MISSED_EXPIRED';
+    status: 'WAITING' | 'SERVING' | 'COMPLETED' | 'MISSED' | 'CANCELLED' | 'MISSED_TIMEOUT' | 'MISSED_EXPIRED' | 'SCHEDULED';
+    bookingType?: 'WALK_IN' | 'APPOINTMENT';
     providerName?: string;
     subCity?: string;
     woreda?: string;
@@ -23,6 +25,11 @@ export interface IAppointment extends Document {
     cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN' | 'SYSTEM' | 'STAFF';
     cancelledAt?: Date;
     disputeStatus?: 'PENDING' | 'APPROVED_REFUND' | 'REJECTED';
+
+    // Payment method tracking
+    paymentMethod?: 'CHAPA' | 'WALK_IN_ASSISTED';
+    assistedByStaff?: Types.ObjectId; // Staff who helped with walk-in booking
+
     // SMS tracking
     sms2HourReminderSent?: boolean; // Legacy: fixed 2-hour reminder
     smartSmsSent?: boolean; // New: smart queue-based SMS
@@ -34,8 +41,10 @@ const AppointmentSchema = new Schema<IAppointment>({
     userId: { type: Schema.Types.ObjectId, ref: 'User' },
     serviceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     appointmentDate: String,
+    appointmentTime: String,
     queueNumber: Number,
-    status: { type: String, enum: ['WAITING','SERVING','COMPLETED','MISSED','CANCELLED','MISSED_TIMEOUT','MISSED_EXPIRED'], default:'WAITING' },
+    status: { type: String, enum: ['WAITING','SERVING','COMPLETED','MISSED','CANCELLED','MISSED_TIMEOUT','MISSED_EXPIRED','SCHEDULED'], default:'WAITING' },
+    bookingType: { type: String, enum: ['WALK_IN', 'APPOINTMENT'] },
     providerName: String,
     subCity: String,
     woreda: String,
@@ -50,9 +59,14 @@ const AppointmentSchema = new Schema<IAppointment>({
     platformWithdrawalStatus: { type: String, enum: ['PENDING', 'PAID'], default: 'PENDING' },
     assignedDeskNumber: { type: Number },
     cancellationReason: { type: String },
-    cancelledByRole: { type: String, enum: ['CUSTOMER', 'PROVIDER', 'ADMIN', 'SYSTEM'] },
+    cancelledByRole: { type: String, enum: ['CUSTOMER', 'PROVIDER', 'ADMIN', 'SYSTEM', 'STAFF'] },
     cancelledAt: { type: Date },
     disputeStatus: { type: String, enum: ['PENDING', 'APPROVED_REFUND', 'REJECTED'] },
+
+    // Payment method tracking
+    paymentMethod: { type: String, enum: ['CHAPA', 'WALK_IN_ASSISTED'] },
+    assistedByStaff: { type: Schema.Types.ObjectId, ref: 'User' },
+
     // SMS tracking
     sms2HourReminderSent: { type: Boolean, default: false },
     smartSmsSent: { type: Boolean, default: false },

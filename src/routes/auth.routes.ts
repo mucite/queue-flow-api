@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { register, login, registerStaff, logout, quickRegister, requestOTP, verifyOTP } from '../controllers/auth.controller.js';
+import { register, login, registerStaff, logout, quickRegister, requestOTP, verifyOTP, upgradeToOnline } from '../controllers/auth.controller.js';
 import {
     adminLogin,
     setup2FA,
@@ -52,6 +52,16 @@ router.post('/verify-otp',
         body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits')
     ]),
     verifyOTP
+);
+
+// POST /auth/upgrade-to-online - Upgrade assisted user to online user
+router.post('/upgrade-to-online',
+    validate([
+        validators.ethiopianPhone,
+        body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
+        body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters')
+    ]),
+    upgradeToOnline
 );
 
 router.post('/register/staff',

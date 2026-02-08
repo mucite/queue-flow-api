@@ -10,8 +10,17 @@ type Client = {
 const clients = new Map<string, Client>();
 
 const writeEvent = (client: Client, event: string, payload: any) => {
-    client.res.write(`event: ${event}\n`);
-    client.res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    try {
+        if (client.res.writableEnded || client.res.destroyed) {
+            return false;
+        }
+        client.res.write(`event: ${event}\n`);
+        client.res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        return true;
+    } catch (error) {
+        console.error('Failed to write SSE event:', error);
+        return false;
+    }
 };
 
 export const addClient = (userId: string, role: string, res: Response) => {

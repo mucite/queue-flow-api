@@ -2,7 +2,7 @@ import { Router } from 'express';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import requireActiveSubscription from '../middleware/requireActiveSubscription.js';
-import { checkCanCreateService, checkCanAddDesk } from '../middleware/subscriptionLimits.js';
+import { checkCanCreateService, checkCanAddDesk, checkCanAddStaff } from '../middleware/subscriptionLimits.js';
 import { registerProvider, getMyServices, getMyStaff, registerProviderStaff, createProviderService, updateProviderService, getMyProfile, updateMyProfile, deleteProviderService, deleteProviderStaff, updateProviderStaff, deleteProviderAccount } from '../controllers/provider.controller.js';
 
 const router = Router();
@@ -22,7 +22,7 @@ router.delete('/me/services/:id', auth, role('PROVIDER'), requireActiveSubscript
 
 // Staff routes - require active subscription (blocked if payment pending)
 router.get('/me/staff', auth, role('PROVIDER'), requireActiveSubscription, getMyStaff);
-router.post('/me/staff', auth, role('PROVIDER'), requireActiveSubscription, registerProviderStaff);
+router.post('/me/staff', auth, role('PROVIDER'), requireActiveSubscription, checkCanAddStaff, registerProviderStaff);
 router.patch('/me/staff/:id', auth, role('PROVIDER'), requireActiveSubscription, updateProviderStaff);
 router.delete('/me/staff/:id', auth, role('PROVIDER'), requireActiveSubscription, deleteProviderStaff);
 

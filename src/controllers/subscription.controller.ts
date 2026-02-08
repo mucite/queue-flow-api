@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service.js';
+import { sendSMS } from '../services/sms.service.js';
 import { getProviderSubscription, getProviderUsageStats, invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
 import {
     SubscriptionTier,
@@ -16,6 +17,7 @@ import {
     isDowngrade,
     TRANSITION_RULES
 } from '../config/subscription.config.js';
+import { t } from '../utils/i18n.js';
 
 const parsePeriod = (period: string) => {
     const [yearStr, monthStr] = period.split('-');
@@ -31,7 +33,6 @@ const parsePeriod = (period: string) => {
  */
 export const getTierConfigurations = async (req: Request, res: Response) => {
     try {
-        // Transform config into a cleaner format for frontend
         const tiers = Object.keys(SUBSCRIPTION_CONFIG).map((tierName) => {
             const tier = tierName as SubscriptionTier;
             const config = getTierConfig(tier);
@@ -125,23 +126,23 @@ export const checkPaymentStatus = async (req: Request, res: Response) => {
                     // Update subscription to ACTIVE
                     const subscription = await ProviderSubscription.findById(payment.subscriptionId);
                     if (subscription) {
-                        const nextMonth = new Date();
-                        nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-                        nextMonth.setUTCDate(1);
-                        nextMonth.setUTCHours(0, 0, 0, 0);
+                        const now = new Date();
+
+                        // Set expiration to exactly 30 days from payment (not calendar month)
+                        const expiresAt = new Date(now);
+                        expiresAt.setDate(expiresAt.getDate() + 30);
 
                         subscription.status = 'ACTIVE';
                         subscription.paymentId = payment._id;
                         subscription.txId = payment.chapaReference;
-                        subscription.paidAt = new Date();
-                        subscription.expiresAt = nextMonth; // Expires at start of next month
+                        subscription.paidAt = now;
+                        subscription.expiresAt = expiresAt;
+                        subscription.paidAmount = payment.amount;
                         await subscription.save();
 
-                        // Invalidate caches after subscription payment
                         await invalidateProviderStatus(providerId);
                         await invalidateSubscriptionCache(providerId);
 
-                        // Notify provider
                         sendToUser(providerId, 'subscription-paid', {
                             subscriptionId: subscription._id,
                             tier: subscription.tier,
@@ -160,13 +161,11 @@ export const checkPaymentStatus = async (req: Request, res: Response) => {
                         });
                     }
                 } else {
-                    // Payment verification returned but payment failed/cancelled
                     payment.status = 'FAILED';
                     payment.chapaResponse = verification;
                     payment.failedAt = new Date();
                     await payment.save();
 
-                    // Update subscription status to EXPIRED
                     const subscription = await ProviderSubscription.findById(payment.subscriptionId);
                     if (subscription && subscription.status === 'PENDING') {
                         subscription.status = 'EXPIRED';
@@ -182,11 +181,9 @@ export const checkPaymentStatus = async (req: Request, res: Response) => {
                 }
             } catch (verifyError) {
                 console.error('Chapa verification error:', verifyError);
-                // Network/API error - keep PENDING so user can retry
             }
         }
 
-        // Return current status
         res.json({
             status: payment.status,
             period: payment.period,
@@ -216,7 +213,6 @@ export const listAllSubscriptions = async (req: Request, res: Response) => {
             .limit(100)
             .lean();
 
-        // Filter out subscriptions with deleted providers (providerId is null)
         const validSubscriptions = subscriptions.filter(sub => sub.providerId !== null);
 
         res.json(validSubscriptions);
@@ -233,14 +229,13 @@ export const generateMonthlyInvoices = async (req: Request, res: Response) => {
         const now = new Date();
         const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 
-        // Find all STANDARD/PRO subscriptions from last month that have autoRenew enabled
         const lastMonth = new Date(now);
         lastMonth.setUTCMonth(lastMonth.getUTCMonth() - 1);
         const lastPeriod = `${lastMonth.getUTCFullYear()}-${String(lastMonth.getUTCMonth() + 1).padStart(2, '0')}`;
 
         const lastMonthPaidSubs = await ProviderSubscription.find({
             period: lastPeriod,
-            tier: { $in: ['STANDARD', 'PRO'] },
+            tier: { $in: ['PROFESSIONAL', 'ENTERPRISE'] },
             status: 'ACTIVE',
             autoRenew: true
         });
@@ -248,7 +243,6 @@ export const generateMonthlyInvoices = async (req: Request, res: Response) => {
         const created: any[] = [];
 
         for (const oldSub of lastMonthPaidSubs) {
-            // Check if current month subscription already exists
             const existing = await ProviderSubscription.findOne({
                 providerId: oldSub.providerId,
                 period: currentPeriod
@@ -258,7 +252,6 @@ export const generateMonthlyInvoices = async (req: Request, res: Response) => {
 
             const tierPrice = getTierPrice(oldSub.tier);
 
-            // Create new subscription for current month (PENDING payment)
             const newSub = await ProviderSubscription.create({
                 providerId: oldSub.providerId,
                 period: currentPeriod,
@@ -270,7 +263,6 @@ export const generateMonthlyInvoices = async (req: Request, res: Response) => {
 
             created.push(newSub);
 
-            // Notify provider
             sendToUser(String(oldSub.providerId), 'subscription-invoice-created', {
                 subscriptionId: newSub._id,
                 tier: oldSub.tier,
@@ -295,13 +287,13 @@ export const generateMonthlyInvoices = async (req: Request, res: Response) => {
  */
 export const grantTierTrial = async (req: Request, res: Response) => {
     try {
-        const { providerId, tier = 'PRO', months = 1 } = req.body;
+        const { providerId, tier = 'PROFESSIONAL', months = 1 } = req.body;
 
         if (!providerId) {
             return res.status(400).json({ message: 'providerId is required' });
         }
 
-        if (!tier || !['STANDARD', 'PRO'].includes(tier)) {
+        if (!tier || !['PROFESSIONAL', 'ENTERPRISE'].includes(tier)) {
             return res.status(400).json({ message: 'tier must be STANDARD or PRO' });
         }
 
@@ -315,22 +307,27 @@ export const grantTierTrial = async (req: Request, res: Response) => {
         const now = new Date();
         const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 
-        // Update or create subscription
+        // Update or create a subscription-use exact 30 days per month
         const expiresAt = new Date(now);
-        expiresAt.setUTCMonth(expiresAt.getUTCMonth() + months);
+        const daysToAdd = months * 30;
+        expiresAt.setDate(expiresAt.getDate() + daysToAdd);
 
         const subscription = await ProviderSubscription.findOneAndUpdate(
             { providerId, period: currentPeriod },
             {
                 tier: targetTier,
                 amount: 0,
+                paidAmount: 0,
                 status: 'ACTIVE',
                 paidAt: now,
                 expiresAt,
-                autoRenew: false // Don't auto-renew trials
+                autoRenew: false
             },
             { new: true, upsert: true }
         );
+
+        await invalidateProviderStatus(providerId);
+        await invalidateSubscriptionCache(providerId);
 
         res.status(201).json({
             subscription,
@@ -365,23 +362,21 @@ export const upgradeToStandard = async (req: Request, res: Response) => {
             subscription = await ProviderSubscription.create({
                 providerId,
                 period: currentPeriod,
-                tier: 'FREE',
+                tier: 'STARTER',
                 amount: 0,
                 status: 'ACTIVE'
             });
         }
 
-        // Check if already STANDARD or higher
-        if (subscription.tier === 'STANDARD' || subscription.tier === 'PRO') {
-            return res.status(400).json({ message: `Already on ${subscription.tier} tier` });
+        if (subscription.tier === 'PROFESSIONAL' || subscription.tier === 'ENTERPRISE') {
+            return res.status(400).json({ message: `Already on ${subscription.tier} plan` });
         }
 
-        // Create STANDARD subscription with PENDING payment
         const standardSubscription = await ProviderSubscription.findOneAndUpdate(
             { providerId, period: currentPeriod },
             {
-                tier: 'STANDARD',
-                amount: getTierPrice('STANDARD'),
+                tier: 'PROFESSIONAL',
+                amount: getTierPrice('PROFESSIONAL'),
                 status: 'PENDING',
                 autoRenew: true
             },
@@ -390,7 +385,7 @@ export const upgradeToStandard = async (req: Request, res: Response) => {
 
         res.json({
             subscription: standardSubscription,
-            message: 'Upgraded to STANDARD tier. Please complete payment to activate.'
+            message: 'Upgraded to STANDARD plan. Please complete payment to activate.'
         });
     } catch (error: any) {
         console.error('Upgrade to STANDARD error:', error);
@@ -409,26 +404,24 @@ export const upgradeToTier = async (req: Request, res: Response) => {
         }
 
         const { tier } = req.body;
-        if (!tier || !['FREE', 'STANDARD', 'PRO'].includes(tier)) {
-            return res.status(400).json({ message: 'Invalid tier. Must be FREE, STANDARD, or PRO' });
+        if (!tier || !['STARTER', 'PROFESSIONAL', 'ENTERPRISE'].includes(tier)) {
+            return res.status(400).json({ message: 'Invalid tier. Must be STARTER, PROFESSIONAL, or ENTERPRISE' });
         }
 
         const targetTier = tier as SubscriptionTier;
         const now = new Date();
 
-        // Get current subscription
         const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
         let currentSubscription = await ProviderSubscription.findOne({
             providerId,
             period: currentPeriod
         });
 
-        // Create subscription if doesn't exist
         if (!currentSubscription) {
             currentSubscription = await ProviderSubscription.create({
                 providerId,
                 period: currentPeriod,
-                tier: 'FREE',
+                tier: 'STARTER',
                 amount: 0,
                 status: 'ACTIVE'
             });
@@ -448,7 +441,7 @@ export const upgradeToTier = async (req: Request, res: Response) => {
 
         // Check if already on this tier with ACTIVE status
         if (currentTier === targetTier && currentSubscription.status === 'ACTIVE') {
-            return res.status(400).json({ message: `Already on ${targetTier} tier` });
+            return res.status(400).json({ message: `Already on ${targetTier} plan` });
         }
 
         const tierPrice = getTierPrice(targetTier);
@@ -494,8 +487,8 @@ export const upgradeToTier = async (req: Request, res: Response) => {
         res.json({
             subscription: updatedSubscription,
             message: tierPrice === 0
-                ? `Upgraded to ${targetTier} tier`
-                : `Upgraded to ${targetTier} tier. Please complete payment to activate.`
+                ? `Upgraded to ${targetTier} plan`
+                : `Upgraded to ${targetTier} plan. Please complete payment to activate.`
         });
     } catch (error: any) {
         console.error('Upgrade to tier error:', error);
@@ -525,15 +518,32 @@ export const initializePaidTierPayment = async (req: Request, res: Response) => 
             return res.status(404).json({ message: 'No subscription found. Please upgrade first.' });
         }
 
-        if (subscription.tier === 'FREE') {
-            return res.status(400).json({ message: 'FREE tier does not require payment' });
-        }
-
+        // Allow payment for all tiers after trial expires
         if (subscription.status === 'ACTIVE' && subscription.expiresAt && subscription.expiresAt > now) {
             return res.status(400).json({ message: 'Subscription already active and paid' });
         }
 
-        const amount = getTierPrice(subscription.tier);
+        // Determine payment amount:
+        // - If subscription.amount > 0: Use it (admin may have set custom amount or previous payment amount)
+        // - Otherwise: Use standard tier price from config
+        let amount = subscription.amount;
+        if (!amount || amount <= 0) {
+            amount = getTierPrice(subscription.tier);
+        }
+
+        // For ENTERPRISE with no amount set, require admin to set custom amount first
+        if (subscription.tier === 'ENTERPRISE' && amount === 0) {
+            return res.status(400).json({
+                message: 'ENTERPRISE plan requires custom pricing. Please contact support to set up your subscription amount.'
+            });
+        }
+
+        // Validate amount > 0
+        if (amount <= 0) {
+            return res.status(400).json({
+                message: 'Invalid subscription amount. Please contact support.'
+            });
+        }
 
         // Check for existing PENDING payment for this subscription
         let existingPayment = await SubscriptionPayment.findOne({
@@ -648,8 +658,8 @@ export const downgradeSubscription = async (req: Request, res: Response) => {
         }
 
         const { tier } = req.body;
-        if (!tier || !['FREE', 'STANDARD', 'PRO'].includes(tier)) {
-            return res.status(400).json({ message: 'Invalid tier. Must be FREE, STANDARD, or PRO' });
+        if (!tier || !['STARTER', 'PROFESSIONAL', 'ENTERPRISE'].includes(tier)) {
+            return res.status(400).json({ message: 'Invalid tier. Must be STARTER, PROFESSIONAL, or ENTERPRISE' });
         }
 
         const targetTier = tier as SubscriptionTier;
@@ -684,11 +694,11 @@ export const downgradeSubscription = async (req: Request, res: Response) => {
 
         // Check if already on this tier
         if (currentTier === targetTier) {
-            return res.status(400).json({ message: `Already on ${targetTier} tier` });
+            return res.status(400).json({ message: `Already on ${targetTier} plan` });
         }
 
         // If current tier is FREE or no expiry date, downgrade immediately (shouldn't normally happen)
-        if (currentTier === 'FREE' || !subscription.expiresAt) {
+        if (currentTier === 'STARTER' || !subscription.expiresAt) {
             const tierPrice = getTierPrice(targetTier);
             subscription.tier = targetTier;
             subscription.amount = tierPrice;
@@ -704,7 +714,7 @@ export const downgradeSubscription = async (req: Request, res: Response) => {
 
             return res.json({
                 subscription,
-                message: `Downgraded to ${targetTier} tier immediately`,
+                message: `Downgraded to ${targetTier} plan immediately`,
                 immediate: true
             });
         }
@@ -714,7 +724,9 @@ export const downgradeSubscription = async (req: Request, res: Response) => {
         subscription.autoRenew = false; // Prevent auto-renewal at current tier
         await subscription.save();
 
-        // Don't invalidate caches - user continues using current tier until expiry
+        // Invalidate subscription cache so UI shows scheduled downgrade immediately
+        // Note: Provider status cache is NOT invalidated - user keeps current tier limits
+        await invalidateSubscriptionCache(providerId);
 
         // Notify provider
         const expiryDate = subscription.expiresAt.toISOString().split('T')[0];
@@ -742,9 +754,9 @@ export const downgradeSubscription = async (req: Request, res: Response) => {
 };
 
 /**
- * Cancel pending upgrade and revert to FREE tier
+ * Cancel scheduled downgrade
  */
-export const cancelPendingUpgrade = async (req: Request, res: Response) => {
+export const cancelScheduledDowngrade = async (req: Request, res: Response) => {
     try {
         const providerId = (req as any).user?.id;
         if (!providerId) {
@@ -763,55 +775,62 @@ export const cancelPendingUpgrade = async (req: Request, res: Response) => {
             return res.status(404).json({ message: 'No subscription found' });
         }
 
-        // Only allow cancelling PENDING subscriptions
-        if (subscription.status !== 'PENDING') {
-            return res.status(400).json({ message: 'No pending upgrade to cancel' });
+        if (!subscription.scheduledDowngradeTo) {
+            return res.status(400).json({ message: 'No scheduled downgrade to cancel' });
         }
 
-        // Revert to FREE tier
-        subscription.tier = 'FREE';
-        subscription.status = 'ACTIVE';
-        subscription.amount = 0;
-        subscription.paidAt = new Date();
-        subscription.expiresAt = undefined;
-        subscription.autoRenew = false;
+        const previousTarget = subscription.scheduledDowngradeTo;
+        subscription.scheduledDowngradeTo = undefined;
+        subscription.autoRenew = true; // Re-enable auto-renewal
         await subscription.save();
 
-        // Cancel any pending payments
-        await SubscriptionPayment.updateMany(
-            { userId: providerId, status: 'PENDING' },
-            { status: 'CANCELLED', failedAt: new Date() }
-        );
-
-        await invalidateProviderStatus(providerId);
         await invalidateSubscriptionCache(providerId);
 
         res.json({
             subscription,
-            message: 'Upgrade cancelled. Reverted to FREE tier.'
+            message: `Cancelled scheduled downgrade to ${previousTarget}. Your ${subscription.tier} subscription will continue.`
         });
     } catch (error: any) {
-        console.error('Cancel pending upgrade error:', error);
+        console.error('Cancel downgrade error:', error);
         res.status(500).json({ message: error.message });
     }
 };
+
+/**
+ * Cancel pending upgrade and revert to FREE tier
+ */
+/**
+ * REMOVED: cancelPendingUpgrade
+ * Reason: Providers must pay for assigned tiers. No free access by canceling upgrades.
+ * Admins can grant explicit free trials using grantTierTrial endpoint.
+ */
 
 /**
  * Admin: Change provider tier directly
  */
 export const adminChangeTier = async (req: Request, res: Response) => {
     try {
-        const { providerId, tier, months = 1 } = req.body;
+        const { providerId, tier, months = 1, customAmount, extendTrialDays, manualPayment } = req.body;
 
         if (!providerId) {
             return res.status(400).json({ message: 'providerId is required' });
         }
 
-        if (!tier || !['FREE', 'STANDARD', 'PRO'].includes(tier)) {
-            return res.status(400).json({ message: 'Invalid tier. Must be FREE, STANDARD, or PRO' });
+        if (!tier || !['STARTER', 'PROFESSIONAL', 'ENTERPRISE'].includes(tier)) {
+            return res.status(400).json({ message: 'Invalid tier. Must be STARTER, PROFESSIONAL, or ENTERPRISE' });
         }
 
         const targetTier = tier as SubscriptionTier;
+
+        // For ENTERPRISE tier, customAmount (total contract value) is required
+        if (targetTier === 'ENTERPRISE' && customAmount === undefined) {
+            return res.status(400).json({ message: 'Total contract amount is required for ENTERPRISE tier' });
+        }
+
+        // Validate reasonable amount for ENTERPRISE
+        if (targetTier === 'ENTERPRISE' && customAmount !== undefined && customAmount < 1000) {
+            return res.status(400).json({ message: 'ENTERPRISE contract amount must be at least 1,000 ETB' });
+        }
 
         const provider = await User.findById(providerId);
         if (!provider || provider.role !== 'PROVIDER') {
@@ -821,34 +840,244 @@ export const adminChangeTier = async (req: Request, res: Response) => {
         const now = new Date();
         const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 
-        const expiresAt = targetTier !== 'FREE' ? (() => {
-            const expiry = new Date(now);
-            expiry.setUTCMonth(expiry.getUTCMonth() + months);
-            return expiry;
-        })() : undefined;
+        // Check if extending existing trial
+        const existingSubscription = await ProviderSubscription.findOne({
+            providerId,
+            period: currentPeriod
+        });
 
-        const tierPrice = getTierPrice(targetTier);
+        // PROTECT ACTIVE PAID SUBSCRIPTIONS FROM PRICE CHANGES
+        // If subscription is ACTIVE and paid, only allow price changes within 1 day of expiration
+        if (existingSubscription &&
+            existingSubscription.status === 'ACTIVE' &&
+            existingSubscription.paidAt &&
+            existingSubscription.expiresAt &&
+            !manualPayment) { // Allow override if manual payment
 
-        // Update or create subscription
+            const daysUntilExpiry = Math.ceil(
+                (existingSubscription.expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+            );
+
+            // Check if this is a price change (not tier change or trial extension)
+            const isPriceChange = customAmount !== undefined &&
+                                 customAmount !== existingSubscription.amount &&
+                                 existingSubscription.tier === targetTier;
+
+            // Prevent price changes if more than 1 day remains
+            if (isPriceChange && daysUntilExpiry > 1) {
+                const expiryDate = existingSubscription.expiresAt.toISOString().split('T')[0];
+                const message = t(req, 'subscription.cannotChangePriceActive', {
+                    amount: existingSubscription.amount.toLocaleString(),
+                    expiryDate,
+                    daysRemaining: daysUntilExpiry
+                });
+
+                return res.status(400).json({
+                    message,
+                    currentAmount: existingSubscription.amount,
+                    requestedAmount: customAmount,
+                    expiresAt: expiryDate,
+                    daysRemaining: daysUntilExpiry,
+                    canChangePriceOn: new Date(existingSubscription.expiresAt.getTime() - 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+                });
+            }
+
+            // PROTECT ACTIVE PAID SUBSCRIPTIONS FROM IMMEDIATE DOWNGRADES
+            // Schedule downgrades for end of current period (respect what they paid for)
+            const isDowngradeAttempt = isDowngrade(existingSubscription.tier, targetTier);
+
+            if (isDowngradeAttempt && daysUntilExpiry > 0 && !manualPayment) {
+                const expiryDate = existingSubscription.expiresAt.toISOString().split('T')[0];
+
+                // Schedule the downgrade instead of doing it immediately
+                existingSubscription.scheduledDowngradeTo = targetTier;
+                existingSubscription.autoRenew = false; // Prevent auto-renewal at current tier
+                await existingSubscription.save();
+
+                await invalidateSubscriptionCache(providerId);
+
+                sendToUser(providerId, 'subscription-downgrade-scheduled', {
+                    subscriptionId: existingSubscription._id,
+                    fromTier: existingSubscription.tier,
+                    toTier: targetTier,
+                    effectiveDate: expiryDate,
+                    period: currentPeriod
+                });
+
+                const downgradeMsgTranslated = t(req, 'subscription.scheduledDowngrade', {
+                    tier: targetTier,
+                    date: expiryDate,
+                    currentTier: existingSubscription.tier,
+                    daysRemaining: daysUntilExpiry
+                });
+
+                return res.status(200).json({
+                    subscription: existingSubscription,
+                    message: downgradeMsgTranslated,
+                    scheduledDowngrade: {
+                        targetTier,
+                        effectiveDate: expiryDate,
+                        currentTier: existingSubscription.tier,
+                        daysRemaining: daysUntilExpiry
+                    }
+                });
+            }
+        }
+
+        const isExtendingTrial = extendTrialDays && extendTrialDays > 0 &&
+                                existingSubscription &&
+                                existingSubscription.tier === 'STARTER' &&
+                                existingSubscription.amount === 0;
+
+        // Calculate expiration date
+        let expiresAt: Date;
+        if (isExtendingTrial && existingSubscription?.expiresAt) {
+            // Extend from current expiration date
+            const currentExpiry = new Date(existingSubscription.expiresAt);
+            expiresAt = new Date(currentExpiry);
+            expiresAt.setDate(expiresAt.getDate() + extendTrialDays);
+        } else {
+            // New subscription - add exact number of days (30 days per month)
+            expiresAt = new Date(now);
+            const daysToAdd = months * 30;  // 30 days per month (not calendar months)
+            expiresAt.setDate(expiresAt.getDate() + daysToAdd);
+        }
+
+        // Business Model:
+        // - STARTER: Free trial ONLY for first-time providers. Otherwise 1,500 ETB/month
+        // - PROFESSIONAL/ENTERPRISE: Always require payment (no free trial)
+        // - MANUAL PAYMENT: Admin can mark as paid (for bank transfers, cash, etc.)
+        let amount: number;
+        let needsPayment: boolean;
+
+        // Check if this is a first-time subscription (no previous paid subscriptions)
+        const hasHadPaidSubscription = existingSubscription?.paidAt !== undefined;
+
+        if (targetTier === 'STARTER' && !hasHadPaidSubscription && !isExtendingTrial && !manualPayment) {
+            // First-time STARTER assignment - free trial
+            amount = 0;
+            needsPayment = false;
+        } else if (targetTier === 'STARTER' && isExtendingTrial) {
+            // Extending existing trial - keep free
+            amount = 0;
+            needsPayment = false;
+        } else if (targetTier === 'STARTER' && hasHadPaidSubscription && !manualPayment) {
+            amount = getTierPrice('STARTER');
+            needsPayment = true;
+        } else {
+            amount = targetTier === 'ENTERPRISE' && customAmount !== undefined
+                ? customAmount
+                : getTierPrice(targetTier);
+            needsPayment = !manualPayment;
+        }
+
+        let finalExpiresAt: Date | undefined;
+        let finalStatus: 'ACTIVE' | 'PENDING';
+        let finalPaidAt: Date | undefined;
+
+        if (isExtendingTrial) {
+            finalExpiresAt = expiresAt;
+            finalStatus = 'ACTIVE';
+            finalPaidAt = existingSubscription?.paidAt || now;
+        } else if (manualPayment) {
+            finalExpiresAt = expiresAt;
+            finalStatus = 'ACTIVE';
+            finalPaidAt = now;
+        } else if (needsPayment) {
+            finalExpiresAt = undefined;
+            finalStatus = 'PENDING';
+            finalPaidAt = undefined;
+        } else {
+            finalExpiresAt = expiresAt;
+            finalStatus = 'ACTIVE';
+            finalPaidAt = now;
+        }
+
         const subscription = await ProviderSubscription.findOneAndUpdate(
             { providerId, period: currentPeriod },
             {
                 tier: targetTier,
-                amount: tierPrice,
-                status: 'ACTIVE',
-                paidAt: now,
-                expiresAt,
-                autoRenew: false // Admin-granted tiers don't auto-renew
+                amount,
+                ...(finalStatus === 'ACTIVE' && { paidAmount: amount }),
+                status: finalStatus,
+                paidAt: finalPaidAt,
+                expiresAt: finalExpiresAt,
+                autoRenew: false
             },
             { new: true, upsert: true }
         );
 
-        // Invalidate cache
-        invalidateProviderStatus(providerId);
+        await invalidateProviderStatus(providerId);
+        await invalidateSubscriptionCache(providerId);
+
+        const eventData = {
+            tier: targetTier,
+            amount,
+            status: finalStatus,
+            message: t(req, 'subscription.subscriptionUpdated')
+        };
+        console.log('Sending subscription-updated event to provider:', String(providerId), eventData);
+        sendToUser(String(providerId), 'subscription-updated', eventData);
+
+        // Calculate effective monthly rate for ENTERPRISE
+        const effectiveMonthlyRate = targetTier === 'ENTERPRISE' && months > 0
+            ? Math.round(amount / months)
+            : amount;
+
+        let message = '';
+        if (isExtendingTrial) {
+            // Extending existing STARTER trial
+            const totalDays = Math.ceil((expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+            const expiryDate = expiresAt.toISOString().split('T')[0];
+            message = t(req, 'subscription.extendedTrial', {
+                days: extendTrialDays,
+                expiryDate,
+                totalDays
+            });
+            if (provider.phone) {
+                await sendSMS(provider.phone, `✨ Your STARTER trial has been extended by ${extendTrialDays} days! You now have ${totalDays} days remaining. Login at teraye.com`);
+            }
+        } else if (manualPayment) {
+            // MANUAL PAYMENT - Admin confirmed offline payment (bank transfer, cash, etc.)
+            const activeDays = Math.ceil((expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+            const expiryDate = expiresAt.toISOString().split('T')[0];
+            message = t(req, 'subscription.manualPaymentActivated', {
+                tier: targetTier,
+                amount: amount.toLocaleString(),
+                months,
+                expiryDate,
+                activeDays
+            });
+            if (provider.phone) {
+                await sendSMS(provider.phone, `🎉 ${targetTier} plan ACTIVATED! Your payment of ${amount.toLocaleString()} ETB has been confirmed. Valid for ${activeDays} days. Login at teraye.com`);
+            }
+        } else if (needsPayment) {
+            // PROFESSIONAL/ENTERPRISE - payment required via Chapa
+            message = `Set ${targetTier} plan: ${amount.toLocaleString()} ETB for ${months} month(s). Provider must complete payment to activate.`;
+            if (provider.phone) {
+                const planName = targetTier === 'ENTERPRISE' ? 'ENTERPRISE' : `${targetTier} (${amount.toLocaleString()} ETB/mo)`;
+                await sendSMS(provider.phone, `🎉 ${planName} plan assigned! Pay ${amount.toLocaleString()} ETB to activate. Login at teraye.com`);
+            }
+        } else {
+            // STARTER - free trial granted
+            const trialDays = Math.ceil((expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+            const expiryDate = expiresAt.toISOString().split('T')[0];
+            message = t(req, 'subscription.trialGranted', {
+                days: trialDays,
+                expiryDate
+            });
+            if (provider.phone) {
+                await sendSMS(provider.phone, `🎉 STARTER plan activated with ${trialDays}-day FREE trial! Login at teraye.com to start using your services.`);
+            }
+        }
 
         res.status(200).json({
             subscription,
-            message: `Changed provider ${providerId} to ${targetTier} tier${targetTier !== 'FREE' ? ` for ${months} month(s)` : ''}`
+            message,
+            effectiveMonthlyRate: targetTier === 'ENTERPRISE' && (needsPayment || manualPayment) ? effectiveMonthlyRate : undefined,
+            requiresPayment: needsPayment,
+            isTrial: !needsPayment && !manualPayment,
+            manualPaymentConfirmed: manualPayment || false
         });
     } catch (error: any) {
         console.error('Admin change tier error:', error);

@@ -52,6 +52,8 @@ export interface IUser extends Document {
     trustScore: number; // 0-100, calculated based on activity
     completedAppointments: number;
     missedAppointments: number;
+    // Two-Tier System: Staff-Assisted vs Online Self-Service
+    isAssistedUser: boolean; // true = Staff-assisted only (no password needed), false = Online user (password required)
 }
 
 const UserSchema = new Schema<IUser>({
@@ -105,7 +107,9 @@ const UserSchema = new Schema<IUser>({
     verificationStatus: { type: String, enum: ['NONE', 'PHONE_ONLY', 'FIN_PENDING', 'FIN_VERIFIED'], default: 'NONE' },
     trustScore: { type: Number, default: 0 },
     completedAppointments: { type: Number, default: 0 },
-    missedAppointments: { type: Number, default: 0 }
+    missedAppointments: { type: Number, default: 0 },
+    // Two-Tier System: Staff-Assisted vs Online Self-Service
+    isAssistedUser: { type: Boolean, default: false } // false = Online user (default), true = Staff-assisted only
 }, { timestamps: true });
 
 // Performance indexes for role-based queries

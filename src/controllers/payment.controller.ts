@@ -500,9 +500,16 @@ async function processSuccessfulSubscriptionPayment(payment: any, chapaResponse:
     // Update subscription invoice
     const subscription = await ProviderSubscription.findById(payment.subscriptionId);
     if (subscription) {
+        const now = new Date();
         subscription.status = 'ACTIVE';
         subscription.paymentId = payment._id;
-        subscription.paidAt = new Date();
+        subscription.paidAt = now;
+
+        // Set expiration to 30 days from now (not calendar month)
+        const expiresAt = new Date(now);
+        expiresAt.setDate(expiresAt.getDate() + 30);
+        subscription.expiresAt = expiresAt;
+
         await subscription.save();
 
         // Invalidate provider status cache

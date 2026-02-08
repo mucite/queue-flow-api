@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability } from '../controllers/appointment.controller.js';
+import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking } from '../controllers/appointment.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { checkCanBookAppointment } from '../middleware/subscriptionLimits.js';
@@ -7,6 +7,24 @@ import { validate, validators } from '../middleware/validation.js';
 import { body, query } from 'express-validator';
 
 const router = Router();
+
+// POST /appointments/staff-assisted - Staff books appointment for citizen (no payment)
+router.post('/staff-assisted',
+    auth,
+    role('STAFF', 'ADMIN', 'PROVIDER'),
+    validate([
+        body('citizenPhone')
+            .matches(/^0[79]\d{8}$/)
+            .withMessage('Invalid Ethiopian phone number. Format: 09xxxxxxxx or 07xxxxxxxx'),
+        body('citizenFirstName').optional().isString().trim(),
+        body('citizenFatherName').optional().isString().trim(),
+        body('serviceId').isMongoId().withMessage('Invalid service ID'),
+        body('appointmentDate').isISO8601().toDate().withMessage('Invalid appointment date'),
+        body('appointmentTime').matches(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/).withMessage('Time must be in HH:MM format'),
+        body('notes').optional().isString().trim(),
+    ]),
+    staffAssistedBooking
+);
 
 // POST /appointments - Create appointment with validation
 router.post('/',

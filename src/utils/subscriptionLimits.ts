@@ -9,22 +9,23 @@ import { getCurrentPeriod } from './dateHelpers.js';
 import {
     countProviderServices,
     countProviderAppointments,
+    countProviderStaff,
     invalidateProviderCaches
 } from './providerQueries.js';
 import { cache, CACHE_NAMESPACES } from './cache.js';
 
 /**
  * Cache Configuration
- * Short TTLs to prevent stale data after critical operations:
- * - Subscriptions: 30s (upgrades/payments need quick visibility)
- * - Usage stats: 60s (real-time accuracy for limits)
+ * Optimized TTLs to balance freshness and performance:
+ * - Subscriptions: 5 minutes (manually invalidated on changes)
+ * - Usage stats: 3 minutes (relatively static between operations)
  *
- * Fresh reads (bypass cache) recommended after:
+ * Cache is manually invalidated after:
  * - Payment completion
  * - Subscription upgrades/downgrades
- * - When displaying post-payment confirmation
+ * - Tier changes
  */
-const SUBSCRIPTION_CACHE_TTL = 30; // 30 seconds - short TTL to prevent stale data after upgrades/payments
+const SUBSCRIPTION_CACHE_TTL = 300; // 5 minutes - manually invalidated on changes for better performance
 
 export type { SubscriptionTier };
 
@@ -93,7 +94,7 @@ export async function canCreateService(providerId: string): Promise<{ allowed: b
     if (currentServiceCount >= limits.services) {
         return {
             allowed: false,
-            reason: `${subscription.tier} tier allows only ${limits.services} service(s). Upgrade to PRO for unlimited services.`
+            reason: `${subscription.tier} plan allows only ${limits.services} service(s). Upgrade to ENTERPRISE for unlimited services.`
         };
     }
 
@@ -110,7 +111,32 @@ export async function canAddDesk(providerId: string, currentDeskCount: number): 
     if (currentDeskCount > limits.desks) {
         return {
             allowed: false,
-            reason: `${subscription.tier} tier allows only ${limits.desks} desk(s). Upgrade to PRO for unlimited desks.`
+            reason: `${subscription.tier} plan allows only ${limits.desks} desk(s). Upgrade to ENTERPRISE for unlimited desks.`
+        };
+    }
+
+    return { allowed: true };
+}
+
+/**
+ * Check if provider can add a staff member
+ */
+export async function canAddStaff(providerId: string): Promise<{ allowed: boolean; reason?: string }> {
+    const subscription = await getProviderSubscription(providerId);
+    const limits = getTierLimits(subscription.tier);
+
+    // ENTERPRISE tier has no limits
+    if (subscription.tier === 'ENTERPRISE') {
+        return { allowed: true };
+    }
+
+    // Use cached utility to count staff
+    const currentStaffCount = await countProviderStaff(providerId);
+
+    if (currentStaffCount >= limits.staff) {
+        return {
+            allowed: false,
+            reason: `${subscription.tier} plan allows only ${limits.staff} staff member(s). Upgrade to PROFESSIONAL for more staff.`
         };
     }
 
@@ -124,8 +150,8 @@ export async function canBookAppointment(providerId: string): Promise<{ allowed:
     const subscription = await getProviderSubscription(providerId);
     const limits = getTierLimits(subscription.tier);
 
-    // PRO tier has no limits
-    if (subscription.tier === 'PRO') {
+    // ENTERPRISE tier has no limits
+    if (subscription.tier === 'ENTERPRISE') {
         return { allowed: true };
     }
 
@@ -135,7 +161,7 @@ export async function canBookAppointment(providerId: string): Promise<{ allowed:
     if (appointmentCount >= limits.monthlyAppointments) {
         return {
             allowed: false,
-            reason: `${subscription.tier} tier allows only ${limits.monthlyAppointments} appointments per month. Upgrade to PRO for unlimited appointments.`,
+            reason: `${subscription.tier} plan allows only ${limits.monthlyAppointments} appointments per month. Upgrade to ENTERPRISE for unlimited appointments.`,
             current: appointmentCount,
             limit: limits.monthlyAppointments
         };
@@ -190,7 +216,7 @@ export async function getProviderUsageStats(providerId: string, fresh: boolean =
         }
     };
 
-    await cache.set(cacheKey, stats, { ttl: 60 }); // 1 minute TTL
+    await cache.set(cacheKey, stats, { ttl: 180 }); // 3 minutes - longer TTL for better performance
     return stats;
 }
 
@@ -200,17 +226,20 @@ export async function getProviderUsageStats(providerId: string, fresh: boolean =
 export async function isSubscriptionActive(providerId: string): Promise<boolean> {
     const subscription = await getProviderSubscription(providerId);
 
+    // Handle legacy FREE tier (no expiration check needed)
     if (subscription.tier === 'FREE') {
         return subscription.status === 'ACTIVE';
     }
 
-    if (subscription.tier === 'STANDARD' || subscription.tier === 'PRO') {
-        // Check if paid and not expired
+    // STARTER, PROFESSIONAL, ENTERPRISE: Check if paid and not expired
+    if (subscription.tier === 'STARTER' || subscription.tier === 'PROFESSIONAL' || subscription.tier === 'ENTERPRISE') {
         return subscription.status === 'ACTIVE' &&
                (!subscription.expiresAt || subscription.expiresAt > new Date());
     }
 
-    return false;
+    // Handle any other legacy tiers (STANDARD, PRO)
+    return subscription.status === 'ACTIVE' &&
+           (!subscription.expiresAt || subscription.expiresAt > new Date());
 }
 
 /**

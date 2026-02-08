@@ -184,7 +184,7 @@ export const login = async (req: Request, res: Response) => {
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
         // Optimized: Try exact match first (fastest path for 95%+ of logins)
-        let user: any = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive isFrozen frozenReason deletedAt');
+        let user: any = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive isFrozen frozenReason deletedAt isAssistedUser');
 
         // Fallback: Try alternative formats only if exact match fails
         if (!user) {
@@ -195,7 +195,7 @@ export const login = async (req: Request, res: Response) => {
                 ...regexes.map(regex => ({ phone: { $regex: regex } }))
             ];
             const query = orConditions.length > 0 ? { $or: orConditions } : { phone: normalizedPhone };
-            user = await User.findOne(query).select('_id phone password role isActive isFrozen frozenReason deletedAt');
+            user = await User.findOne(query).select('_id phone password role isActive isFrozen frozenReason deletedAt isAssistedUser');
         }
 
         if (!user || user.deletedAt) {
@@ -216,6 +216,23 @@ export const login = async (req: Request, res: Response) => {
             const reason = user.frozenReason || 'No reason provided';
             return res.status(403).json({
                 message: `Your provider registration has been declined. Reason: ${reason}`
+            });
+        }
+
+        // Check if this is a staff-assisted user (no password)
+        if (user.isAssistedUser && !user.password) {
+            return res.status(403).json({
+                message: 'This phone number is registered for staff-assisted bookings only. To book online, please verify your phone and set a password, or visit our office for free assistance.',
+                isAssistedUser: true,
+                upgradeAvailable: true
+            });
+        }
+
+        // Check if user has no password (edge case)
+        if (!user.password) {
+            return res.status(403).json({
+                message: 'No password set for this account. Please verify your phone to set a password, or contact support.',
+                passwordNotSet: true
             });
         }
 
@@ -587,5 +604,132 @@ export const verifyOTP = async (req: Request, res: Response) => {
     } catch (error: any) {
         console.error('[OTP] Error verifying OTP:', error);
         res.status(500).json({ message: 'Failed to verify code' });
+    }
+};
+
+/**
+ * Helper function to verify OTP without HTTP response
+ * Returns true if OTP is valid, false otherwise
+ */
+async function verifyOTPHelper(phone: string, otp: string, purpose: string = 'PHONE_VERIFICATION'): Promise<boolean> {
+    try {
+        const otpRecord = await OTP.findOne({
+            phone,
+            purpose,
+            verified: false,
+            expiresAt: { $gt: new Date() }
+        }).sort({ createdAt: -1 });
+
+        if (!otpRecord) {
+            return false;
+        }
+
+        if (otpRecord.attempts >= 5) {
+            await OTP.deleteOne({ _id: otpRecord._id });
+            return false;
+        }
+
+        if (otpRecord.otp !== otp) {
+            otpRecord.attempts += 1;
+            await otpRecord.save();
+            return false;
+        }
+
+        // OTP is correct - Mark as verified
+        otpRecord.verified = true;
+        await otpRecord.save();
+
+        return true;
+    } catch (error) {
+        console.error('[OTP] Error verifying OTP:', error);
+        return false;
+    }
+}
+
+/**
+ * Upgrade Assisted User to Online User
+ * POST /api/auth/upgrade-to-online
+ * Allows staff-assisted users to set password and become online users
+ */
+export const upgradeToOnline = async (req: Request, res: Response) => {
+    try {
+        const { phone, otp, password } = req.body;
+
+        if (!phone || !otp || !password) {
+            return res.status(400).json({
+                message: 'Phone number, OTP code, and password are required'
+            });
+        }
+
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        // Find user
+        const user = await User.findOne({ phone: normalizedPhone });
+        if (!user) {
+            return res.status(404).json({
+                message: 'No account found with this phone number'
+            });
+        }
+
+        // Check if already an online user
+        if (!user.isAssistedUser && user.password) {
+            return res.status(400).json({
+                message: 'This account already has online access'
+            });
+        }
+
+        // Verify OTP
+        const isOtpValid = await verifyOTPHelper(normalizedPhone, otp);
+        if (!isOtpValid) {
+            return res.status(400).json({
+                message: 'Invalid or expired verification code'
+            });
+        }
+
+        // Validate password strength
+        if (password.length < 6) {
+            return res.status(400).json({
+                message: 'Password must be at least 6 characters long'
+            });
+        }
+
+        // Hash password
+        const hashedPassword = await bcrypt.hash(password, 12);
+
+        // Upgrade user to online
+        user.password = hashedPassword;
+        user.isAssistedUser = false;
+        user.phoneVerified = true;
+        user.phoneVerifiedAt = new Date();
+        await user.save();
+
+        console.log(`[Upgrade] User ${normalizedPhone} upgraded from assisted to online`);
+
+        // Generate JWT token for immediate login
+        const token = jwt.sign(
+            { id: user._id.toString(), role: user.role },
+            process.env.JWT_SECRET || 'default-secret-key',
+            { expiresIn: '30d' }
+        );
+
+        res.status(200).json({
+            message: 'Account upgraded successfully! You can now book online.',
+            success: true,
+            token,
+            user: {
+                id: user._id,
+                phone: user.phone,
+                firstName: user.firstName,
+                fatherName: user.fatherName,
+                role: user.role,
+                isAssistedUser: false
+            }
+        });
+    } catch (error: any) {
+        console.error('[Upgrade] Error upgrading user:', error);
+        res.status(500).json({
+            message: 'Failed to upgrade account',
+            error: error.message
+        });
     }
 };

@@ -76,7 +76,7 @@ export const checkExpiredSubscriptions = async () => {
                 } else {
                     // Grace period ended - apply scheduled downgrade or downgrade to FREE
                     const oldTier = subscription.tier;
-                    const targetTier = subscription.scheduledDowngradeTo || 'FREE';
+                    const targetTier = subscription.scheduledDowngradeTo || 'STARTER';
 
                     subscription.tier = targetTier;
                     subscription.amount = 0; // Scheduled downgrades don't require immediate payment

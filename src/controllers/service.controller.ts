@@ -207,6 +207,11 @@ export const updateService = async (req: Request, res: Response) => {
         // Invalidate all service list caches
         await cacheService.invalidateServiceList('services:list:*');
 
+        // Invalidate provider service cache (for /today endpoint performance)
+        if (service.providerUserId) {
+            await cacheService.del(`provider:services:${service.providerUserId}`);
+        }
+
         res.json(service);
     } catch (err: any) {
         res.status(500).json({ message: err.message });
