@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import Payment from '../models/Payment';
-import SubscriptionPayment from '../models/SubscriptionPayment';
+import Payment from '../models/Payment.js';
+import SubscriptionPayment from '../models/SubscriptionPayment.js';
 
 /**
  * Generate Tax Report - Extract all completed transactions for tax purposes
