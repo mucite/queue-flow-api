@@ -19,7 +19,7 @@
   "author": "",
   "license": "ISC",
   "engines": {
-    "node": "20.x"
+    "node": ">=20.x"
   },
   "dependencies": {
     "@types/compression": "^1.8.1",
@@ -38,7 +38,7 @@
     "mongoose": "^9.1.5",
     "node-cron": "^3.0.3",
     "qrcode": "^1.5.4",
-    "queue-validation-shared": "file:../queue-validation-shared",
+    "queue-validation-shared": "github:mucite/queue-validation-shared",
     "speakeasy": "^2.0.0",
     "zod": "^4.3.6"
   },
