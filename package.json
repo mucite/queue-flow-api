@@ -6,7 +6,8 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "build": "tsc && npm run copy-locales",
+    "copy-locales": "mkdir -p dist/locales && cp src/locales/*.json dist/locales/",
     "start": "node dist/server.js",
     "test": "jest --runInBand",
     "monitor:redis": "bash scripts/monitor-redis.sh",
