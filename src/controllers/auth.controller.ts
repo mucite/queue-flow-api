@@ -14,18 +14,13 @@ const JWT_SECRET = process.env.JWT_SECRET!;
 export const quickRegister = async (req: Request, res: Response) => {
     try {
         const { phone, firstName, fatherName } = req.body;
-
-        // Minimal validation
         if (!phone || !firstName || !fatherName) {
             return res.status(400).json({ message: 'Missing required fields: phone, firstName, fatherName' });
         }
 
         const normalizedPhone = normalizeEthiopianPhone(phone);
-
-        // Check if user already exists
         const existingUser = await User.findOne({ phone: normalizedPhone });
         if (existingUser) {
-            // Don't block - just log them in if they exist
             const token = jwt.sign({ id: existingUser._id, role: existingUser.role }, JWT_SECRET, { expiresIn: '2h' });
             res.cookie('qf_token', token, {
                 httpOnly: true,
@@ -44,7 +39,6 @@ export const quickRegister = async (req: Request, res: Response) => {
             });
         }
 
-        // Create user - no password required yet
         const user = await User.create({
             phone: normalizedPhone,
             firstName: firstName.toUpperCase(),
@@ -55,7 +49,6 @@ export const quickRegister = async (req: Request, res: Response) => {
             verificationStatus: 'NONE'
         });
 
-        // Give them a token immediately
         const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '2h' });
         res.cookie('qf_token', token, {
             httpOnly: true,
@@ -65,7 +58,6 @@ export const quickRegister = async (req: Request, res: Response) => {
             path: '/'
         });
 
-        // Non-blocking audit log
         void logAudit({
             userId: user._id,
             userRole: 'CUSTOMER',
@@ -216,9 +208,10 @@ export const login = async (req: Request, res: Response) => {
         // Check if this is a staff-assisted user (no password)
         if (user.isAssistedUser && !user.password) {
             return res.status(403).json({
-                message: 'This phone number is registered for staff-assisted bookings only. To book online, please verify your phone and set a password, or visit our office for free assistance.',
-                isAssistedUser: true,
-                upgradeAvailable: true
+                error: 'STAFF_ASSISTED_ACCOUNT',
+                message: 'This phone number is registered for staff-assisted bookings only. To book online, please verify your phone and set a password.',
+                requiresUpgrade: true,
+                isAssistedUser: true
             });
         }
 
@@ -694,7 +687,6 @@ export const upgradeToOnline = async (req: Request, res: Response) => {
         user.phoneVerifiedAt = new Date();
         await user.save();
 
-        console.log(`[Upgrade] User ${normalizedPhone} upgraded from assisted to online`);
         const token = jwt.sign(
             { id: user._id.toString(), role: user.role },
             process.env.JWT_SECRET || 'default-secret-key',
