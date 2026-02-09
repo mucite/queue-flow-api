@@ -146,6 +146,7 @@ docker-compose down
 
 ## 📚 Documentation
 
+- **[One-Page Proposal](ITDB_ONE_PAGE_PROPOSAL.md)** - 📄 Single-page proposal for ITDB (print-ready)
 - **[Executive Summary](EXECUTIVE_SUMMARY.md)** - Quick overview for decision-makers
 - **[Concept Note](CONCEPT_NOTE.md)** - Comprehensive system documentation
 - **[API Routes](#api-routes)** - Available endpoints and features
