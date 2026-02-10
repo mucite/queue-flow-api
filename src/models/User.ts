@@ -30,6 +30,7 @@ export interface IUser extends Document {
     licenseNumber?: string;
     address?: string;
     buildingName?: string;
+    onSiteBookingEnabled?: boolean; // Admin-controlled add-on service
     isFrozen?: boolean;
     frozenAt?: Date;
     frozenReason?: string;
@@ -86,6 +87,7 @@ const UserSchema = new Schema<IUser>({
     licenseNumber: { type: String, unique: true, sparse: true },
     address: { type: String },
     buildingName: { type: String },
+    onSiteBookingEnabled: { type: Boolean, default: false }, // Admin-controlled add-on service: +1 ETB per booking
     isFrozen: { type: Boolean, default: false },
     frozenAt: { type: Date },
     frozenReason: { type: String },

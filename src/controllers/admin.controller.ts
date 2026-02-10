@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { triggerAppointmentTimeoutCheck } from '../jobs/appointmentTimeoutJob.js';
 import Appointment from '../models/Appointment.js';
+import User from '../models/User.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 
 interface AuthRequest extends Request {
@@ -149,6 +150,54 @@ export const getOverrideStats = async (req: AuthRequest, res: Response) => {
             }))
         });
     } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * Toggle on-site booking add-on for a provider
+ * Admin-only: Controls whether staff can book on-site appointments (+1 ETB fee per booking)
+ */
+export const toggleProviderOnSiteBooking = async (req: AuthRequest, res: Response) => {
+    try {
+        const { providerId } = req.params;
+        const { enabled } = req.body;
+
+        if (typeof enabled !== 'boolean') {
+            return res.status(400).json({ message: 'enabled must be a boolean' });
+        }
+
+        const provider = await User.findByIdAndUpdate(
+            providerId,
+            { onSiteBookingEnabled: enabled },
+            { new: true }
+        ).select('businessName onSiteBookingEnabled');
+
+        if (!provider) {
+            return res.status(404).json({ message: 'Provider not found' });
+        }
+
+        console.log(`[ADMIN] On-site booking ${enabled ? 'ENABLED' : 'DISABLED'} for provider ${provider.businessName} (${providerId})`);
+
+        res.json({
+            success: true,
+            message: `On-site booking ${enabled ? 'enabled' : 'disabled'} for provider`,
+            provider
+        });
+    } catch (error: any) {
+        console.error('Toggle on-site booking error:', error);
+        res.status(500).json({ message: error.message });
+    }
+};
+export const getAllProviders = async (req: AuthRequest, res: Response) => {
+    try {
+        const providers = await User.find({ role: 'PROVIDER' })
+            .select('_id firstName fatherName businessName phone onSiteBookingEnabled')
+            .sort({ createdAt: -1 });
+        
+        res.json(providers);
+    } catch (error: any) {
+        console.error('Get all providers error:', error);
         res.status(500).json({ message: error.message });
     }
 };

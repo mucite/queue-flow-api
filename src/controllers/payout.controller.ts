@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import Appointment from '../models/Appointment.js';
 import ProviderPayout from '../models/ProviderPayout.js';
 import Service from '../models/Service.js';
+import User from '../models/User.js';
 import mongoose from 'mongoose';
 
 const parsePeriod = (period: string) => {
@@ -150,6 +151,110 @@ export const payoutLineItems = async (req: Request, res: Response) => {
             .populate('serviceId', 'name providerName subCity woreda');
 
         res.json({ period, items: list });
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+export const settlementBalance = async (req: Request, res: Response) => {
+    try {
+        const { period } = req.query;
+        if (!period || typeof period !== 'string') {
+            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
+        }
+        const parsed = parsePeriod(period);
+        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+
+        // Get all providers with their services in one query
+        const providers = await User.aggregate([
+            { $match: { role: 'PROVIDER' } },
+            {
+                $lookup: {
+                    from: 'services',
+                    localField: '_id',
+                    foreignField: 'providerUserId',
+                    as: 'services'
+                }
+            },
+            { $project: { _id: 1, firstName: 1, fatherName: 1, businessName: 1, services: { _id: 1, name: 1, subCity: 1, woreda: 1 } } }
+        ]);
+
+        // Get all relevant appointments in one query for performance
+        const appointments = await Appointment.find(
+            {
+                appointmentDate: { $gte: parsed.start.toISOString(), $lt: parsed.end.toISOString() }
+            }
+        ).lean() as Array<any>;
+
+        const balances = [];
+
+        for (const provider of providers) {
+            if (provider.services.length === 0) continue;
+
+            const serviceIds = new Set(provider.services.map((s: any) => s._id.toString()));
+            const serviceBalances: any[] = [];
+            let totalPlatformOweProvider = 0;
+            let totalProviderOwePlatform = 0;
+
+            // Calculate balances from already-fetched appointments
+            const serviceMap = new Map<string, { platformOweProvider: number; providerOwePlatform: number }>();
+
+            for (const appt of appointments) {
+                const serviceId = appt.serviceId?.toString();
+                if (!serviceId || !serviceIds.has(serviceId)) continue;
+
+                if (!serviceMap.has(serviceId)) {
+                    serviceMap.set(serviceId, { platformOweProvider: 0, providerOwePlatform: 0 });
+                }
+
+                const balance = serviceMap.get(serviceId)!;
+
+                // Platform owes provider (unpaid appointments)
+                if ((appt.providerShare || 0) > 0 && appt.payoutStatus !== 'PAID') {
+                    balance.platformOweProvider += appt.providerShare || 0;
+                }
+
+                // Provider owes platform (unpaid penalties)
+                if (appt.penaltyType && appt.status !== 'CANCELLED') {
+                    balance.providerOwePlatform += appt.platformShare || 0;
+                }
+            }
+
+            // Build service-level results
+            for (const service of provider.services) {
+                const serviceId = service._id.toString();
+                const balance = serviceMap.get(serviceId) || { platformOweProvider: 0, providerOwePlatform: 0 };
+
+                if (balance.platformOweProvider > 0 || balance.providerOwePlatform > 0) {
+                    serviceBalances.push({
+                        serviceId,
+                        serviceName: service.name,
+                        subCity: service.subCity,
+                        woreda: service.woreda,
+                        platformOweProvider: balance.platformOweProvider,
+                        providerOwePlatform: balance.providerOwePlatform,
+                        netBalance: balance.platformOweProvider - balance.providerOwePlatform
+                    });
+
+                    totalPlatformOweProvider += balance.platformOweProvider;
+                    totalProviderOwePlatform += balance.providerOwePlatform;
+                }
+            }
+
+            if (serviceBalances.length > 0) {
+                balances.push({
+                    providerId: provider._id.toString(),
+                    providerName: `${provider.firstName} ${provider.fatherName}`,
+                    businessName: provider.businessName || undefined,
+                    platformOweProvider: totalPlatformOweProvider,
+                    providerOwePlatform: totalProviderOwePlatform,
+                    netBalance: totalPlatformOweProvider - totalProviderOwePlatform,
+                    services: serviceBalances
+                });
+            }
+        }
+
+        res.json({ period, items: balances });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

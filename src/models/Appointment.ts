@@ -29,6 +29,7 @@ export interface IAppointment extends Document {
     // Payment method tracking
     paymentMethod?: 'CHAPA' | 'WALK_IN_ASSISTED';
     assistedByStaff?: Types.ObjectId; // Staff who helped with walk-in booking
+    onSiteBookingFeeCharged?: boolean; // +1 ETB add-on fee for on-site bookings
 
     // SMS tracking
     sms2HourReminderSent?: boolean; // Legacy: fixed 2-hour reminder
@@ -66,6 +67,7 @@ const AppointmentSchema = new Schema<IAppointment>({
     // Payment method tracking
     paymentMethod: { type: String, enum: ['CHAPA', 'WALK_IN_ASSISTED'] },
     assistedByStaff: { type: Schema.Types.ObjectId, ref: 'User' },
+    onSiteBookingFeeCharged: { type: Boolean, default: false }, // +1 ETB add-on fee for on-site bookings
 
     // SMS tracking
     sms2HourReminderSent: { type: Boolean, default: false },
