@@ -4,7 +4,9 @@ import role from '../middleware/role.js';
 import {
     triggerTimeoutCheck,
     getTimeoutStats,
-    getOverrideStats
+    getOverrideStats,
+    toggleProviderOnSiteBooking,
+    getAllProviders
 } from '../controllers/admin.controller.js';
 import {
     getMoneyOverview,
@@ -29,6 +31,9 @@ const router = Router();
 router.post('/timeout/trigger', auth, role('ADMIN'), triggerTimeoutCheck);
 router.get('/timeout/stats', auth, role('ADMIN'), getTimeoutStats);
 router.get('/timeout/overrides', auth, role('ADMIN'), getOverrideStats);
+
+router.get('/providers/all', auth, role('ADMIN'), getAllProviders);
+router.patch('/providers/:providerId/add-ons/on-site-booking', auth, role('ADMIN'), toggleProviderOnSiteBooking);
 
 router.get('/money/overview', auth, role('ADMIN'), getMoneyOverview);
 router.get('/money/transactions', auth, role('ADMIN'), getTransactionHistory);

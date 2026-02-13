@@ -2,13 +2,11 @@ import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
-import ProviderSubscription from '../models/ProviderSubscription.js';
 import Appointment from '../models/Appointment.js';
 import { sendToRole } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
-import { getTierPrice, SubscriptionTier } from '../config/subscription.config.js';
 import { cacheService } from '../services/cache.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { logAuditAction, validateServiceHours as validateServiceHoursHelper } from '../utils/controllerHelpers.js';
@@ -33,8 +31,6 @@ const VALID_CATEGORIES = [
     'BEAUTY_SALON',
     'OTHER'
 ] as const;
-
-const VALID_TIERS: SubscriptionTier[] = ['STARTER', 'PROFESSIONAL', 'ENTERPRISE'];
 
 const PAYOUT_METHODS = ['BANK', 'MOBILE'] as const;
 
@@ -85,13 +81,6 @@ const validateLicenseNumber = (licenseNumber: string): { valid: boolean; message
 const validateCategory = (category: string): { valid: boolean; message?: string } => {
     if (!VALID_CATEGORIES.includes(category as any)) {
         return { valid: false, message: 'Invalid service category' };
-    }
-    return { valid: true };
-};
-
-const validateTier = (tier: string): { valid: boolean; message?: string } => {
-    if (!VALID_TIERS.includes(tier as SubscriptionTier)) {
-        return { valid: false, message: 'Invalid tier. Must be STARTER, PROFESSIONAL, or ENTERPRISE' };
     }
     return { valid: true };
 };
@@ -194,15 +183,10 @@ export const registerProvider = async (req: Request, res: Response) => {
             businessName, licenseNumber, category, address, buildingName,
             subCity, woreda, serviceList, deskCount, slotInterval,
             payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName,
-            payoutMobileName, payoutMobilePhone, payoutMobileProvider, tier
+            payoutMobileName, payoutMobilePhone, payoutMobileProvider
         } = req.body;
 
         const normalizedPhone = normalizeEthiopianPhone(phone);
-        const selectedTier = (tier || 'STARTER') as SubscriptionTier;
-
-        // Validations
-        const tierValidation = validateTier(selectedTier);
-        if (!tierValidation.valid) return res.status(400).json({ message: tierValidation.message });
 
         const licenseValidation = validateLicenseNumber(licenseNumber);
         if (!licenseValidation.valid) return res.status(400).json({ message: licenseValidation.message });
@@ -293,44 +277,19 @@ export const registerProvider = async (req: Request, res: Response) => {
         // Audit log
         await logProviderAudit(
             String(provider._id), 'PROVIDER_REGISTER', 'User', provider._id,
-            { businessName, serviceCount: created.length, phone: normalizedPhone, tier: selectedTier },
+            { businessName, serviceCount: created.length, phone: normalizedPhone },
             req
         );
 
-        // Create subscription
-        const currentPeriod = getCurrentPeriod();
-        const tierPrice = getTierPrice(selectedTier);
-        const existingSubscription = await ProviderSubscription.findOne({
-            providerId: provider._id,
-            period: currentPeriod
-        });
-
-        if (!existingSubscription) {
-            try {
-                await ProviderSubscription.create({
-                    providerId: provider._id,
-                    period: currentPeriod,
-                    tier: selectedTier,
-                    amount: tierPrice,
-                    status: 'PENDING',
-                    autoRenew: true
-                });
-            } catch (subError: any) {
-                console.error('Subscription creation failed:', subError);
-            }
-        }
-
-        res.status(201).json({
-            providerId: provider._id,
-            serviceIds: created.map(s => s._id),
-            status: 'PENDING',
-            tier: selectedTier
+        return res.status(201).json({
+            message: 'Registration successful. Please check your email or phone for admin approval notification.',
+            providerId: provider._id
         });
     } catch (error: any) {
-        if (error?.code === 11000) {
-            return res.status(400).json({ message: 'Phone or license number already registered' });
-        }
-        res.status(500).json({ message: error.message });
+        console.error('Provider registration error:', error);
+        return res.status(500).json({
+            message: error.message || 'Registration failed'
+        });
     }
 };
 
@@ -716,17 +675,6 @@ export const deleteProviderAccount = async (req: AuthRequest, res: Response) => 
         const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id').lean();
 
         if (services.length > 0) {
-            const pending = await ProviderSubscription.countDocuments({
-                status: 'PENDING',
-                serviceId: { $in: services.map(s => s._id) }
-            });
-
-            if (pending > 0) {
-                return res.status(400).json({
-                    message: 'Cannot delete account. You have pending subscription invoices that must be settled first.'
-                });
-            }
-
             return res.status(400).json({
                 message: 'Cannot delete account. Please remove all services before deleting your account.'
             });

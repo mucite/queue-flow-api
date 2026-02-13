@@ -1283,6 +1283,11 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         const queueNumber = dayCount + 1;
         console.log(`[Staff-Assisted] Generated queue number: ${queueNumber} for date ${appointmentDateTime.toISOString().split('T')[0]}`);
 
+        // Check if provider has on-site booking enabled
+        const provider = await User.findById(validService.providerUserId);
+        const chargeOnSiteBookingFee = provider?.onSiteBookingEnabled === true;
+        console.log(`[Staff-Assisted] Provider on-site booking enabled: ${chargeOnSiteBookingFee}`);
+
         const appointment = await Appointment.create({
             userId: citizen._id,
             serviceId: validService._id,
@@ -1299,7 +1304,8 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             subCity: validService.subCity,
             woreda: validService.woreda,
             slotInterval: validService.slotInterval || 30,
-            estimatedTravelMinutes: 15
+            estimatedTravelMinutes: 15,
+            onSiteBookingFeeCharged: chargeOnSiteBookingFee
         });
 
         console.log('[Staff-Assisted] Appointment created:');
