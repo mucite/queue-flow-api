@@ -665,8 +665,26 @@ export const upgradeToOnline = async (req: Request, res: Response) => {
             });
         }
 
-        // Verify OTP
-        const isOtpValid = await verifyOTPHelper(normalizedPhone, otp);
+        // Verify OTP - Check both unverified and recently verified OTPs
+        // First try to verify unverified OTP (backward compatibility)
+        let isOtpValid = await verifyOTPHelper(normalizedPhone, otp);
+
+        // If not found as unverified, check if it was recently verified (within 10 minutes)
+        if (!isOtpValid) {
+            const recentlyVerifiedOTP = await OTP.findOne({
+                phone: normalizedPhone,
+                otp,
+                purpose: 'PHONE_VERIFICATION',
+                verified: true,
+                createdAt: { $gte: new Date(Date.now() - 10 * 60 * 1000) } // Within last 10 minutes
+            });
+
+            if (recentlyVerifiedOTP) {
+                isOtpValid = true;
+                console.log('[Upgrade] Using recently verified OTP');
+            }
+        }
+
         if (!isOtpValid) {
             return res.status(400).json({
                 message: 'Invalid or expired verification code'
