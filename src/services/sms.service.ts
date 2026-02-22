@@ -119,9 +119,15 @@ export const generateOTP = (): string => {
  * Send OTP verification SMS
  */
 export const sendOTP = async (phone: string, otp: string): Promise<boolean> => {
-    const message = `Your Tera verification code is: ${otp}
+    const message = `ተራ - Tera Verification
 
-Valid for 5 minutes. Do not share this code.`;
+Your code: ${otp}
+
+Valid for 5 minutes.
+Don't share this code.
+
+የማረጋገጫ ኮድዎ: ${otp}
+ለ5 ደቂቃ ብቻ ይቆያል።`;
 
     return sendSMS(phone, message);
 };

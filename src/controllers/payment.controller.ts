@@ -14,6 +14,8 @@ import { logAudit, getClientIp } from '../utils/audit.js';
 import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
+import { sendBookingConfirmation } from '../services/sms.service.js';
+import { formatEthiopianDateForSMS } from '../utils/ethiopianDate.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -452,9 +454,31 @@ async function processSuccessfulPayment(payment: any) {
         ]);
 
         // Invalidate provider caches after appointment booking
-        const service = await Service.findById(serviceId).select('providerUserId');
+        const service = await Service.findById(serviceId).select('providerUserId name');
         if (service) {
             await invalidateProviderCaches(String(service.providerUserId));
+        }
+        
+        try {
+            const user = await User.findById(payment.userId).select('phone').lean();
+            if (user && user.phone && service) {
+                const ethiopianDate = formatEthiopianDateForSMS(appointment[0].appointmentDate);
+                const smsSent = await sendBookingConfirmation(
+                    user.phone,
+                    service.name,
+                    ethiopianDate,
+                    appointment[0].queueNumber
+                );
+
+                if (smsSent) {
+                    console.log(`[Booking SMS] ✓ Confirmation sent to ${user.phone} - Queue #${appointment[0].queueNumber}`);
+                } else {
+                    console.warn(`[Booking SMS] ✗ Failed to send confirmation to ${user.phone}`);
+                }
+            }
+        } catch (smsError: any) {
+            // Don't fail the booking if SMS fails
+            console.error('[Booking SMS] Error sending confirmation:', smsError.message);
         }
 
         // Send notifications

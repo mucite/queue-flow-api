@@ -441,9 +441,15 @@ export const requestOTP = async (req: Request, res: Response) => {
         let expiresAt: Date;
 
         if (existingOTP) {
-            // Reuse existing OTP
+            // Reuse existing OTP - no rate limit check needed
             otpCode = existingOTP.otp;
             expiresAt = existingOTP.expiresAt;
+            console.log(`[OTP] Reusing existing OTP for ${normalizedPhone}, expires at ${expiresAt.toISOString()}`);
+
+            // Try to resend SMS if it previously failed
+            if (!existingOTP.smsSent) {
+                console.log(`[OTP] Previous SMS failed, attempting to resend...`);
+            }
         } else {
             // Rate limiting: Max 3 NEW OTP requests per phone per hour
             const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
@@ -453,8 +459,10 @@ export const requestOTP = async (req: Request, res: Response) => {
             });
 
             if (recentOTPs >= 3) {
+                const minutesRemaining = Math.ceil((60 - (Date.now() - oneHourAgo.getTime()) / 60000));
                 return res.status(429).json({
-                    message: 'Too many OTP requests. Please wait an hour before trying again.'
+                    message: `Too many verification requests. Please try again in ${minutesRemaining} minutes.`,
+                    retryAfter: minutesRemaining * 60 // seconds
                 });
             }
 
@@ -476,16 +484,38 @@ export const requestOTP = async (req: Request, res: Response) => {
                 purpose,
                 expiresAt,
                 attempts: 0,
-                verified: false
+                verified: false,
+                smsSent: false
             });
+
+            console.log(`[OTP] Created new OTP for ${normalizedPhone}, expires at ${expiresAt.toISOString()}`);
         }
 
         // Send SMS
         const smsSent = await sendOTP(normalizedPhone, otpCode);
 
+        // Update OTP record with SMS delivery status
+        const otpUpdateResult = await OTP.findOneAndUpdate(
+            {
+                phone: normalizedPhone,
+                otp: otpCode,
+                purpose,
+                verified: false
+            },
+            {
+                smsSent,
+                smsFailureReason: smsSent ? undefined : 'SMS service failed or disabled'
+            },
+            { new: true }
+        );
+
         if (!smsSent) {
             console.error('[OTP] Failed to send SMS to', normalizedPhone);
-            // Still return success to avoid revealing SMS failures
+            console.log(`[OTP] Code stored in database for manual retrieval: ID ${otpUpdateResult?._id}`);
+            // Still return success to avoid revealing SMS failures to prevent enumeration attacks
+            // But log the failure for monitoring
+        } else {
+            console.log(`[OTP] SMS sent successfully to ${normalizedPhone}`);
         }
 
         // Non-blocking audit log
@@ -501,12 +531,14 @@ export const requestOTP = async (req: Request, res: Response) => {
 
         // Calculate remaining time
         const timeRemaining = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+        const minutesRemaining = Math.ceil(timeRemaining / 60);
 
         res.status(200).json({
             message: existingOTP
-                ? 'Previous verification code resent to your phone'
-                : 'Verification code sent to your phone',
-            expiresIn: timeRemaining
+                ? `Verification code resent. Code expires in ${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''}.`
+                : `Verification code sent to ${normalizedPhone}. Valid for 5 minutes.`,
+            expiresIn: timeRemaining,
+            phone: normalizedPhone.replace(/(\d{2})(\d{4})(\d{4})/, '$1****$3') // Mask middle digits for security
         });
     } catch (error: any) {
         console.error('[OTP] Error requesting OTP:', error);
@@ -537,7 +569,9 @@ export const verifyOTP = async (req: Request, res: Response) => {
 
         if (!otpRecord) {
             return res.status(400).json({
-                message: 'Invalid or expired verification code. Please request a new one.'
+                message: 'Invalid or expired code. Request a new verification code.',
+                messageAm: 'ልክ ያልሆነ ወይም የጊዜው ያለፈበት ኮድ። አዲስ ኮድ ይጠይቁ።',
+                error: 'OTP_NOT_FOUND'
             });
         }
 
@@ -545,7 +579,9 @@ export const verifyOTP = async (req: Request, res: Response) => {
         if (otpRecord.attempts >= 5) {
             await OTP.deleteOne({ _id: otpRecord._id });
             return res.status(429).json({
-                message: 'Too many failed attempts. Please request a new verification code.'
+                message: 'Too many failed attempts. Request a new code.',
+                messageAm: 'ብዙ የተሳሳቱ ሙከራዎች። አዲስ ኮድ ይጠይቁ።',
+                error: 'MAX_ATTEMPTS_EXCEEDED'
             });
         }
 
@@ -554,8 +590,12 @@ export const verifyOTP = async (req: Request, res: Response) => {
             otpRecord.attempts += 1;
             await otpRecord.save();
 
+            const attemptsLeft = 5 - otpRecord.attempts;
             return res.status(400).json({
-                message: `Invalid verification code. ${5 - otpRecord.attempts} attempts remaining.`
+                message: `Invalid code. ${attemptsLeft} attempt${attemptsLeft !== 1 ? 's' : ''} remaining.`,
+                messageAm: `ልክ ያልሆነ ኮድ። ${attemptsLeft} ሙከራዎች ይቀራሉ።`,
+                attemptsRemaining: attemptsLeft,
+                error: 'INVALID_OTP'
             });
         }
 
@@ -585,7 +625,8 @@ export const verifyOTP = async (req: Request, res: Response) => {
         }
 
         res.status(200).json({
-            message: 'Phone verified successfully!',
+            message: 'Phone verified successfully! ✓',
+            messageAm: 'ስልክ በተሳካ ሁኔታ ተረጋግጧል! ✓',
             phoneVerified: true
         });
     } catch (error: any) {

@@ -2,7 +2,7 @@ import { Schema, model, Document, Types } from 'mongoose';
 
 export type AuditAction =
     // Authentication
-    | 'LOGIN' | 'LOGOUT' | 'REGISTER' | 'QUICK_REGISTER' | 'PASSWORD_CHANGE' | 'OTP_REQUESTED' | 'PHONE_VERIFIED'
+    | 'LOGIN' | 'LOGOUT' | 'REGISTER' | 'QUICK_REGISTER' | 'PASSWORD_CHANGE' | 'OTP_REQUESTED' | 'PHONE_VERIFIED' | 'OTP_RETRIEVED'
     // Two-Factor Authentication
     | 'BUSINESS_LOGIN_INITIATED' | '2FA_SETUP_INITIATED' | '2FA_ENABLED' | 'LOGIN_WITH_2FA' | 'LOGIN_WITH_BACKUP_CODE' | '2FA_RESET_BY_ADMIN'
     // Service Management

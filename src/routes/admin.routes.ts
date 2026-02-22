@@ -6,7 +6,8 @@ import {
     getTimeoutStats,
     getOverrideStats,
     toggleProviderOnSiteBooking,
-    getAllProviders
+    getAllProviders,
+    retrieveOTP
 } from '../controllers/admin.controller.js';
 import {
     getMoneyOverview,
@@ -25,6 +26,7 @@ import {
     generateTaxReport,
     generateTaxSummary
 } from '../controllers/taxReport.controller.js';
+import { validate, validators } from '../middleware/validation.js';
 
 const router = Router();
 
@@ -34,6 +36,14 @@ router.get('/timeout/overrides', auth, role('ADMIN'), getOverrideStats);
 
 router.get('/providers/all', auth, role('ADMIN'), getAllProviders);
 router.patch('/providers/:providerId/add-ons/on-site-booking', auth, role('ADMIN'), toggleProviderOnSiteBooking);
+
+// OTP retrieval for customer support (when SMS fails)
+router.post('/retrieve-otp',
+    auth,
+    role('ADMIN', 'STAFF'),
+    validate([validators.ethiopianPhone]),
+    retrieveOTP
+);
 
 router.get('/money/overview', auth, role('ADMIN'), getMoneyOverview);
 router.get('/money/transactions', auth, role('ADMIN'), getTransactionHistory);

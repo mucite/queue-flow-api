@@ -7,6 +7,8 @@ export interface IOTP extends Document {
     expiresAt: Date;
     attempts: number;
     verified: boolean;
+    smsSent: boolean; // Track if SMS was successfully delivered
+    smsFailureReason?: string; // Store reason if SMS failed
     createdAt: Date;
 }
 
@@ -20,7 +22,9 @@ const OTPSchema = new Schema<IOTP>({
     },
     expiresAt: { type: Date, required: true },
     attempts: { type: Number, default: 0 },
-    verified: { type: Boolean, default: false }
+    verified: { type: Boolean, default: false },
+    smsSent: { type: Boolean, default: false },
+    smsFailureReason: { type: String }
 }, { timestamps: true });
 
 // Auto-delete expired OTPs (MongoDB TTL index)

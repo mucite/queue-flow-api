@@ -1308,16 +1308,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             onSiteBookingFeeCharged: chargeOnSiteBookingFee
         });
 
-        console.log('[Staff-Assisted] Appointment created:');
-        console.log('  - appointmentDate (stored UTC):', appointment.appointmentDate);
-        console.log('  - appointmentTime (original):', appointment.appointmentTime);
-        console.log('  - Should block time slot:', appointmentTime, 'Ethiopian time');
-
-        // NO SMS SENT FOR FREE BOOKINGS (COST SAVING)
-        // Staff will write appointment details (queue number, date, time, service) on paper for citizen
-        // This reduces SMS costs while maintaining service quality for walk-in assistance
-        console.log(`[Staff-Assisted] No SMS sent (cost saving). Queue: #${String(queueNumber).padStart(3, '0')}, Phone: ${normalizedPhone}`);
-
         await logAudit({
             userId: req.user.id,
             action: 'STAFF_ASSISTED_BOOKING',
@@ -1352,7 +1342,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 status: appointment.status,
                 bookingReference: appointment._id.toString().slice(-8).toUpperCase()
             },
-            message: 'Appointment booked successfully. SMS confirmation sent to citizen.'
+            message: 'Appointment booked successfully. Please provide written confirmation to citizen (Queue #' + String(queueNumber).padStart(3, '0') + ').'
         });
 
     } catch (error: any) {
