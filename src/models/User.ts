@@ -6,7 +6,6 @@ export interface IUser extends Document {
     grandfatherName?: string; // Optional for clean entry
     phone: string;
     email?: string;
-    fin?: string; // National ID (FIN)
     password?: string; // Optional - can use OTP login
     profilePicture?: string;
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
@@ -46,10 +45,7 @@ export interface IUser extends Document {
     // Clean Entry & Progressive Verification
     phoneVerified: boolean; // Phone OTP verification status
     phoneVerifiedAt?: Date; // When phone was verified
-    finVerified: boolean; // FIN verification status
-    finVerifiedAt?: Date;
-    finDocument?: string; // S3 URL to uploaded FIN/ID photo
-    verificationStatus: 'NONE' | 'PHONE_ONLY' | 'FIN_PENDING' | 'FIN_VERIFIED';
+    verificationStatus: 'NONE' | 'PHONE_ONLY';
     trustScore: number; // 0-100, calculated based on activity
     completedAppointments: number;
     missedAppointments: number;
@@ -63,7 +59,6 @@ const UserSchema = new Schema<IUser>({
     grandfatherName: { type: String, default: '' }, // Optional for clean entry
     phone: { type: String, required: true, unique: true },
     email: { type: String },
-    fin: { type: String, unique: true, sparse: true }, // National ID (FIN)
     password: { type: String }, // Optional - can use OTP login
     profilePicture: { type: String },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
@@ -103,10 +98,7 @@ const UserSchema = new Schema<IUser>({
     // Clean Entry & Progressive Verification
     phoneVerified: { type: Boolean, default: false },
     phoneVerifiedAt: { type: Date },
-    finVerified: { type: Boolean, default: false },
-    finVerifiedAt: { type: Date },
-    finDocument: { type: String }, // S3 URL to uploaded FIN/ID photo
-    verificationStatus: { type: String, enum: ['NONE', 'PHONE_ONLY', 'FIN_PENDING', 'FIN_VERIFIED'], default: 'NONE' },
+    verificationStatus: { type: String, enum: ['NONE', 'PHONE_ONLY'], default: 'NONE' },
     trustScore: { type: Number, default: 0 },
     completedAppointments: { type: Number, default: 0 },
     missedAppointments: { type: Number, default: 0 },

@@ -366,7 +366,6 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                                         fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
                                         grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
                                         phone: { $arrayElemAt: ['$userData.phone', 0] },
-                                        fin: { $arrayElemAt: ['$userData.fin', 0] },
                                         profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
                                     },
                                     else: null
@@ -432,7 +431,6 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                                 fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
                                 grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
                                 phone: { $arrayElemAt: ['$userData.phone', 0] },
-                                fin: { $arrayElemAt: ['$userData.fin', 0] },
                                 profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
                             },
                             else: null
@@ -552,7 +550,6 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
                     'userId.fatherName': { $arrayElemAt: ['$userData.fatherName', 0] },
                     'userId.grandfatherName': { $arrayElemAt: ['$userData.grandfatherName', 0] },
                     'userId.phone': { $arrayElemAt: ['$userData.phone', 0] },
-                    'userId.fin': { $arrayElemAt: ['$userData.fin', 0] },
                     'userId.profilePicture': { $arrayElemAt: ['$userData.profilePicture', 0] },
                     'userId._id': { $arrayElemAt: ['$userData._id', 0] }
                 }
@@ -575,7 +572,6 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
                         fatherName: '$userId.fatherName',
                         grandfatherName: '$userId.grandfatherName',
                         phone: '$userId.phone',
-                        fin: '$userId.fin',
                         profilePicture: '$userId.profilePicture'
                     }
                 }

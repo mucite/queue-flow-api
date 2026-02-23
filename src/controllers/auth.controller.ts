@@ -87,7 +87,7 @@ export const quickRegister = async (req: Request, res: Response) => {
 // Traditional Register - Keep for backward compatibility with password and FIN
 export const register = async (req: Request, res: Response) => {
     try {
-        const { firstName, fatherName, grandfatherName, phone, fin, password } = req.body;
+        const { firstName, fatherName, grandfatherName, phone, password } = req.body;
 
         // Validate required fields
         if (!phone || !firstName || !fatherName) {
@@ -101,24 +101,9 @@ export const register = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Phone number must start with 09 or 07 and be 10 digits long' });
         }
 
-        // Validate FIN format if provided
-        let formattedFin = undefined;
-        if (fin) {
-            const cleanFin = String(fin).replace(/\s/g, '');
-            if (!/^\d{12}$/.test(cleanFin)) {
-                return res.status(400).json({ message: 'FIN must be 12 digits' });
-            }
-            formattedFin = cleanFin.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3');
-        }
-
-        const existingUser = await User.findOne({
-            $or: [
-                { phone: normalizedPhone },
-                ...(formattedFin ? [{ fin: formattedFin }] : [])
-            ]
-        });
+        const existingUser = await User.findOne({ phone: normalizedPhone });
         if (existingUser) {
-            return res.status(400).json({ message: 'Phone or FIN already registered' });
+            return res.status(400).json({ message: 'Phone already registered' });
         }
 
         if (!password || password.length < 6) {
@@ -131,11 +116,9 @@ export const register = async (req: Request, res: Response) => {
             fatherName,
             grandfatherName: grandfatherName || '',
             phone: normalizedPhone,
-            fin: formattedFin,
             password: hashed,
             role: 'CUSTOMER',
             phoneVerified: false,
-            finVerified: false,
             verificationStatus: 'NONE'
         });
 
@@ -146,7 +129,7 @@ export const register = async (req: Request, res: Response) => {
             action: 'REGISTER',
             resource: 'User',
             resourceId: user._id,
-            details: { phone: normalizedPhone, firstName, fatherName, hasFin: !!formattedFin },
+            details: { phone: normalizedPhone, firstName, fatherName },
             ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
