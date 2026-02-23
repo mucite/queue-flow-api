@@ -8,6 +8,7 @@ import mongoose from 'mongoose';
 import {
     DEFAULT_PAGE_LIMIT,
     LAST_MINUTE_CANCEL_FEE,
+    LAST_MINUTE_CANCEL_WINDOW_HOURS,
     NO_SHOW_FEE
 } from '../config/env.js';
 import {sendToUser} from '../utils/eventBus.js';
@@ -848,7 +849,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         // FREE walk-in booking - no penalty, just cancel
         // These are for elderly/non-tech citizens who got help at Woreda
         console.log(`[Cancellation] Staff-assisted FREE booking cancelled - no penalty applied`);
-    } else if (Number.isFinite(hoursUntil) && hoursUntil < 12) {
+    } else if (Number.isFinite(hoursUntil) && hoursUntil < LAST_MINUTE_CANCEL_WINDOW_HOURS) {
         // TIER 3: <12 hours before - Late cancel penalty + no refund
         await User.findByIdAndUpdate(req.user.id, {
             $inc: { walletDebt: LAST_MINUTE_CANCEL_FEE }
@@ -876,7 +877,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
             bookingFeeKept: appointment.bookingFee
         });
 
-        console.log(`[Cancellation] Late cancel (<12h): 25 ETB penalty + no refund for appointment ${appointment._id}`);
+        console.log(`[Cancellation] Late cancel (<${LAST_MINUTE_CANCEL_WINDOW_HOURS}h): ${LAST_MINUTE_CANCEL_FEE} ETB penalty + no refund for appointment ${appointment._id}`);
     } else if (Number.isFinite(hoursUntil) && hoursUntil < 24) {
         // TIER 2: 12-24 hours before - Partial refund (50%)
         const payment = await Payment.findOne({
@@ -1026,7 +1027,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
 
     if (isStaffAssistedFree) {
         cancellationTier = 'FREE_WALK_IN';
-    } else if (Number.isFinite(hoursUntil) && hoursUntil < 12) {
+    } else if (Number.isFinite(hoursUntil) && hoursUntil < LAST_MINUTE_CANCEL_WINDOW_HOURS) {
         cancellationTier = 'LATE_CANCEL';
         feeCharged = LAST_MINUTE_CANCEL_FEE;
     } else if (Number.isFinite(hoursUntil) && hoursUntil < 24) {
