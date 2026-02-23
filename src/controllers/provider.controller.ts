@@ -6,7 +6,6 @@ import Appointment from '../models/Appointment.js';
 import { sendToRole } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
-import { invalidateSubscriptionCache } from '../utils/subscriptionLimits.js';
 import { cacheService } from '../services/cache.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { logAuditAction, validateServiceHours as validateServiceHoursHelper } from '../utils/controllerHelpers.js';
@@ -134,7 +133,7 @@ const getProviderServiceIds = async (providerId: string): Promise<any[]> => {
 const invalidateProviderRelatedCaches = async (providerId: string): Promise<void> => {
     await Promise.all([
         invalidateProviderCaches(providerId),
-        invalidateSubscriptionCache(providerId),
+
         cacheService.invalidateServiceList('services:list:*'),
         cacheService.del(`provider:services:${providerId}`)
     ]);
@@ -569,7 +568,7 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
         const futureBookingsCount = await Appointment.countDocuments({
             serviceId: service._id,
             appointmentDate: { $gte: todayString },
-            status: { $in: ['WAITING', 'SERVING'] }
+            status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
         });
 
         if (futureBookingsCount > 0) {
@@ -661,7 +660,6 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
         await service.save();
 
         await invalidateProviderCaches(req.user.id);
-        await invalidateSubscriptionCache(req.user.id);
         sendQueueUpdate(String(service._id));
 
         res.json({ success: true });

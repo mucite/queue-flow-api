@@ -1,10 +1,8 @@
 import { Request, Response } from 'express';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
-import ProviderSubscription from '../models/ProviderSubscription.js';
 import Appointment from '../models/Appointment.js';
 import WalletTransaction from '../models/WalletTransaction.js';
-import { PROVIDER_SUBSCRIPTION_FLAT, PROVIDER_TRIAL_DAYS, PROVIDER_TRIAL_SERVICES } from '../config/env.js';
 import { Request as ExpressRequest } from 'express';
 import SecurityEvent from '../models/SecurityEvent.js';
 import { sendToUser } from '../utils/eventBus.js';
@@ -137,82 +135,12 @@ export const approveProviderService = async (req: Request, res: Response) => {
             }
         }
 
-        // Handle subscription based on tier
-        const now = new Date();
-        const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-
-        let subscription = await ProviderSubscription.findOne({
-            providerId: service.providerUserId,
-            period: currentPeriod
-        });
-
-        if (subscription) {
-            // Subscription exists from registration
-            if (subscription.tier === 'STARTER') {
-                // Activate the STARTER tier immediately with 30-day trial
-                subscription.status = 'ACTIVE';
-                subscription.paidAt = now;
-                const expiresAt = new Date(now);
-                expiresAt.setDate(expiresAt.getDate() + 30);
-                subscription.expiresAt = expiresAt;
-                await subscription.save();
-
-                // Send SMS: Approved - you can login
-                if (provider) {
-                    await sendSMS(provider.phone, `✅ Approved! Your STARTER account is active. Login at teraye.com`);
-                }
-            } else if (subscription.tier === 'ENTERPRISE') {
-                // ENTERPRISE - keep PENDING, admin needs to set custom pricing via /subscriptions/admin/change-tier
-                // Provider can login but subscription shows PENDING until admin sets pricing
-                if (provider) {
-                    await sendSMS(provider.phone, `✅ Approved! Our team will contact you to finalize ENTERPRISE pricing. Login at teraye.com`);
-                }
-            } else {
-                // PROFESSIONAL - keep subscription PENDING, but allow login
-                // Provider will see payment requirement in dashboard and can pay via Chapa
-                if (provider) {
-                    await sendSMS(provider.phone, `✅ Approved! Login at teraye.com to activate your ${subscription.tier} plan`);
-                }
-            }
-        } else {
-            // Legacy flow: Create FREE subscription for old registrations without tier
-            const trialEnd = new Date(now.getTime() + PROVIDER_TRIAL_DAYS * 24 * 60 * 60 * 1000);
-            const trialStartPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-            const trialEndPeriod = `${trialEnd.getUTCFullYear()}-${String(trialEnd.getUTCMonth() + 1).padStart(2, '0')}`;
-            const periods = trialStartPeriod === trialEndPeriod ? [trialStartPeriod] : [trialStartPeriod, trialEndPeriod];
-
-            for (const period of periods) {
-                const existing = await ProviderSubscription.findOne({ providerId: service.providerUserId, period });
-                if (existing) continue;
-
-                const currentTrials = await ProviderSubscription.countDocuments({
-                    period,
-                    providerId: service.providerUserId
-                });
-                const eligibleForTrial = currentTrials < PROVIDER_TRIAL_SERVICES;
-
-                if (eligibleForTrial) {
-                    await ProviderSubscription.create({
-                        providerId: service.providerUserId,
-                        period,
-                        tier: 'STARTER',
-                        amount: 0,
-                        status: 'ACTIVE',
-                        paidAt: new Date()
-                    });
-                } else {
-                    await ProviderSubscription.create({
-                        providerId: service.providerUserId,
-                        period,
-                        tier: 'STARTER',
-                        amount: PROVIDER_SUBSCRIPTION_FLAT,
-                        status: 'PENDING'
-                    });
-                }
-            }
+        // Notify provider of approval
+        if (provider) {
+            await sendSMS(provider.phone, `✅ Approved! Your account is now active. Login at teraye.com`);
         }
 
-        // Invalidate provider cache after updating subscriptions
+        // Invalidate provider cache
         if (service.providerUserId) {
             invalidateProviderStatus(String(service.providerUserId));
         }
@@ -370,7 +298,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
                 const futureAppointments = await Appointment.find({
                     serviceId: { $in: serviceIds },
                     appointmentDate: { $gte: today },
-                    status: { $in: ['WAITING', 'SERVING'] }
+                    status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
                 }).populate('userId', 'walletDebt').lean();
 
                 // Step 3: Freeze all services (prevent new bookings)
@@ -571,31 +499,6 @@ export const unfreezeProvider = async (req: AuthRequest, res: Response) => {
     }
 };
 
-export const remindProviderInvoices = async (req: AuthRequest, res: Response) => {
-    try {
-        const { id } = req.params;
-        const provider = await User.findById(id).select('role');
-        if (!provider) return res.status(404).json({ message: 'User not found' });
-        if (provider.role !== 'PROVIDER') {
-            return res.status(400).json({ message: 'Only providers can be reminded' });
-        }
-        const services = await Service.find({ providerUserId: id, deletedAt: null }).select('_id');
-        const serviceIds = services.map(service => service._id);
-        const overdueThreshold = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
-        const pendingInvoices = await ProviderSubscription.find({
-            serviceId: { $in: serviceIds },
-            status: 'PENDING',
-            createdAt: { $lte: overdueThreshold }
-        }).select('_id period amount');
-        sendToUser(String(id), 'subscription-invoice-reminder', {
-            count: pendingInvoices.length,
-            invoices: pendingInvoices
-        });
-        res.json({ count: pendingInvoices.length });
-    } catch (error: any) {
-        res.status(500).json({ message: error.message });
-    }
-};
 
 export const listSecurityEvents = async (req: AuthRequest, res: Response) => {
     try {

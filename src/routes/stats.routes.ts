@@ -47,7 +47,7 @@ router.get('/summary', auth, role('ADMIN'), async (req, res) => {
         ]);
         const pending = await Appointment.countDocuments({
             ...appointmentQuery,
-            status: { $in: ['WAITING', 'SERVING'] }
+            status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
         });
 
         // Use aggregation with $lookup to join services in one query (no N+1)
@@ -60,7 +60,7 @@ router.get('/summary', auth, role('ADMIN'), async (req, res) => {
                     completed: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } },
                     cancelled: { $sum: { $cond: [{ $eq: ['$status', 'CANCELLED'] }, 1, 0] } },
                     missed: { $sum: { $cond: [{ $eq: ['$status', 'MISSED'] }, 1, 0] } },
-                    pending: { $sum: { $cond: [{ $in: ['$status', ['WAITING', 'SERVING']] }, 1, 0] } }
+                    pending: { $sum: { $cond: [{ $in: ['$status', ['WAITING', 'SERVING', 'SCHEDULED']] }, 1, 0] } }
                 }
             },
             {

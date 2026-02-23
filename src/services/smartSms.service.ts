@@ -29,7 +29,7 @@ export const analyzeQueuePosition = async (
 ): Promise<QueueAnalysis | null> => {
     try {
         const appointment = await Appointment.findById(appointmentId);
-        if (!appointment || appointment.status !== 'WAITING') {
+        if (!appointment || !['WAITING', 'SCHEDULED'].includes(appointment.status)) {
             return null;
         }
 
@@ -57,7 +57,7 @@ export const analyzeQueuePosition = async (
             serviceId: appointment.serviceId,
             appointmentDate: { $gte: dayStart, $lt: dayEnd },
             queueNumber: { $lt: appointment.queueNumber },
-            status: { $in: ['WAITING', 'SERVING'] }
+            status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
         });
 
         // Calculate estimated wait time

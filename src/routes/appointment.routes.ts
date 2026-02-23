@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking } from '../controllers/appointment.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
-import { checkCanBookAppointment } from '../middleware/subscriptionLimits.js';
 import { validate, validators } from '../middleware/validation.js';
 import { body, query } from 'express-validator';
 
@@ -29,7 +28,6 @@ router.post('/staff-assisted',
 // POST /appointments - Create appointment with validation
 router.post('/',
     auth,
-    checkCanBookAppointment,
     validate([
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
         body('appointmentDate').isISO8601().toDate().withMessage('Invalid appointment date'),
@@ -48,7 +46,7 @@ router.get('/',
             .custom((value) => {
                 // Support comma-separated status values
                 const statuses = String(value).split(',').map(s => s.trim()).filter(Boolean);
-                const validStatuses = ['WAITING', 'SERVING', 'COMPLETED', 'MISSED', 'CANCELLED', 'MISSED_TIMEOUT', 'MISSED_EXPIRED'];
+                const validStatuses = ['SCHEDULED', 'WAITING', 'SERVING', 'COMPLETED', 'MISSED', 'CANCELLED', 'MISSED_TIMEOUT', 'MISSED_EXPIRED'];
                 const allValid = statuses.every(s => validStatuses.includes(s));
                 if (!allValid) {
                     throw new Error('Invalid status value(s). Must be one or more of: WAITING, SERVING, COMPLETED, MISSED, CANCELLED, MISSED_TIMEOUT, MISSED_EXPIRED');

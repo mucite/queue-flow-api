@@ -21,6 +21,7 @@ import {invalidateProviderCaches} from '../utils/providerQueries.js';
 import {cacheService} from '../services/cache.service.js';
 import {normalizeEthiopianPhone} from '../utils/phoneUtils.js';
 import {formatEthiopianDateForSMS, formatEthiopianTimeForSMS} from '../utils/ethiopianDate.js';
+import {sendBookingConfirmation} from '../services/sms.service.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -818,7 +819,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     if (appointment.userId.toString() !== req.user.id) {
         return res.status(403).json({ message: 'Forbidden' });
     }
-    if (!['WAITING', 'SERVING'].includes(appointment.status)) {
+    if (!['WAITING', 'SERVING', 'SCHEDULED'].includes(appointment.status)) {
         return res.status(400).json({ message: 'Appointment cannot be cancelled' });
     }
 
@@ -1277,12 +1278,10 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         });
 
         const queueNumber = dayCount + 1;
-        console.log(`[Staff-Assisted] Generated queue number: ${queueNumber} for date ${appointmentDateTime.toISOString().split('T')[0]}`);
 
         // Check if provider has on-site booking enabled
         const provider = await User.findById(validService.providerUserId);
         const chargeOnSiteBookingFee = provider?.onSiteBookingEnabled === true;
-        console.log(`[Staff-Assisted] Provider on-site booking enabled: ${chargeOnSiteBookingFee}`);
 
         const appointment = await Appointment.create({
             userId: citizen._id,
@@ -1322,7 +1321,14 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         });
 
         await invalidateProviderCaches(validService._id.toString());
-        console.log('[Staff-Assisted] Provider caches invalidated');
+
+        // Send booking confirmation SMS to citizen
+        try {
+            const ethiopianDate = formatEthiopianDateForSMS(appointmentDateTime.toISOString());
+            await sendBookingConfirmation(normalizedPhone, validService.name, ethiopianDate, queueNumber);
+        } catch (smsError: any) {
+            console.error('[Staff-Assisted] SMS error:', smsError.message);
+        }
 
         res.json({
             success: true,

@@ -1,7 +1,5 @@
 import { Request, Response } from 'express';
 import Payment from '../models/Payment.js';
-import SubscriptionPayment from '../models/SubscriptionPayment.js';
-import ProviderSubscription from '../models/ProviderSubscription.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
 import Appointment from '../models/Appointment.js';
@@ -46,7 +44,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             userId: req.user.id,
             serviceId,
             appointmentDate: { $gte: nowIso },
-            status: { $in: ['WAITING', 'SERVING'] }
+            status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
         });
         if (existingUserBooking) {
             return res.status(400).json({
@@ -97,7 +95,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
                 Appointment.countDocuments({
                     serviceId,
                     appointmentDate: { $gte: dayStart, $lt: dayEnd },
-                    status: { $in: ['WAITING', 'SERVING'] }
+                    status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
                 }),
                 Payment.countDocuments({
                     'appointmentData.serviceId': serviceId,
@@ -123,7 +121,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             Appointment.countDocuments({
                 serviceId,
                 appointmentDate,
-                status: { $in: ['WAITING', 'SERVING'] }
+                status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
             }),
             Payment.countDocuments({
                 'appointmentData.serviceId': serviceId,
@@ -239,7 +237,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
 };
 
 /**
- * Chapa webhook handler for payment verification (booking & subscription)
+ * Chapa webhook handler for payment verification
  */
 export const chapaWebhook = async (req: Request, res: Response) => {
     try {
@@ -276,32 +274,6 @@ export const chapaWebhook = async (req: Request, res: Response) => {
                 bookingPayment.status = 'FAILED';
                 bookingPayment.reservedUntil = undefined;
                 await bookingPayment.save();
-                return res.json({ message: 'Payment verification failed' });
-            }
-        }
-
-        // Check if it's a subscription payment
-        const subscriptionPayment = await SubscriptionPayment.findOne({ chapaReference: txRef });
-        if (subscriptionPayment) {
-            // Skip if already processed
-            if (subscriptionPayment.status === 'COMPLETED') {
-                return res.json({ message: 'Payment already processed' });
-            }
-
-            // Verify payment with Chapa API
-            const verification = await verifyPayment(txRef);
-
-            if (verification.data.status === 'success' && status === 'success') {
-                // Store Chapa's actual reference for refunds
-                subscriptionPayment.chapaReference = verification.data.reference;
-                await subscriptionPayment.save();
-
-                await processSuccessfulSubscriptionPayment(subscriptionPayment, verification);
-                return res.json({ message: 'Subscription payment processed successfully' });
-            } else {
-                subscriptionPayment.status = 'FAILED';
-                subscriptionPayment.failedAt = new Date();
-                await subscriptionPayment.save();
                 return res.json({ message: 'Payment verification failed' });
             }
         }
@@ -513,61 +485,6 @@ async function processSuccessfulPayment(payment: any) {
     } catch (error) {
         throw error;
     }
-}
-
-/**
- * Process successful subscription payment
- */
-async function processSuccessfulSubscriptionPayment(payment: any, chapaResponse: any) {
-    // Update payment status
-    payment.status = 'COMPLETED';
-    payment.chapaResponse = chapaResponse;
-    payment.completedAt = new Date();
-    await payment.save();
-
-    // Update subscription invoice
-    const subscription = await ProviderSubscription.findById(payment.subscriptionId);
-    if (subscription) {
-        const now = new Date();
-        subscription.status = 'ACTIVE';
-        subscription.paymentId = payment._id;
-        subscription.paidAt = now;
-
-        // Set expiration to 30 days from now (not calendar month)
-        const expiresAt = new Date(now);
-        expiresAt.setDate(expiresAt.getDate() + 30);
-        subscription.expiresAt = expiresAt;
-
-        await subscription.save();
-
-        // Invalidate provider status cache
-        if (subscription.providerId) {
-            invalidateProviderStatus(String(subscription.providerId));
-
-            // Notify provider
-            sendToUser(String(subscription.providerId), 'subscription-paid', {
-                subscriptionId: subscription._id,
-                period: subscription.period,
-                amount: payment.amount
-            });
-        }
-
-        await logAudit({
-            userId: payment.userId,
-            userRole: 'PROVIDER',
-            action: 'SUBSCRIPTION_PAYMENT_COMPLETE',
-            resource: 'SubscriptionPayment',
-            resourceId: payment._id,
-            details: {
-                subscriptionId: subscription._id,
-                period: subscription.period,
-                amount: payment.amount
-            },
-            status: 'SUCCESS'
-        });
-    }
-
-    console.log(`Subscription payment processed successfully: ${payment.chapaReference}`);
 }
 
 export default {

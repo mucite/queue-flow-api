@@ -14,7 +14,6 @@ import {
     deleteUser,
     freezeProvider,
     unfreezeProvider,
-    remindProviderInvoices,
     listSecurityEvents,
     checkPhoneExists
 } from '../controllers/user.controller.js';
@@ -138,12 +137,6 @@ router.patch('/providers/:id/unfreeze',
     unfreezeProvider
 );
 
-router.post('/providers/:id/remind-invoices',
-    auth,
-    role('ADMIN'),
-    validate([validators.mongoId('id')]),
-    remindProviderInvoices
-);
 
 // Security events
 router.get('/security-events',

@@ -7,8 +7,7 @@ interface AuthRequest extends Request {
 /**
  * Role-based access control middleware
  *
- * Tier-based subscription limits are enforced at the API endpoint level using subscriptionLimits.ts
- * This middleware only checks if the user has the required role to access the endpoint
+ * This middleware checks if the user has the required role to access the endpoint
  *
  * Note: Providers with PENDING subscriptions can still access all endpoints including payment.
  * Feature limits (services, appointments, desks) are enforced at the controller level, not here.

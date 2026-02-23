@@ -26,9 +26,9 @@ interface TimeoutStats {
 export const processAppointmentTimeouts = async (): Promise<TimeoutStats> => {
     const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
 
-    // Find expired appointments (use .lean() for read-only)
+    // Find expired appointments — both walk-in (WAITING) and advance-booked (SCHEDULED)
     const expiredAppointments = await Appointment.find({
-        status: 'WAITING',
+        status: { $in: ['WAITING', 'SCHEDULED'] },
         appointmentDate: { $lt: threeHoursAgo }
     }).lean();
 

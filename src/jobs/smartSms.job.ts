@@ -43,8 +43,9 @@ export const startSmartSmsJob = () => {
             const dayStart = `${today}T00:00:00.000Z`;
             const dayEnd = `${today}T23:59:59.999Z`;
 
+            // Include SCHEDULED (Chapa-paid) alongside WAITING — both need queue timing notification
             const waitingAppointments = await Appointment.find({
-                status: 'WAITING',
+                status: { $in: ['WAITING', 'SCHEDULED'] },
                 appointmentDate: { $gte: dayStart, $lt: dayEnd },
                 smartSmsSent: { $ne: true } // Not sent yet
             }).populate('userId serviceId').lean();
@@ -80,19 +81,12 @@ export const startSmartSmsJob = () => {
                     // Send SMS when: queue_wait - travel_time = 20-45 mins
                     const shouldSendWithTravel = arrivalBuffer >= 20 && arrivalBuffer <= 45;
 
-                    // Log decision with travel time context
-                    console.log(`[Smart SMS] Appointment ${appointment._id}: Queue ${analysis.estimatedWaitMin}min, Travel ${travelTime}min, Buffer ${arrivalBuffer}min - ${shouldSendWithTravel ? 'SEND' : 'SKIP'}`);
-
                     if (!shouldSendWithTravel) {
                         return { success: false, appointmentId: appointment._id, reason: 'skipped' };
                     }
 
-                    // Send SMS notification with travel-aware message
                     const queueSpeed = getQueueSpeed(analysis.peopleAhead, analysis.estimatedWaitMin);
                     const queueNumberFormatted = `#${String(appointment.queueNumber).padStart(3, '0')}`;
-
-                    // Calculate when customer should arrive (queue wait - travel time)
-                    const recommendedArrival = Math.max(arrivalBuffer, 15); // At least 15 min before
 
                     const sent = await sendSmartQueueSMS(
                         user.phone,
@@ -105,10 +99,9 @@ export const startSmartSmsJob = () => {
                     );
 
                     if (sent) {
-                        console.log(`[Smart SMS] ✓ Sent to ${user.phone} - Queue: ${analysis.estimatedWaitMin}min, Travel: ${travelTime}min, Arrive in: ${recommendedArrival}min`);
                         return { success: true, appointmentId: appointment._id };
                     } else {
-                        console.error(`[Smart SMS] ✗ Failed to send to ${user.phone}`);
+                        console.error(`[Smart SMS] Failed to send for appointment ${appointment._id}`);
                         return { success: false, appointmentId: appointment._id };
                     }
                 })
