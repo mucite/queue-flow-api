@@ -84,7 +84,7 @@ export const quickRegister = async (req: Request, res: Response) => {
     }
 };
 
-// Traditional Register - Keep for backward compatibility with password and FIN
+// Traditional Register - Keep for backward compatibility
 export const register = async (req: Request, res: Response) => {
     try {
         const { firstName, fatherName, grandfatherName, phone, password } = req.body;
@@ -141,7 +141,7 @@ export const register = async (req: Request, res: Response) => {
         });
     } catch (error: any) {
         if (error?.code === 11000) {
-            return res.status(400).json({ message: 'Phone or FIN already registered' });
+            return res.status(400).json({ message: 'Phone already registered' });
         }
         res.status(500).json({ message: error.message });
     }
@@ -254,12 +254,16 @@ export const login = async (req: Request, res: Response) => {
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
 
-        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '2h' });
+        const isCustomer = user.role === 'CUSTOMER';
+        const tokenExpiry = isCustomer ? '7d' : '2h';
+        const cookieMaxAge = isCustomer ? 7 * 24 * 60 * 60 * 1000 : 2 * 60 * 60 * 1000;
+
+        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: tokenExpiry });
         res.cookie('qf_token', token, {
             httpOnly: true,
             sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
             secure: process.env.NODE_ENV === 'production',
-            maxAge: 2 * 60 * 60 * 1000,
+            maxAge: cookieMaxAge,
             path: '/'
         });
 
@@ -275,10 +279,10 @@ export const login = async (req: Request, res: Response) => {
             userAgent: req.headers['user-agent']
         });
 
-        res.json({ role: user.role });
+        res.json({ role: user.role, token });
     } catch (error: any) {
         if (error?.code === 11000) {
-            return res.status(400).json({ message: 'Phone or FIN already registered' });
+            return res.status(400).json({ message: 'Phone already registered' });
         }
         res.status(500).json({ message: error.message });
     }

@@ -776,7 +776,7 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
         });
     } catch (error: any) {
         if (error?.code === 11000) {
-            return res.status(400).json({ message: 'Phone or FIN already registered' });
+            return res.status(400).json({ message: 'Phone already registered' });
         }
         res.status(500).json({ message: error.message });
     }
