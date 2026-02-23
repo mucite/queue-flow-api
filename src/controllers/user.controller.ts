@@ -20,7 +20,7 @@ interface AuthRequest extends ExpressRequest {
 export const getMe = async (req: AuthRequest, res: Response) => {
     try {
         const user = await User.findById(req.user?.id)
-            .select('firstName fatherName grandfatherName role assignedServiceId assignedServiceIds assignedSubCity assignedWoreda assignedDeskNumber staffRoleTitle profilePicture phone email fin')
+            .select('firstName fatherName grandfatherName role assignedServiceId assignedServiceIds assignedSubCity assignedWoreda assignedDeskNumber staffRoleTitle profilePicture phone email fin phoneVerified')
             .populate('assignedServiceId', 'name subCity woreda publicSlug')
             .populate('assignedServiceIds', 'name subCity woreda publicSlug');
         if (!user) return res.status(404).json({ message: 'User not found' });
