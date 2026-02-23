@@ -20,7 +20,7 @@ const getCookieToken = (cookieHeader?: string) => {
 export default async (req: AuthRequest, res: Response, next: NextFunction) => {
     const headerToken = req.headers.authorization?.split(' ')[1];
     const cookieToken = getCookieToken(req.headers.cookie);
-    const token = cookieToken || headerToken;
+    const token = headerToken || cookieToken;
     if (!token) return res.status(401).json({ message: 'Unauthorized' });
 
     try {
