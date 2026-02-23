@@ -421,7 +421,7 @@ async function processSuccessfulPayment(payment: any) {
         const dayCount = await Appointment.countDocuments({
             appointmentDate: { $gte: dayStart, $lt: dayEnd },
             serviceId,
-            status: { $in: ['WAITING', 'SERVING'] }
+            status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
         });
 
         // Create appointment
@@ -437,7 +437,9 @@ async function processSuccessfulPayment(payment: any) {
             bookingFee: payment.bookingFee,
             bookingFeeStatus: 'PAID',
             paymentId: payment._id,
-            estimatedTravelMinutes: payment.appointmentData.estimatedTravelMinutes || 15
+            estimatedTravelMinutes: payment.appointmentData.estimatedTravelMinutes || 15,
+            status: 'SCHEDULED',
+            paymentMethod: 'CHAPA'
         }]);
 
         // Update payment record and release reservation
@@ -453,13 +455,13 @@ async function processSuccessfulPayment(payment: any) {
             cacheService.invalidateAvailability(serviceId, datePart)
         ]);
 
-        // Invalidate provider caches after appointment booking
+        // Invalidate provider caches + send booking confirmation SMS
         const service = await Service.findById(serviceId).select('providerUserId name');
-        if (service) {
-            await invalidateProviderCaches(String(service.providerUserId));
-        }
-        
         try {
+            if (service) {
+                await invalidateProviderCaches(String(service.providerUserId));
+            }
+
             const user = await User.findById(payment.userId).select('phone').lean();
             if (user && user.phone && service) {
                 const ethiopianDate = formatEthiopianDateForSMS(appointment[0].appointmentDate);
@@ -475,6 +477,8 @@ async function processSuccessfulPayment(payment: any) {
                 } else {
                     console.warn(`[Booking SMS] ✗ Failed to send confirmation to ${user.phone}`);
                 }
+            } else {
+                console.warn(`[Booking SMS] Skipped — user: ${!!user}, phone: ${!!(user as any)?.phone}, service: ${!!service}`);
             }
         } catch (smsError: any) {
             // Don't fail the booking if SMS fails
