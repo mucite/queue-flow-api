@@ -9,7 +9,6 @@ import { DEFAULT_BOOKING_FEE } from '../config/env.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
-import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
@@ -39,6 +38,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
         }
 
         // Check if user already has an active appointment for this service (any date)
+        const datePart = appointmentDate.split('T')[0];
         const existingUserBooking = await Appointment.findOne({
             userId: req.user.id,
             serviceId,
