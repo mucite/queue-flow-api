@@ -20,7 +20,22 @@ const getCookieToken = (cookieHeader?: string) => {
 export default async (req: AuthRequest, res: Response, next: NextFunction) => {
     const headerToken = req.headers.authorization?.split(' ')[1];
     const cookieToken = getCookieToken(req.headers.cookie);
-    const token = headerToken || cookieToken;
+
+    // Try tokens in order: Bearer first (Telegram), then cookie (web app).
+    // If Bearer is present but invalid/expired, fall through to the cookie
+    // so that normal browser sessions are never broken by a stale Bearer header.
+    let token: string | undefined;
+    if (headerToken) {
+        try {
+            jwt.verify(headerToken, process.env.JWT_SECRET!);
+            token = headerToken; // Bearer is valid — use it
+        } catch {
+            token = cookieToken; // Bearer invalid — fall back to cookie
+        }
+    } else {
+        token = cookieToken;
+    }
+
     if (!token) return res.status(401).json({ message: 'Unauthorized' });
 
     try {
