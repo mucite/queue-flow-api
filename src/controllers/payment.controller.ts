@@ -73,7 +73,6 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
 
         // Calculate capacity limits
         const capacity = service.deskCount || 1;
-        const datePart = appointmentDate.split('T')[0];
         const dayStart = `${datePart}T00:00:00.000Z`;
         const dayEnd = `${datePart}T23:59:59.999Z`;
         const requestedSlotInterval = slotInterval || service.slotInterval || 30;
