@@ -38,19 +38,15 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             return res.status(400).json({ message: 'Service is not active' });
         }
 
-        // Check if user already has an appointment for this service on the same day
-        const datePart = appointmentDate.split('T')[0];
-        const bookingDayStart = `${datePart}T00:00:00.000Z`;
-        const bookingDayEnd = `${datePart}T23:59:59.999Z`;
+        // Check if user already has an active appointment for this service (any date)
         const existingUserBooking = await Appointment.findOne({
             userId: req.user.id,
             serviceId,
-            appointmentDate: { $gte: bookingDayStart, $lt: bookingDayEnd },
             status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
-        });
+        }).lean();
         if (existingUserBooking) {
             return res.status(400).json({
-                message: 'You already have an appointment for this service on this date. Please cancel it first.'
+                message: 'You already have an active appointment for this service. Please wait for it to complete or cancel it before booking again.'
             });
         }
 
