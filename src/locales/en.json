@@ -1,32 +1,5 @@
 {
-  "subscription": {
-    "cannotChangePriceActive": "Cannot change price for active paid subscription. Current subscription ({{amount}} ETB) is active until {{expiryDate}} ({{daysRemaining}} days remaining). Price changes are only allowed within 1 day of expiration.",
-    "scheduledDowngrade": "Downgrade to {{tier}} scheduled for {{date}}. Provider will continue to use {{currentTier}} features until then ({{daysRemaining}} days remaining).",
-    "failedToChangeTier": "Failed to change subscription tier",
-    "subscriptionUpdated": "Your subscription has been updated by admin. Please refresh to see changes.",
-    "extendedTrial": "Extended STARTER trial by {{days}} days. New expiration: {{expiryDate}} ({{totalDays}} days remaining)",
-    "manualPaymentActivated": "Activated {{tier}} plan via manual payment: {{amount}} ETB for {{months}} month(s). Active immediately, expires on {{expiryDate}} ({{activeDays}} days)",
-    "trialGranted": "Granted STARTER plan with {{days}}-day FREE trial. Active immediately, expires on {{expiryDate}}",
-    "paymentNotCompleted": "Payment was not completed",
-    "downgradeScheduledFor": "Downgrade to {{tier}} scheduled for {{date}}. You will continue to use {{currentTier}} features until then.",
-    "downgradeCancelled": "Cancelled scheduled downgrade to {{tier}}. Your {{currentTier}} subscription will continue.",
-    "alreadyOnPlan": "Already on {{tier}} plan",
-    "invalidTierTransition": "Cannot transition from {{currentTier}} to {{targetTier}}",
-    "notAnUpgrade": "{{targetTier}} is not an upgrade from {{currentTier}}. Use downgrade endpoint instead.",
-    "notADowngrade": "{{targetTier}} is not a downgrade from {{currentTier}}. Use upgrade endpoint instead.",
-    "subscriptionActiveAndPaid": "Subscription already active and paid",
-    "enterpriseCustomPricing": "ENTERPRISE plan requires custom pricing. Please contact support to set up your subscription amount.",
-    "invalidAmount": "Invalid subscription amount. Please contact support.",
-    "unauthorized": "Unauthorized",
-    "forbidden": "Forbidden",
-    "providerNotFound": "Provider not found",
-    "paymentNotFound": "Payment not found",
-    "noSubscriptionFound": "No subscription found",
-    "noScheduledDowngrade": "No scheduled downgrade to cancel",
-    "invalidTier": "Invalid tier. Must be STARTER, PROFESSIONAL, or ENTERPRISE",
-    "providerIdRequired": "providerId is required",
-    "contractAmountRequired": "Total contract amount is required for ENTERPRISE tier",
-    "minimumContractAmount": "ENTERPRISE contract amount must be at least 1,000 ETB",
-    "downgradesNotAllowed": "Downgrades are not allowed"
+  "appointment": {
+    "duplicateServiceDate": "You already have an appointment for this service on this date. Please cancel it first."
   }
 }

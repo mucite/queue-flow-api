@@ -1,32 +1,5 @@
 {
-  "subscription": {
-    "cannotChangePriceActive": "ለንቁ የተከፈለ ደንበኝነት ዋጋ መቀየር አይቻልም። የአሁኑ ደንበኝነት ({{amount}} ብር) እስከ {{expiryDate}} ({{daysRemaining}} ቀናት ይቀራሉ) ንቁ ነው። የዋጋ ለውጦች ከማብቃታቸው 1 ቀን በፊት ብቻ ይፈቀዳሉ።",
-    "scheduledDowngrade": "ወደ {{tier}} መቀነስ ለ{{date}} ቀጠሮ ተይዟል። አቅራቢው እስከዚያ ድረስ {{currentTier}} ባህሪያትን መጠቀም ይቀጥላል ({{daysRemaining}} ቀናት ይቀራሉ)።",
-    "failedToChangeTier": "የደንበኝነት ደረጃ መቀየር አልተሳካም",
-    "subscriptionUpdated": "የእርስዎ ደንበኝነት በአስተዳዳሪ ተዘምኗል። ለውጦችን ለማየት እባክዎ ያድሱ።",
-    "extendedTrial": "የSTARTER ሙከራ በ{{days}} ቀናት ተራዝሟል። አዲስ ማብቂያ፡ {{expiryDate}} ({{totalDays}} ቀናት ይቀራሉ)",
-    "manualPaymentActivated": "የ{{tier}} እቅድ በእጅ ክፍያ ገብቷል፡ {{amount}} ብር ለ{{months}} ወር። ወዲያውኑ ንቁ ነው፣ በ{{expiryDate}} ያበቃል ({{activeDays}} ቀናት)",
-    "trialGranted": "የSTARTER እቅድ ከ{{days}}-ቀን ነጻ ሙከራ ጋር ተሰጥቷል። ወዲያውኑ ንቁ ነው፣ በ{{expiryDate}} ያበቃል",
-    "paymentNotCompleted": "ክፍያው አልተጠናቀቀም",
-    "downgradeScheduledFor": "ወደ {{tier}} መቀነስ ለ{{date}} ቀጠሮ ተይዟል። እስከዚያ ድረስ {{currentTier}} ባህሪያትን መጠቀም ይቀጥላሉ።",
-    "downgradeCancelled": "ወደ {{tier}} የተያዘው መቀነስ ተሰርዟል። የእርስዎ {{currentTier}} ደንበኝነት ይቀጥላል።",
-    "alreadyOnPlan": "ቀድሞውኑ በ{{tier}} እቅድ ላይ",
-    "invalidTierTransition": "ከ{{currentTier}} ወደ {{targetTier}} መቀየር አይቻልም",
-    "notAnUpgrade": "{{targetTier}} ከ{{currentTier}} ማሻሻል አይደለም። የመቀነስ መንገድን ይጠቀሙ።",
-    "notADowngrade": "{{targetTier}} ከ{{currentTier}} መቀነስ አይደለም። የማሻሻል መንገድን ይጠቀሙ।",
-    "subscriptionActiveAndPaid": "ደንበኝነት ቀድሞውኑ ንቁ እና የተከፈለ ነው",
-    "enterpriseCustomPricing": "የENTERPRISE እቅድ ብጁ ዋጋ ይፈልጋል። የደንበኝነት መጠንዎን ለማዋቀር ድጋፍን ያነጋግሩ።",
-    "invalidAmount": "ልክ ያልሆነ የደንበኝነት መጠን። እባክዎ ድጋፍን ያነጋግሩ።",
-    "unauthorized": "ያልተፈቀደ",
-    "forbidden": "የተከለከለ",
-    "providerNotFound": "አቅራቢ አልተገኘም",
-    "paymentNotFound": "ክፍያ አልተገኘም",
-    "noSubscriptionFound": "ምንም ደንበኝነት አልተገኘም",
-    "noScheduledDowngrade": "ለመሰረዝ የተያዘ መቀነስ የለም",
-    "invalidTier": "ልክ ያልሆነ ደረጃ። STARTER፣ PROFESSIONAL ወይም ENTERPRISE መሆን አለበት",
-    "providerIdRequired": "የአቅራቢ መታወቂያ ያስፈልጋል",
-    "contractAmountRequired": "ለENTERPRISE ደረጃ አጠቃላይ የውል መጠን ያስፈልጋል",
-    "minimumContractAmount": "የENTERPRISE ውል መጠን ቢያንስ 1,000 ብር መሆን አለበት",
-    "downgradesNotAllowed": "መቀነሶች አይፈቀዱም"
+  "appointment": {
+    "duplicateServiceDate": "በዚህ ቀን ለዚህ አገልግሎት ቀድሞ ቀጠሮ አለዎት። እባክዎ መጀመሪያ ይሰርዙት።"
   }
 }
