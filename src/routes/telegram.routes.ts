@@ -1,0 +1,62 @@
+import { Router } from 'express';
+import { body } from 'express-validator';
+import {
+    telegramAuth,
+    telegramRequestOTP,
+    telegramLink,
+    telegramWebhook,
+} from '../controllers/telegram.controller.js';
+import { initializeBookingPayment } from '../controllers/payment.controller.js';
+import auth from '../middleware/auth.js';
+import { validate, validators } from '../middleware/validation.js';
+import { createRateLimiter, createLoginLimiter, createBookingLimiter } from '../middleware/rateLimit.js';
+
+const router = Router();
+
+// POST /api/telegram/auth — validate initData and return JWT or requiresPhone
+router.post('/auth',
+    createRateLimiter({
+        windowMs: 60 * 1000,
+        max: 30,
+        blockMs: 60 * 1000,
+        keyPrefix: 'tg-auth',
+    }),
+    validate([
+        body('initData').notEmpty().withMessage('initData is required'),
+    ]),
+    telegramAuth
+);
+
+// POST /api/telegram/request-otp — send OTP to phone (new or existing users)
+router.post('/request-otp',
+    createLoginLimiter(),
+    validate([validators.ethiopianPhone]),
+    telegramRequestOTP
+);
+
+// POST /api/telegram/link — verify OTP and link Telegram ID to account
+router.post('/link',
+    createLoginLimiter(),
+    validate([
+        validators.ethiopianPhone,
+        body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
+        body('telegramId').notEmpty().withMessage('telegramId is required'),
+    ]),
+    telegramLink
+);
+
+// POST /api/telegram/book — initialize Chapa payment for booking (no Turnstile required)
+router.post('/book',
+    auth,
+    createBookingLimiter(),
+    validate([
+        body('serviceId').isMongoId().withMessage('Invalid service ID'),
+        body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
+    ]),
+    initializeBookingPayment
+);
+
+// POST /api/telegram/webhook — receive Telegram Bot API updates (no auth middleware)
+router.post('/webhook', telegramWebhook);
+
+export default router;

@@ -51,6 +51,10 @@ export interface IUser extends Document {
     missedAppointments: number;
     // Two-Tier System: Staff-Assisted vs Online Self-Service
     isAssistedUser: boolean; // true = Staff-assisted only (no password needed), false = Online user (password required)
+    // Telegram Integration
+    telegramId?: string;       // Telegram user ID (sparse unique index)
+    telegramChatId?: string;   // For bot messages (= telegramId for private chats)
+    telegramLinkedAt?: Date;
 }
 
 const UserSchema = new Schema<IUser>({
@@ -103,8 +107,15 @@ const UserSchema = new Schema<IUser>({
     completedAppointments: { type: Number, default: 0 },
     missedAppointments: { type: Number, default: 0 },
     // Two-Tier System: Staff-Assisted vs Online Self-Service
-    isAssistedUser: { type: Boolean, default: false } // false = Online user (default), true = Staff-assisted only
+    isAssistedUser: { type: Boolean, default: false }, // false = Online user (default), true = Staff-assisted only
+    // Telegram Integration
+    telegramId: { type: String },
+    telegramChatId: { type: String },
+    telegramLinkedAt: { type: Date },
 }, { timestamps: true });
+
+// Telegram sparse unique index
+UserSchema.index({ telegramId: 1 }, { sparse: true, unique: true });
 
 // Performance indexes for role-based queries
 UserSchema.index({ role: 1, isActive: 1 });

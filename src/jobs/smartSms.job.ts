@@ -2,21 +2,26 @@ import cron from 'node-cron';
 import Appointment from '../models/Appointment.js';
 import { analyzeQueuePosition, getQueueSpeed, formatQueuePosition } from '../services/smartSms.service.js';
 import { sendSmartQueueSMS } from '../services/sms.service.js';
+import { sendTelegramMessage } from '../services/telegram.service.js';
 import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 
 /**
- * Smart Queue SMS Job
+ * Smart Queue Notification Job
  *
  * ⭐ INTELLIGENT NOTIFICATION WITH TRAVEL TIME ⭐
- * Sends SMS based on real-time queue position + customer travel time
+ * Sends notifications based on real-time queue position + customer travel time
  * Ensures customers arrive 20-45 mins before their turn (not hours early!)
  * Runs every 10 minutes for real-time accuracy
+ *
+ * Notification priority:
+ * 1. Telegram (if user has linked their account) — instant, free, rich text
+ * 2. SMS (fallback if Telegram fails, or user has no Telegram link)
  *
  * Algorithm:
  * 1. Find all WAITING appointments for today
  * 2. For each: calculate queue position and estimated wait
  * 3. Calculate: arrival_buffer = queue_wait - travel_time
- * 4. Send SMS if arrival_buffer is 20-45 minutes
+ * 4. Notify if arrival_buffer is 20-45 minutes
  * 5. Mark as sent to prevent duplicates
  *
  * Example: Customer 2 hours away, queue wait 150 mins
@@ -29,12 +34,12 @@ export const startSmartSmsJob = () => {
         try {
             const now = new Date();
             const ethTime = formatEthiopianLog(now);
-            console.log(`[Smart SMS] Running at ${ethTime}`);
+            console.log(`[Smart Notify] Running at ${ethTime}`);
 
             // Check if within SMS sending hours (6 AM - 8 PM Ethiopian Time)
             const ethiopianHour = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Addis_Ababa' })).getHours();
             if (ethiopianHour < 6 || ethiopianHour >= 20) {
-                console.log(`[Smart SMS] Outside work hours (${ethiopianHour}:00 Ethiopian Time). Skipping SMS notifications.`);
+                console.log(`[Smart Notify] Outside work hours (${ethiopianHour}:00 Ethiopian Time). Skipping notifications.`);
                 return;
             }
 
@@ -50,7 +55,7 @@ export const startSmartSmsJob = () => {
                 smartSmsSent: { $ne: true } // Not sent yet
             }).populate('userId serviceId').lean();
 
-            console.log(`[Smart SMS] Found ${waitingAppointments.length} appointments to check`);
+            console.log(`[Smart Notify] Found ${waitingAppointments.length} appointments to check`);
 
             let sentCount = 0;
             let skippedCount = 0;
@@ -62,7 +67,7 @@ export const startSmartSmsJob = () => {
                     const service = appointment.serviceId;
 
                     if (!user || !service) {
-                        console.error(`[Smart SMS] Missing user or service for appointment ${appointment._id}`);
+                        console.error(`[Smart Notify] Missing user or service for appointment ${appointment._id}`);
                         return { success: false, appointmentId: appointment._id };
                     }
 
@@ -70,7 +75,7 @@ export const startSmartSmsJob = () => {
                     const analysis = await analyzeQueuePosition(String(appointment._id));
 
                     if (!analysis) {
-                        console.error(`[Smart SMS] Analysis failed for appointment ${appointment._id}`);
+                        console.error(`[Smart Notify] Analysis failed for appointment ${appointment._id}`);
                         return { success: false, appointmentId: appointment._id };
                     }
 
@@ -87,8 +92,25 @@ export const startSmartSmsJob = () => {
 
                     const queueSpeed = getQueueSpeed(analysis.peopleAhead, analysis.estimatedWaitMin);
                     const queueNumberFormatted = `#${String(appointment.queueNumber).padStart(3, '0')}`;
+                    const peopleMsg = analysis.peopleAhead > 0
+                        ? `People ahead: ${analysis.peopleAhead}`
+                        : "You're next!";
 
-                    const sent = await sendSmartQueueSMS(
+                    // ── Notification priority: Telegram first, SMS as fallback ──
+
+                    // 1. Try Telegram for linked users
+                    if (user.telegramChatId) {
+                        const tgText = `<b>Your turn is approaching!</b>\n\nService: ${service.name}\nQueue: <b>${queueNumberFormatted}</b>\nEstimated wait: ~${analysis.estimatedWaitMin} min\n${peopleMsg}`;
+                        const tgSent = await sendTelegramMessage(user.telegramChatId, tgText, 'HTML');
+                        if (tgSent) {
+                            console.log(`[Smart Notify] Telegram sent for appointment ${appointment._id}`);
+                            return { success: true, appointmentId: appointment._id };
+                        }
+                        console.warn(`[Smart Notify] Telegram failed for appointment ${appointment._id}, falling back to SMS`);
+                    }
+
+                    // 2. SMS (primary for non-Telegram users, fallback for Telegram users)
+                    const smsSent = await sendSmartQueueSMS(
                         user.phone,
                         service.name,
                         service.woreda || 'N/A',
@@ -98,12 +120,13 @@ export const startSmartSmsJob = () => {
                         queueSpeed
                     );
 
-                    if (sent) {
+                    if (smsSent) {
+                        console.log(`[Smart Notify] SMS sent for appointment ${appointment._id}`);
                         return { success: true, appointmentId: appointment._id };
-                    } else {
-                        console.error(`[Smart SMS] Failed to send for appointment ${appointment._id}`);
-                        return { success: false, appointmentId: appointment._id };
                     }
+
+                    console.error(`[Smart Notify] All channels failed for appointment ${appointment._id}`);
+                    return { success: false, appointmentId: appointment._id };
                 })
             );
 
@@ -119,7 +142,7 @@ export const startSmartSmsJob = () => {
                         skippedCount++;
                     }
                 } else {
-                    console.error(`[Smart SMS] Promise rejected:`, result.reason);
+                    console.error(`[Smart Notify] Promise rejected:`, result.reason);
                 }
             });
 
@@ -129,10 +152,10 @@ export const startSmartSmsJob = () => {
                     { _id: { $in: sentAppointmentIds } },
                     { $set: { smartSmsSent: true } }
                 );
-                console.log(`[Smart SMS] Bulk updated ${sentAppointmentIds.length} appointments as sent`);
+                console.log(`[Smart Notify] Bulk updated ${sentAppointmentIds.length} appointments as sent`);
             }
 
-            console.log(`[Smart SMS] Completed. Sent: ${sentCount}, Skipped: ${skippedCount}`);
+            console.log(`[Smart Notify] Completed. Sent: ${sentCount}, Skipped: ${skippedCount}`);
         } catch (error: any) {
             console.error('[Smart SMS] Critical error:', error.message);
         }

@@ -15,6 +15,7 @@ import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob.js';
 import { startPaymentReservationJob } from './jobs/paymentReservationJob.js';
 import { startSmartSmsJob } from './jobs/smartSms.job.js';
 import { startAppointmentCleanupJob } from './jobs/appointmentCleanup.job.js';
+import { startTelegramReminderJob } from './jobs/telegramReminder.job.js';
 import { initRedis, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
 import { validateAndLogEnv } from './config/validateEnv.js';
@@ -78,6 +79,9 @@ validateAndLogEnv();
 
             startAppointmentCleanupJob();
             console.log('[Cron Job] Appointment cleanup job started (runs daily at 02:00 Ethiopian Time)');
+
+            startTelegramReminderJob();
+            console.log('[Cron Job] Telegram reminder job started (runs daily at 08:00 Ethiopian Time)');
         });
 
         // Graceful shutdown
