@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import compression from 'compression';
+import helmet from 'helmet';
 import authRoutes from './routes/auth.routes.js';
 import appointmentRoutes from './routes/appointment.routes.js';
 import serviceRoutes from './routes/service.routes.js';
@@ -30,6 +31,12 @@ import { ethiopianDateMiddleware } from './middleware/ethiopianDate.js';
 const app = express();
 
 app.set('trust proxy', true);
+
+// Security headers - HSTS, X-Frame-Options, XSS protection, etc.
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false, // Managed by frontend/CDN
+}));
 
 const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
 app.use(cors({ origin: corsOrigin, credentials: true }));

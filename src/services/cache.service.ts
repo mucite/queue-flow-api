@@ -8,7 +8,6 @@ import { getRedisClient } from '../config/redis.config.js';
  * 2. Aggressive invalidation - invalidate immediately on writes
  * 3. Short TTLs - prevent stale data from persisting
  * 4. Graceful degradation - fall back to MongoDB if Redis fails
- * 5. Monitoring - log cache operations for visibility
  */
 
 export class CacheService {
@@ -26,7 +25,6 @@ export class CacheService {
         }
 
         try {
-            // Check if Redis is already connected
             if (this.redis.status === 'ready') {
                 this.isRedisAvailable = true;
                 this.connectionChecked = true;
@@ -51,7 +49,6 @@ export class CacheService {
         fallback: T,
         operationName: string
     ): Promise<T> {
-        // Check connection on first use
         if (!this.connectionChecked) {
             await this.checkRedisConnection();
         }
@@ -66,7 +63,6 @@ export class CacheService {
             console.warn(`[Cache] ${operationName} failed, falling back:`, error);
             this.isRedisAvailable = false;
             this.connectionChecked = false;
-            // Attempt to reconnect on next operation
             setTimeout(() => this.checkRedisConnection(), 5000);
             return fallback;
         }
@@ -81,12 +77,7 @@ export class CacheService {
         return this.safeExecute(
             async () => {
                 const cached = await this.redis.get(key);
-                if (cached) {
-                    console.log(`[Cache HIT] Service list: ${key}`);
-                    return JSON.parse(cached);
-                }
-                console.log(`[Cache MISS] Service list: ${key}`);
-                return null;
+                return cached ? JSON.parse(cached) : null;
             },
             null,
             'getServiceList'
@@ -94,11 +85,10 @@ export class CacheService {
     }
 
     async setServiceList(key: string, data: any): Promise<void> {
-        const TTL = 300; // 5 minutes - services don't change frequently
+        const TTL = 300;
         return this.safeExecute(
             async () => {
                 await this.redis.setex(key, TTL, JSON.stringify(data));
-                console.log(`[Cache SET] Service list: ${key} (TTL: ${TTL}s)`);
             },
             undefined,
             'setServiceList'
@@ -111,7 +101,6 @@ export class CacheService {
                 const keys = await this.redis.keys(pattern);
                 if (keys.length > 0) {
                     await this.redis.del(...keys);
-                    console.log(`[Cache INVALIDATE] Deleted ${keys.length} service list keys`);
                 }
             },
             undefined,
@@ -121,8 +110,7 @@ export class CacheService {
 
     // ============================================================================
     // AVAILABILITY CACHE
-    // TTL: 2 minutes (SHORT - booking availability changes frequently)
-    // Invalidated immediately on any booking/cancellation
+    // TTL: 5 seconds (SHORT - booking availability changes frequently)
     // ============================================================================
 
     async getAvailability(serviceId: string, date: string): Promise<any | null> {
@@ -130,10 +118,7 @@ export class CacheService {
         return this.safeExecute(
             async () => {
                 const cached = await this.redis.get(key);
-                if (cached) {
-                    return JSON.parse(cached);
-                }
-                return null;
+                return cached ? JSON.parse(cached) : null;
             },
             null,
             'getAvailability'
@@ -142,7 +127,7 @@ export class CacheService {
 
     async setAvailability(serviceId: string, date: string, slots: any[]): Promise<void> {
         const key = `availability:${serviceId}:${date}`;
-        const TTL = 5; // 5 seconds - Very short TTL to prevent double-booking
+        const TTL = 5;
         return this.safeExecute(
             async () => {
                 await this.redis.setex(key, TTL, JSON.stringify(slots));
@@ -160,14 +145,11 @@ export class CacheService {
         return this.safeExecute(
             async () => {
                 if (date) {
-                    // Single key deletion
                     await this.redis.del(pattern);
                 } else {
-                    // Pattern deletion for all dates
                     const keys = await this.redis.keys(pattern);
                     if (keys.length > 0) {
                         await this.redis.del(...keys);
-                        console.log(`[Cache INVALIDATE] Deleted ${keys.length} availability keys for service ${serviceId}`);
                     }
                 }
             },
@@ -179,7 +161,6 @@ export class CacheService {
     // ============================================================================
     // DAILY CAPACITY COUNTERS
     // Atomic operations to prevent race conditions
-    // Critical for booking flow - must be accurate
     // ============================================================================
 
     async getCapacity(serviceId: string, date: string): Promise<number | null> {
@@ -187,12 +168,7 @@ export class CacheService {
         return this.safeExecute(
             async () => {
                 const count = await this.redis.get(key);
-                if (count !== null) {
-                    console.log(`[Cache HIT] Capacity: ${key} = ${count}`);
-                    return parseInt(count);
-                }
-                console.log(`[Cache MISS] Capacity: ${key}`);
-                return null;
+                return count !== null ? parseInt(count) : null;
             },
             null,
             'getCapacity'
@@ -203,14 +179,12 @@ export class CacheService {
         const key = `capacity:${serviceId}:${date}`;
         return this.safeExecute(
             async () => {
-                // Calculate TTL: end of day + 1 day buffer
                 const endOfDay = new Date(date);
                 endOfDay.setHours(23, 59, 59, 999);
                 const ttl = Math.floor((endOfDay.getTime() - Date.now()) / 1000) + 86400;
 
                 if (ttl > 0) {
                     await this.redis.setex(key, ttl, count.toString());
-                    console.log(`[Cache SET] Capacity: ${key} = ${count} (TTL: ${ttl}s)`);
                 }
             },
             undefined,
@@ -224,7 +198,6 @@ export class CacheService {
             async () => {
                 const result = await this.redis.incr(key);
 
-                // Set expiry if this is the first increment
                 if (result === 1) {
                     const endOfDay = new Date(date);
                     endOfDay.setHours(23, 59, 59, 999);
@@ -234,7 +207,6 @@ export class CacheService {
                     }
                 }
 
-                console.log(`[Cache INCR] Capacity: ${key} -> ${result}`);
                 return result;
             },
             null,
@@ -245,27 +217,16 @@ export class CacheService {
     async decrementCapacity(serviceId: string, date: string): Promise<number | null> {
         const key = `capacity:${serviceId}:${date}`;
         return this.safeExecute(
-            async () => {
-                const result = await this.redis.decr(key);
-                console.log(`[Cache DECR] Capacity: ${key} -> ${result}`);
-                return result;
-            },
+            async () => this.redis.decr(key),
             null,
             'decrementCapacity'
         );
     }
 
-    /**
-     * Reset capacity cache for a specific date
-     * Called when we need to force recalculation from MongoDB
-     */
     async resetCapacity(serviceId: string, date: string): Promise<void> {
         const key = `capacity:${serviceId}:${date}`;
         return this.safeExecute(
-            async () => {
-                await this.redis.del(key);
-                console.log(`[Cache RESET] Capacity: ${key}`);
-            },
+            async () => { await this.redis.del(key); },
             undefined,
             'resetCapacity'
         );
@@ -273,7 +234,7 @@ export class CacheService {
 
     // ============================================================================
     // PROVIDER CACHE
-    // TTL: 30 minutes (profile data changes infrequently)
+    // TTL: 30 minutes
     // ============================================================================
 
     async getProvider(userId: string): Promise<any | null> {
@@ -281,12 +242,7 @@ export class CacheService {
         return this.safeExecute(
             async () => {
                 const cached = await this.redis.get(key);
-                if (cached) {
-                    console.log(`[Cache HIT] Provider: ${key}`);
-                    return JSON.parse(cached);
-                }
-                console.log(`[Cache MISS] Provider: ${key}`);
-                return null;
+                return cached ? JSON.parse(cached) : null;
             },
             null,
             'getProvider'
@@ -295,11 +251,10 @@ export class CacheService {
 
     async setProvider(userId: string, data: any): Promise<void> {
         const key = `provider:${userId}`;
-        const TTL = 1800; // 30 minutes
+        const TTL = 1800;
         return this.safeExecute(
             async () => {
                 await this.redis.setex(key, TTL, JSON.stringify(data));
-                console.log(`[Cache SET] Provider: ${key} (TTL: ${TTL}s)`);
             },
             undefined,
             'setProvider'
@@ -309,10 +264,7 @@ export class CacheService {
     async invalidateProvider(userId: string): Promise<void> {
         const key = `provider:${userId}`;
         return this.safeExecute(
-            async () => {
-                await this.redis.del(key);
-                console.log(`[Cache INVALIDATE] Provider: ${key}`);
-            },
+            async () => { await this.redis.del(key); },
             undefined,
             'invalidateProvider'
         );
@@ -322,48 +274,30 @@ export class CacheService {
     // GENERIC CACHE OPERATIONS
     // ============================================================================
 
-    /**
-     * Generic get operation for any JSON-serializable data
-     */
     async get(key: string): Promise<any | null> {
         return this.safeExecute(
             async () => {
                 const cached = await this.redis.get(key);
-                if (cached) {
-                    console.log(`[Cache HIT] Generic: ${key}`);
-                    return JSON.parse(cached);
-                }
-                console.log(`[Cache MISS] Generic: ${key}`);
-                return null;
+                return cached ? JSON.parse(cached) : null;
             },
             null,
             'get'
         );
     }
 
-    /**
-     * Generic set operation for any JSON-serializable data
-     */
     async set(key: string, data: any, ttl: number = 300): Promise<void> {
         return this.safeExecute(
             async () => {
                 await this.redis.setex(key, ttl, JSON.stringify(data));
-                console.log(`[Cache SET] Generic: ${key} (TTL: ${ttl}s)`);
             },
             undefined,
             'set'
         );
     }
 
-    /**
-     * Generic delete operation
-     */
     async del(key: string): Promise<void> {
         return this.safeExecute(
-            async () => {
-                await this.redis.del(key);
-                console.log(`[Cache DEL] Generic: ${key}`);
-            },
+            async () => { await this.redis.del(key); },
             undefined,
             'del'
         );
@@ -373,40 +307,24 @@ export class CacheService {
     // UTILITY METHODS
     // ============================================================================
 
-    /**
-     * Clear all cache (use with caution!)
-     */
     async clearAll(): Promise<void> {
         return this.safeExecute(
-            async () => {
-                await this.redis.flushdb();
-                console.log('[Cache] Cleared all cache');
-            },
+            async () => { await this.redis.flushdb(); },
             undefined,
             'clearAll'
         );
     }
 
-    /**
-     * Get cache statistics
-     */
     async getStats(): Promise<any> {
         return this.safeExecute(
-            async () => {
-                const info = await this.redis.info('stats');
-                return info;
-            },
+            async () => this.redis.info('stats'),
             { error: 'Redis unavailable' },
             'getStats'
         );
     }
 
-    /**
-     * Check if Redis is healthy
-     */
     async healthCheck(): Promise<boolean> {
         try {
-            // Force a fresh check
             this.connectionChecked = false;
             await this.checkRedisConnection();
             return this.isRedisAvailable;

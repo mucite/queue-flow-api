@@ -23,11 +23,23 @@ type Bucket = {
 const memoryStore = new Map<string, Bucket>();
 let lastCleanup = Date.now();
 const CLEANUP_INTERVAL = 60000; // 1 minute
+const MAX_MEMORY_STORE_SIZE = 50_000; // Hard cap to prevent OOM if Redis fails at scale
 
 /**
- * Efficient cleanup that runs at most once per minute
+ * Efficient cleanup that runs at most once per minute.
+ * Also enforces a hard size cap by evicting oldest entries when full.
  */
 const cleanupMemoryStore = (now: number, windowMs: number) => {
+    // Enforce hard cap: evict oldest entries if over limit
+    if (memoryStore.size >= MAX_MEMORY_STORE_SIZE) {
+        let evicted = 0;
+        const target = Math.floor(MAX_MEMORY_STORE_SIZE * 0.2); // evict 20%
+        for (const key of memoryStore.keys()) {
+            memoryStore.delete(key);
+            if (++evicted >= target) break;
+        }
+    }
+
     if (now - lastCleanup < CLEANUP_INTERVAL) return;
 
     lastCleanup = now;
