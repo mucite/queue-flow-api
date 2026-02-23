@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
 import { verifyInitData } from '../services/telegram.service.js';
-import { generateOTP, sendOTP } from '../services/sms.service.js';
+import { generateOTP, sendOTP, sendTelegramLoginAlert } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
@@ -43,6 +44,10 @@ export const telegramAuth = async (req: Request, res: Response) => {
         const user = await User.findOne({ telegramId });
         if (user) {
             const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
+            // Fire-and-forget SMS alert to confirm phone is still active
+            if (user.phone) {
+                void sendTelegramLoginAlert(user.phone);
+            }
             return res.status(200).json({ token, role: user.role });
         }
 
@@ -145,7 +150,7 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
  */
 export const telegramLink = async (req: Request, res: Response) => {
     try {
-        const { phone, otp, telegramId, firstName, fatherName } = req.body;
+        const { phone, otp, telegramId, firstName, fatherName, password } = req.body;
 
         if (!phone || !otp || !telegramId) {
             return res.status(400).json({ message: 'phone, otp, and telegramId are required' });
@@ -189,19 +194,39 @@ export const telegramLink = async (req: Request, res: Response) => {
         let user = await User.findOne({ phone: normalizedPhone });
 
         if (!user) {
-            // New user — require name fields
+            // New user — require name + password
             if (!firstName || !fatherName) {
                 return res.status(200).json({
                     requiresName: true,
-                    message: 'Please provide your name to create an account.'
+                    message: 'Please provide your name and password to create an account.'
                 });
             }
+
+            // Validate password: 8-72 chars, at least one uppercase, one lowercase, one digit
+            if (!password || typeof password !== 'string') {
+                return res.status(400).json({ message: 'Password is required.' });
+            }
+            if (password.length < 8) {
+                return res.status(400).json({ message: 'Password must be at least 8 characters.' });
+            }
+            if (!/[A-Z]/.test(password)) {
+                return res.status(400).json({ message: 'Password must contain at least one uppercase letter.' });
+            }
+            if (!/[a-z]/.test(password)) {
+                return res.status(400).json({ message: 'Password must contain at least one lowercase letter.' });
+            }
+            if (!/\d/.test(password)) {
+                return res.status(400).json({ message: 'Password must contain at least one number.' });
+            }
+
+            const hashedPassword = await bcrypt.hash(password, 10);
 
             user = await User.create({
                 phone: normalizedPhone,
                 firstName: String(firstName).toUpperCase(),
                 fatherName: String(fatherName).toUpperCase(),
                 grandfatherName: '',
+                password: hashedPassword,
                 role: 'CUSTOMER',
                 phoneVerified: true,
                 phoneVerifiedAt: new Date(),
