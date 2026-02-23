@@ -1,5 +1,4 @@
 import {Request, Response} from 'express';
-import { t } from '../utils/i18n.js';
 import Appointment from '../models/Appointment.js';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
@@ -221,7 +220,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         a => a.serviceId.toString() === serviceId
     );
     if (sameServiceDuplicate) {
-        return res.status(400).json({ message: t(req, 'appointment.duplicateServiceDate') });
+        return res.status(400).json({ message: 'You already have an appointment for this service on this date. Please cancel it first.' });
     }
 
     const requestedEnd = new Date(requestedStart.getTime() + requestedSlotInterval * 60 * 1000);

@@ -1,5 +1,0 @@
-{
-  "appointment": {
-    "duplicateServiceDate": "You already have an appointment for this service on this date. Please cancel it first."
-  }
-}

@@ -20,7 +20,6 @@ import adminRoutes from './routes/admin.routes.js';
 import disputeRoutes from './routes/dispute.routes.js';
 import healthRoutes from './routes/health.routes.js';
 import adminRateLimitRoutes from './routes/admin.rateLimit.routes.js';
-import localeRoutes from './routes/locale.routes.js';
 import errorHandler from "./middleware/errorHandler.js";
 import { createApiLimiter } from './middleware/rateLimit.js';
 import { performanceMonitor } from './middleware/performance.js';
@@ -91,7 +90,6 @@ app.use('/api/admin', adminRoutes);
 app.use('/api', disputeRoutes);
 app.use('/api/health', healthRoutes);
 app.use('/api/admin/rate-limit', adminRateLimitRoutes);
-app.use('/api/locales', localeRoutes);
 app.use(errorHandler);
 
 export default app;

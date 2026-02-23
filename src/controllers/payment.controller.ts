@@ -1,5 +1,4 @@
 import { Request, Response } from 'express';
-import { t } from '../utils/i18n.js';
 import Payment from '../models/Payment.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
@@ -51,7 +50,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
         });
         if (existingUserBooking) {
             return res.status(400).json({
-                message: t(req, 'appointment.duplicateServiceDate')
+                message: 'You already have an appointment for this service on this date. Please cancel it first.'
             });
         }
 
