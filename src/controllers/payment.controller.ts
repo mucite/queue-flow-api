@@ -23,7 +23,7 @@ interface AuthRequest extends Request {
  */
 export const initializeBookingPayment = async (req: AuthRequest, res: Response) => {
     try {
-        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes } = req.body;
+        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes, _telegramReturnUrl } = req.body;
 
         // Validate service
         const service = await Service.findById(serviceId);
@@ -164,6 +164,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
                 firstName: user.firstName,
                 lastName: user.fatherName,
                 phone: user.phone,
+                returnUrl: _telegramReturnUrl || undefined,
                 customization: {
                     title: 'Queue Booking', // Max 16 chars for Chapa
                     description: sanitizeChapaDescription(

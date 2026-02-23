@@ -5,8 +5,8 @@ import {
     telegramRequestOTP,
     telegramLink,
     telegramWebhook,
+    telegramBook,
 } from '../controllers/telegram.controller.js';
-import { initializeBookingPayment } from '../controllers/payment.controller.js';
 import auth from '../middleware/auth.js';
 import { validate, validators } from '../middleware/validation.js';
 import { createRateLimiter, createLoginLimiter, createBookingLimiter } from '../middleware/rateLimit.js';
@@ -53,7 +53,7 @@ router.post('/book',
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
         body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
     ]),
-    initializeBookingPayment
+    telegramBook
 );
 
 // POST /api/telegram/webhook — receive Telegram Bot API updates (no auth middleware)

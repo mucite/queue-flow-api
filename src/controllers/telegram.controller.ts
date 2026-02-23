@@ -6,6 +6,8 @@ import OTP from '../models/OTP.js';
 import { verifyInitData } from '../services/telegram.service.js';
 import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
+import { initializeBookingPayment } from './payment.controller.js';
+import { CHAPA_RETURN_URL_TELEGRAM } from '../config/env.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 
@@ -254,6 +256,16 @@ export const telegramLink = async (req: Request, res: Response) => {
         console.error('[TelegramLink] Error:', error.message);
         return res.status(500).json({ message: 'Internal server error' });
     }
+};
+
+/**
+ * POST /api/telegram/book
+ * Wraps initializeBookingPayment with a Telegram-specific Chapa return URL
+ * so Chapa redirects to /tg/payment-success instead of the web app's /payment-success.
+ */
+export const telegramBook = (req: Request, res: Response) => {
+    (req as any).body._telegramReturnUrl = CHAPA_RETURN_URL_TELEGRAM;
+    return initializeBookingPayment(req as any, res);
 };
 
 /**
