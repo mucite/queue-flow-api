@@ -37,8 +37,20 @@ app.use(helmet({
     contentSecurityPolicy: false, // Managed by frontend/CDN
 }));
 
-const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
-app.use(cors({ origin: corsOrigin, credentials: true }));
+// Accept comma-separated origins so multiple deployments (custom domain + Vercel preview) all work
+const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+    .split(',').map(o => o.trim()).filter(Boolean);
+app.use(cors({
+    origin: (origin, callback) => {
+        // Allow server-to-server requests (no Origin header) and listed origins
+        if (!origin || corsOrigins.includes(origin)) {
+            callback(null, true);
+        } else {
+            callback(new Error(`CORS: origin ${origin} not allowed`));
+        }
+    },
+    credentials: true,
+}));
 app.use(express.json({ limit: '10mb' }));
 
 // Response compression middleware for bandwidth optimization
