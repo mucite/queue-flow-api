@@ -152,26 +152,10 @@ Tera - Smart Queue Management`;
     return sendSMS(phone, message);
 };
 
-/**
- * Send Telegram login alert SMS.
- * Sent to the user's registered phone whenever they auto-login via Telegram initData.
- * Confirms the phone is active and serves as a security notice.
- */
-export const sendTelegramLoginAlert = async (phone: string): Promise<boolean> => {
-    const message = `ተራ - Tera: Telegram login confirmed.
-Your account was accessed via Telegram.
-
-ቴሌግራም ሎጊን ተረጋግጧል።
-ይህ እርስዎ ካልሆኑ ድጋፍ ያግኙ።`;
-
-    return sendSMS(phone, message);
-};
-
 export default {
     sendSMS,
     sendSmartQueueSMS,
     generateOTP,
     sendOTP,
-    sendBookingConfirmation,
-    sendTelegramLoginAlert
+    sendBookingConfirmation
 };

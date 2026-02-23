@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
 import { verifyInitData } from '../services/telegram.service.js';
-import { generateOTP, sendOTP, sendTelegramLoginAlert } from '../services/sms.service.js';
+import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
@@ -44,10 +44,6 @@ export const telegramAuth = async (req: Request, res: Response) => {
         const user = await User.findOne({ telegramId });
         if (user) {
             const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
-            // Fire-and-forget SMS alert to confirm phone is still active
-            if (user.phone) {
-                void sendTelegramLoginAlert(user.phone);
-            }
             return res.status(200).json({ token, role: user.role });
         }
 
