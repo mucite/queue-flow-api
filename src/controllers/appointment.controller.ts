@@ -215,6 +215,14 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         status: { $in: UNCOMPLETED_STATUSES }
     }).lean();
 
+    // Block same service, same day duplicate
+    const sameServiceDuplicate = existingUserAppointments.some(
+        a => a.serviceId.toString() === serviceId
+    );
+    if (sameServiceDuplicate) {
+        return res.status(400).json({ message: 'You already have an appointment for this service on this date.' });
+    }
+
     const requestedEnd = new Date(requestedStart.getTime() + requestedSlotInterval * 60 * 1000);
     const overlapping = existingUserAppointments.some(existingAppointment => {
         const existingStart = new Date(existingAppointment.appointmentDate);
