@@ -134,14 +134,41 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
         );
 
         if (slot.bookedCount > capacity) {
-            // Over capacity — roll back our increment and reject
+            // bookedCount may be stale (expired reservations not yet cleaned up, or PROCESSING gap).
+            // Re-verify against actual live records before rejecting.
+            const [activeAppts, activePayments] = await Promise.all([
+                Appointment.countDocuments({
+                    serviceId,
+                    appointmentDate,
+                    status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
+                }),
+                Payment.countDocuments({
+                    'appointmentData.serviceId': serviceId,
+                    'appointmentData.appointmentDate': appointmentDate,
+                    $or: [
+                        { status: 'PROCESSING' },
+                        { status: 'PENDING', reservedUntil: { $gt: new Date() } }
+                    ]
+                })
+            ]);
+            const actual = activeAppts + activePayments;
+
+            if (actual >= capacity) {
+                // Truly full — roll back and reject
+                await AppointmentSlot.findOneAndUpdate(
+                    { serviceId, appointmentDate },
+                    { $inc: { bookedCount: -1 } }
+                );
+                return res.status(400).json({
+                    message: 'This time slot is already booked. Please select another time.'
+                });
+            }
+
+            // bookedCount was stale — self-heal to actual + 1 (this booking) and proceed
             await AppointmentSlot.findOneAndUpdate(
                 { serviceId, appointmentDate },
-                { $inc: { bookedCount: -1 } }
+                { $set: { bookedCount: actual + 1 } }
             );
-            return res.status(400).json({
-                message: 'This time slot is already booked. Please select another time.'
-            });
         }
 
         // Create payment record with reservation

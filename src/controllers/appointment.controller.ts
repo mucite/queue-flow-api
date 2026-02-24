@@ -619,8 +619,10 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
             }).select('appointmentDate').lean(),
             Payment.find({
                 'appointmentData.serviceId': serviceId,
-                status: 'PENDING',
-                reservedUntil: { $gt: now }
+                $or: [
+                    { status: 'PENDING', reservedUntil: { $gt: now } },
+                    { status: 'PROCESSING' }  // actively being confirmed — slot is taken
+                ]
             }).select('appointmentData.appointmentDate').lean()
         ]);
 
