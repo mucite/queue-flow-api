@@ -87,7 +87,7 @@ export class QueueService {
             },
             updateData,
             {
-                new: true,  // Return the updated document
+                returnDocument: 'after',  // Return the updated document
                 runValidators: true
             }
         );
@@ -133,7 +133,7 @@ export class QueueService {
             },
             { status: 'COMPLETED' },
             {
-                new: true,
+                returnDocument: 'after',
                 runValidators: true
             }
         );
@@ -189,7 +189,7 @@ export class QueueService {
                         providerShare
                     },
                     {
-                        new: true,
+                        returnDocument: 'after',
                         runValidators: true,
                         session
                     }
@@ -206,7 +206,7 @@ export class QueueService {
                         providerShare
                     },
                     {
-                        new: true,
+                        returnDocument: 'after',
                         runValidators: true
                     }
                 ).populate('userId');
@@ -293,7 +293,7 @@ export class QueueService {
                 $unset: { assignedDeskNumber: 1 }  // Remove desk assignment
             },
             {
-                new: true,
+                returnDocument: 'after',
                 runValidators: true
             }
         );

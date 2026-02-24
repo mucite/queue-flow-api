@@ -244,7 +244,7 @@ export const updateServiceMetadata = async (req: AuthRequest, res: Response) => 
         const service = await Service.findByIdAndUpdate(
             id,
             { $set: updateFields },
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
         );
 
         if (!service) {

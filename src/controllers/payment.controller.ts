@@ -127,9 +127,10 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             { serviceId, appointmentDate },
             {
                 $inc: { bookedCount: 1 },
-                $setOnInsert: { capacity, lastQueueNumber: 0, createdAt: new Date() }
+                $set: { capacity },                         // always sync with current service deskCount
+                $setOnInsert: { lastQueueNumber: 0, createdAt: new Date() }
             },
-            { upsert: true, new: true }
+            { upsert: true, returnDocument: 'after' }
         );
 
         if (slot.bookedCount > capacity) {
@@ -321,8 +322,16 @@ export const checkPaymentStatus = async (req: AuthRequest, res: Response) => {
             return res.status(403).json({ message: 'Forbidden' });
         }
 
-        // If pending, try to verify with Chapa (with timeout protection)
-        if (payment.status === 'PENDING') {
+        // If pending, try to verify with Chapa — throttled to once every 30 s
+        // to avoid hammering Chapa on every 4-second frontend poll.
+        const CHAPA_CHECK_COOLDOWN_MS = 30_000;
+        const canCheckChapa = payment.status === 'PENDING' && (
+            !payment.lastChapaCheckAt ||
+            Date.now() - payment.lastChapaCheckAt.getTime() > CHAPA_CHECK_COOLDOWN_MS
+        );
+        if (canCheckChapa) {
+            // Stamp first to prevent concurrent polls from both hitting Chapa
+            await Payment.findByIdAndUpdate(payment._id, { lastChapaCheckAt: new Date() });
             try {
                 const verification = await verifyPayment(payment.chapaReference);
                 if (verification.data.status === 'success') {
@@ -424,7 +433,7 @@ async function processSuccessfulPayment(payment: any) {
         const slotForQueue = await AppointmentSlot.findOneAndUpdate(
             { serviceId, appointmentDate },
             { $inc: { lastQueueNumber: 1 } },
-            { new: true }
+            { returnDocument: 'after' }
         );
         const queueNumber = slotForQueue?.lastQueueNumber ?? 1;
 

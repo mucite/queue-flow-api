@@ -365,7 +365,7 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
                 payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName,
                 payoutMobileName, payoutMobilePhone, payoutMobileProvider
             },
-            { new: true }
+            { returnDocument: 'after' }
         ).select(PROVIDER_PROFILE_FIELDS);
 
         if (!provider) {

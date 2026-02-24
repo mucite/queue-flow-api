@@ -500,7 +500,7 @@ export const requestOTP = async (req: Request, res: Response) => {
                 smsSent,
                 smsFailureReason: smsSent ? undefined : 'SMS service failed or disabled'
             },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
         if (!smsSent) {

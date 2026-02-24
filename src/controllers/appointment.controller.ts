@@ -4,6 +4,7 @@ import Service from '../models/Service.js';
 import User from '../models/User.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import Payment from '../models/Payment.js';
+import AppointmentSlot from '../models/AppointmentSlot.js';
 import mongoose from 'mongoose';
 import {
     DEFAULT_PAGE_LIMIT,
@@ -787,6 +788,12 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     appointment.cancellationReason = (req.body && req.body.reason) || 'Released by staff without penalty';
     await appointment.save();
 
+    // Release the slot so it can be rebooked
+    await AppointmentSlot.findOneAndUpdate(
+        { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
+        { $inc: { bookedCount: -1 } }
+    );
+
     // Invalidate provider caches after release
     const service = await Service.findById(appointment.serviceId).select('providerUserId').lean();
     if (service) {
@@ -1009,6 +1016,13 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     const dateString = typeof appointment.appointmentDate === 'string'
         ? appointment.appointmentDate.split('T')[0]
         : (appointment.appointmentDate as Date).toISOString().split('T')[0];
+
+    // Release the slot so it can be booked again
+    await AppointmentSlot.findOneAndUpdate(
+        { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
+        { $inc: { bookedCount: -1 } }
+    );
+
     await Promise.all([
         cacheService.resetCapacity(appointment.serviceId.toString(), dateString),
         cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString)

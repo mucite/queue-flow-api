@@ -173,7 +173,7 @@ export const toggleProviderOnSiteBooking = async (req: AuthRequest, res: Respons
         const provider = await User.findByIdAndUpdate(
             providerId,
             { onSiteBookingEnabled: enabled },
-            { new: true }
+            { returnDocument: 'after' }
         ).select('businessName onSiteBookingEnabled');
 
         if (!provider) {

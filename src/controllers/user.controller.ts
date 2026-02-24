@@ -43,7 +43,7 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
         const user = await User.findByIdAndUpdate(
             req.user?.id,
             updateData,
-            { new: true }
+            { returnDocument: 'after' }
         ).select('firstName fatherName grandfatherName email profilePicture phone fin');
 
         if (!user) return res.status(404).json({ message: 'User not found' });
@@ -83,7 +83,7 @@ export const assignProvider = async (req: Request, res: Response) => {
                 assignedSubCity: primaryService.subCity,
                 assignedWoreda: primaryService.woreda
             },
-            { new: true }
+            { returnDocument: 'after' }
         ).select('firstName role assignedServiceId assignedServiceIds assignedSubCity assignedWoreda');
 
         if (!user) return res.status(404).json({ message: 'User not found' });
@@ -253,7 +253,7 @@ export const deactivateUser = async (req: AuthRequest, res: Response) => {
         const user = await User.findByIdAndUpdate(
             id,
             { isActive: false, deactivatedAt: new Date(), deactivatedBy: req.user.id },
-            { new: true }
+            { returnDocument: 'after' }
         ).select('firstName role isActive');
         if (!user) return res.status(404).json({ message: 'User not found' });
         res.json(user);
@@ -268,7 +268,7 @@ export const activateUser = async (req: AuthRequest, res: Response) => {
         const user = await User.findByIdAndUpdate(
             id,
             { isActive: true, deactivatedAt: null, deactivatedBy: null },
-            { new: true }
+            { returnDocument: 'after' }
         ).select('firstName role isActive');
         if (!user) return res.status(404).json({ message: 'User not found' });
         res.json(user);
