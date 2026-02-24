@@ -465,30 +465,35 @@ async function processSuccessfulPayment(payment: any) {
                 await invalidateProviderCaches(String(service.providerUserId));
             }
 
-            const user = await User.findById(payment.userId).select('phone telegramChatId').lean();
+            const user = await User.findById(payment.userId).select('phone telegramChatId preferredLanguage').lean();
             if (user && user.phone && service) {
                 const ethiopianDate = formatEthiopianDateForSMS(appointment[0].appointmentDate);
                 const pad = (n: number) => String(n).padStart(3, '0');
+                const lang: 'am' | 'en' = (user as any).preferredLanguage || 'am';
+                const queueNum = appointment[0].queueNumber;
 
-                // Send SMS confirmation
-                const smsSent = await sendBookingConfirmation(
-                    user.phone,
-                    service.name,
-                    ethiopianDate,
-                    appointment[0].queueNumber
-                );
-                if (smsSent) {
-                    console.log(`[Booking SMS] ✓ Confirmation sent to ${user.phone} - Queue #${appointment[0].queueNumber}`);
-                } else {
-                    console.warn(`[Booking SMS] ✗ Failed to send confirmation to ${user.phone}`);
+                // Prefer Telegram for linked users — send SMS only as fallback
+                let notified = false;
+                if ((user as any).telegramChatId) {
+                    const tgMessages = {
+                        am: `✅ <b>ቀጠሮዎ ተረጋግጧል!</b>\n\n📋 አገልግሎት: <b>${service.name}</b>\n🎫 ተራ ቁጥር: <b>#${pad(queueNum)}</b>\n📅 ቀን: ${ethiopianDate}\n\nተርዎ ሲደርስ እናሳውቀዎታለን። 🇪🇹`,
+                        en: `✅ <b>Appointment Confirmed!</b>\n\n📋 Service: <b>${service.name}</b>\n🎫 Queue: <b>#${pad(queueNum)}</b>\n📅 Date: ${ethiopianDate}\n\nWe'll notify you when your turn is near. 🇪🇹`,
+                    };
+                    const tgSent = await sendTelegramMessage((user as any).telegramChatId, tgMessages[lang], 'HTML');
+                    if (tgSent) {
+                        console.log(`[Booking TG] ✓ Confirmation sent - Queue #${queueNum}`);
+                        notified = true;
+                    } else {
+                        console.warn(`[Booking TG] ✗ Failed, falling back to SMS`);
+                    }
                 }
 
-                // Send Telegram confirmation if user has linked account
-                if ((user as any).telegramChatId) {
-                    const tgText = `✅ <b>Appointment Confirmed!</b>\n\n📋 Service: <b>${service.name}</b>\n🎫 Queue: <b>#${pad(appointment[0].queueNumber)}</b>\n📅 Date: ${ethiopianDate}\n\nWe'll notify you when your turn is near. 🇪🇹`;
-                    const tgSent = await sendTelegramMessage((user as any).telegramChatId, tgText, 'HTML');
-                    if (tgSent) {
-                        console.log(`[Booking TG] ✓ Confirmation sent - Queue #${appointment[0].queueNumber}`);
+                if (!notified) {
+                    const smsSent = await sendBookingConfirmation(user.phone, service.name, ethiopianDate, queueNum, lang);
+                    if (smsSent) {
+                        console.log(`[Booking SMS] ✓ Confirmation sent to ${user.phone} - Queue #${queueNum}`);
+                    } else {
+                        console.warn(`[Booking SMS] ✗ Failed to send confirmation to ${user.phone}`);
                     }
                 }
             } else {

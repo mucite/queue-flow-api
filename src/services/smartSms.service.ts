@@ -93,24 +93,24 @@ export const analyzeQueuePosition = async (
 /**
  * Get queue velocity indicator for SMS message
  */
-export const getQueueSpeed = (peopleAhead: number, estimatedWaitMin: number): string => {
+export const getQueueSpeed = (peopleAhead: number, estimatedWaitMin: number, lang: 'am' | 'en' = 'am'): string => {
     if (peopleAhead === 0) {
-        return '🚀 You\'re next!';
+        return lang === 'en' ? '🚀 You are next!' : '🚀 እርስዎ ቀጣይ ናቸው!';
     }
 
     if (peopleAhead === 1) {
-        return '⚡ Just 1 person ahead';
+        return lang === 'en' ? '⚡ Only 1 person ahead' : '⚡ 1 ሰው ብቻ ቀድሞዎታል';
     }
 
     // Calculate speed based on minutes per person
     const minutesPerPerson = peopleAhead > 0 ? estimatedWaitMin / peopleAhead : 30;
 
     if (minutesPerPerson < 20) {
-        return '🚀 Queue moving fast!';
+        return lang === 'en' ? '🚀 The queue is moving fast!' : '🚀 ተራው በፍጥነት እየሄደ ነው!';
     } else if (minutesPerPerson < 40) {
-        return '⚡ Queue moving steadily';
+        return lang === 'en' ? '⚡ The queue is moving slowly' : '⚡ ተራው ቀስ ብሎ እየሄደ ነው';
     } else {
-        return '🐢 Queue moving slowly';
+        return lang === 'en' ? '🐢 The queue is moving very slowly' : '🐢 ተራው በዝግታ እየሄደ ነው';
     }
 };
 

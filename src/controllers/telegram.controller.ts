@@ -73,7 +73,7 @@ export const telegramAuth = async (req: Request, res: Response) => {
  */
 export const telegramRequestOTP = async (req: Request, res: Response) => {
     try {
-        const { phone, telegramId } = req.body;
+        const { phone, telegramId, lang = 'am' } = req.body;
         if (!phone || typeof phone !== 'string') {
             return res.status(400).json({ message: 'Phone number is required' });
         }
@@ -115,7 +115,7 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
             });
         }
 
-        const smsSent = await sendOTP(normalizedPhone, otpCode);
+        const smsSent = await sendOTP(normalizedPhone, otpCode, ['am', 'en'].includes(lang) ? lang : 'am');
 
         await OTP.findOneAndUpdate(
             { phone: normalizedPhone, otp: otpCode, purpose, verified: false },
@@ -149,7 +149,7 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
  */
 export const telegramLink = async (req: Request, res: Response) => {
     try {
-        const { phone, otp, telegramId, firstName, fatherName, password } = req.body;
+        const { phone, otp, telegramId, firstName, fatherName, password, lang = 'am' } = req.body;
 
         if (!phone || !otp || !telegramId) {
             return res.status(400).json({ message: 'phone, otp, and telegramId are required' });
@@ -233,6 +233,7 @@ export const telegramLink = async (req: Request, res: Response) => {
                 telegramId: String(telegramId),
                 telegramChatId: String(telegramId),
                 telegramLinkedAt: new Date(),
+                preferredLanguage: ['am', 'en'].includes(lang) ? lang : 'am',
             });
         } else {
             // Existing user — block if already linked to a DIFFERENT Telegram account

@@ -107,21 +107,42 @@ export const sendSmartQueueSMS = async (
     queueNumber: string,
     estimatedWaitMin: number,
     peopleAhead: number,
-    queueSpeed: string
+    queueSpeed: string,
+    lang: 'am' | 'en' = 'am'
 ): Promise<boolean> => {
-    const message = `ተራ - Tera: Your Turn Approaching! 🎯
+    const aheadAm = peopleAhead > 0
+        ? `${peopleAhead} ${peopleAhead === 1 ? 'ሰው' : 'ሰዎች'} ቀድሞዎታል`
+        : 'እርስዎ ቀጣይ ናቸው!';
+    const aheadEn = peopleAhead > 0
+        ? `${peopleAhead} ${peopleAhead === 1 ? 'person' : 'people'} ahead`
+        : "You're next!";
 
-⏰ Estimated: ~${estimatedWaitMin} minutes
-📅 Service: ${serviceName}
-📍 Location: ${woreda}
-🎫 Your Number: ${queueNumber}
+    const messages = {
+        am: `ተራ - ተርዎ እየቀረበ ነው! 🎯
 
-📊 ${peopleAhead > 0 ? `${peopleAhead} ${peopleAhead === 1 ? 'person' : 'people'} ahead` : 'You\'re next!'}
+⏰ የሚጠበቀው ጊዜ: ~${estimatedWaitMin} ደቂቃ
+📅 አገልግሎት: ${serviceName}
+📍 አካባቢ: ${woreda}
+🎫 ተራ ቁጥርዎ: ${queueNumber}
+
+📊 ${aheadAm}
 ${queueSpeed}
 
-Please head over soon. Have your ID ready!`;
+ቶሎ ይምጡ። መታወቂያዎን ይዘው ይምጡ!`,
+        en: `Tera Queue - Your turn is near! 🎯
 
-    return sendSMS(phone, message, 'smart-queue');
+⏰ Estimated wait: ~${estimatedWaitMin} min
+📅 Service: ${serviceName}
+📍 Location: ${woreda}
+🎫 Your queue number: ${queueNumber}
+
+📊 ${aheadEn}
+${queueSpeed}
+
+Please come now. Bring your ID.`,
+    };
+
+    return sendSMS(phone, messages[lang], 'smart-queue');
 };
 
 /**
@@ -134,18 +155,23 @@ export const generateOTP = (): string => {
 /**
  * Send OTP verification SMS
  */
-export const sendOTP = async (phone: string, otp: string): Promise<boolean> => {
-    const message = `ተራ - Tera Verification
-
-Your code: ${otp}
-
-Valid for 5 minutes.
-Don't share this code.
+export const sendOTP = async (phone: string, otp: string, lang: 'am' | 'en' = 'am'): Promise<boolean> => {
+    const messages = {
+        am: `ተራ - ማረጋገጫ
 
 የማረጋገጫ ኮድዎ: ${otp}
-ለ5 ደቂቃ ብቻ ይቆያል።`;
 
-    return sendSMS(phone, message, 'otp');
+ለ5 ደቂቃ ብቻ ይቆያል።
+ኮዱን ለሌሎች አያጋሩ።`,
+        en: `Tera Queue - Verification
+
+Your verification code: ${otp}
+
+Valid for 5 minutes only.
+Do not share this code.`,
+    };
+
+    return sendSMS(phone, messages[lang], 'otp');
 };
 
 /**
@@ -155,17 +181,27 @@ export const sendBookingConfirmation = async (
     phone: string,
     serviceName: string,
     date: string,
-    queueNumber: number
+    queueNumber: number,
+    lang: 'am' | 'en' = 'am'
 ): Promise<boolean> => {
-    const message = `✅ Appointment Confirmed!
+    const messages = {
+        am: `✅ ቀጠሮዎ ተረጋግጧል!
+
+📅 አገልግሎት: ${serviceName}
+📆 ቀን: ${date}
+🎫 ተራ ቁጥር: #${queueNumber}
+
+ተራ - ብልህ የተራ አስተዳደር`,
+        en: `✅ Appointment Confirmed!
 
 📅 Service: ${serviceName}
 📆 Date: ${date}
-🎫 Queue #${queueNumber}
+🎫 Queue Number: #${queueNumber}
 
-Tera - Smart Queue Management`;
+Tera Queue - Smart Queue Management`,
+    };
 
-    return sendSMS(phone, message, 'booking-confirm');
+    return sendSMS(phone, messages[lang], 'booking-confirm');
 };
 
 export default {

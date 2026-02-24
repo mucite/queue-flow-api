@@ -30,13 +30,14 @@ export const getMe = async (req: AuthRequest, res: Response) => {
 
 export const updateMyProfile = async (req: AuthRequest, res: Response) => {
     try {
-        const { firstName, fatherName, grandfatherName, email } = req.body;
+        const { firstName, fatherName, grandfatherName, email, preferredLanguage } = req.body;
 
         const updateData: any = {};
         if (firstName) updateData.firstName = firstName;
         if (fatherName) updateData.fatherName = fatherName;
         if (grandfatherName) updateData.grandfatherName = grandfatherName;
         if (email) updateData.email = email;
+        if (preferredLanguage && ['am', 'en'].includes(preferredLanguage)) updateData.preferredLanguage = preferredLanguage;
         // Note: profilePicture is set at registration only and cannot be updated by users
 
         const user = await User.findByIdAndUpdate(
@@ -137,7 +138,7 @@ export const approveProviderService = async (req: Request, res: Response) => {
 
         // Notify provider of approval
         if (provider) {
-            await sendSMS(provider.phone, `✅ Approved! Your account is now active. Login at teraye.com`);
+            await sendSMS(provider.phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`);
         }
 
         // Invalidate provider cache

@@ -398,7 +398,7 @@ export const logout = async (req: Request, res: Response) => {
  */
 export const requestOTP = async (req: Request, res: Response) => {
     try {
-        const { phone, purpose = 'PHONE_VERIFICATION' } = req.body;
+        const { phone, purpose = 'PHONE_VERIFICATION', lang } = req.body;
 
         if (!phone || typeof phone !== 'string') {
             return res.status(400).json({ message: 'Phone number is required' });
@@ -478,8 +478,15 @@ export const requestOTP = async (req: Request, res: Response) => {
             console.log(`[OTP] Created new OTP for ${normalizedPhone}, expires at ${expiresAt.toISOString()}`);
         }
 
+        // Update stored language preference if the client sent one
+        const resolvedLang: 'am' | 'en' = (lang === 'en' || lang === 'am') ? lang : (user.preferredLanguage || 'am');
+        if (lang === 'en' || lang === 'am') {
+            user.preferredLanguage = lang;
+            await User.findByIdAndUpdate(user._id, { preferredLanguage: lang });
+        }
+
         // Send SMS
-        const smsSent = await sendOTP(normalizedPhone, otpCode);
+        const smsSent = await sendOTP(normalizedPhone, otpCode, resolvedLang);
 
         // Update OTP record with SMS delivery status
         const otpUpdateResult = await OTP.findOneAndUpdate(

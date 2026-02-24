@@ -83,18 +83,20 @@ export const startSmartSmsJob = () => {
                         return { success: false, appointmentId: appointment._id, reason: 'skipped' };
                     }
 
-                    const queueSpeed = getQueueSpeed(analysis.peopleAhead, analysis.estimatedWaitMin);
+                    const lang: 'am' | 'en' = user.preferredLanguage || 'am';
+                    const queueSpeed = getQueueSpeed(analysis.peopleAhead, analysis.estimatedWaitMin, lang);
                     const queueNumberFormatted = `#${String(appointment.queueNumber).padStart(3, '0')}`;
-                    const peopleMsg = analysis.peopleAhead > 0
-                        ? `People ahead: ${analysis.peopleAhead}`
-                        : "You're next!";
+                    const aheadMsg = analysis.peopleAhead > 0 ? `${analysis.peopleAhead}` : '0';
 
                     // ── Notification priority: Telegram first, SMS as fallback ──
 
                     // 1. Try Telegram for linked users
                     if (user.telegramChatId) {
-                        const tgText = `<b>Your turn is approaching!</b>\n\nService: ${service.name}\nQueue: <b>${queueNumberFormatted}</b>\nEstimated wait: ~${analysis.estimatedWaitMin} min\n${peopleMsg}`;
-                        const tgSent = await sendTelegramMessage(user.telegramChatId, tgText, 'HTML');
+                        const tgMessages = {
+                            am: `<b>ተርዎ እየቀረበ ነው!</b>\n\nአገልግሎት: ${service.name}\nተራ ቁጥር: <b>${queueNumberFormatted}</b>\nየሚጠበቀው ጊዜ: ~${analysis.estimatedWaitMin} ደቂቃ\n${analysis.peopleAhead > 0 ? `${aheadMsg} ሰዎች ቀድምዎታል` : 'እርስዎ ቀጣይ ናቸው!'}`,
+                            en: `<b>Your turn is approaching!</b>\n\nService: ${service.name}\nQueue: <b>${queueNumberFormatted}</b>\nEstimated wait: ~${analysis.estimatedWaitMin} min\n${analysis.peopleAhead > 0 ? `${aheadMsg} people ahead` : "You're next!"}`,
+                        };
+                        const tgSent = await sendTelegramMessage(user.telegramChatId, tgMessages[lang], 'HTML');
                         if (tgSent) {
                             console.log(`[Smart Notify] Telegram sent for appointment ${appointment._id}`);
                             return { success: true, appointmentId: appointment._id };
@@ -110,7 +112,8 @@ export const startSmartSmsJob = () => {
                         queueNumberFormatted,
                         analysis.estimatedWaitMin,
                         analysis.peopleAhead,
-                        queueSpeed
+                        queueSpeed,
+                        user.preferredLanguage || 'am'
                     );
 
                     if (smsSent) {

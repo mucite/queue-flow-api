@@ -55,6 +55,8 @@ export interface IUser extends Document {
     telegramId?: string;       // Telegram user ID (sparse unique index)
     telegramChatId?: string;   // For bot messages (= telegramId for private chats)
     telegramLinkedAt?: Date;
+    // Preferences
+    preferredLanguage?: 'am' | 'en';
 }
 
 const UserSchema = new Schema<IUser>({
@@ -112,6 +114,8 @@ const UserSchema = new Schema<IUser>({
     telegramId: { type: String },
     telegramChatId: { type: String },
     telegramLinkedAt: { type: Date },
+    // Preferences
+    preferredLanguage: { type: String, enum: ['am', 'en'], default: 'am' },
 }, { timestamps: true });
 
 // Telegram sparse unique index
