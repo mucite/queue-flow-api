@@ -5,6 +5,7 @@ import WalletTransaction from '../models/WalletTransaction.js';
 import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE } from '../config/env.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
+import { sendTelegramMessage } from './telegram.service.js';
 
 /**
  * QueueService - Centralized queue management with proper design patterns
@@ -102,6 +103,18 @@ export class QueueService {
 
         // Publish event for real-time updates
         sendQueueUpdate(String(appointment.serviceId));
+
+        // Notify user via Telegram that it's their turn
+        try {
+            const user = await User.findById(appointment.userId).select('telegramChatId').lean();
+            if ((user as any)?.telegramChatId) {
+                const pad = (n: number) => String(n).padStart(3, '0');
+                const tgText = `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue #<b>${pad(appointment.queueNumber)}</b>\nPlease come to the service desk now. 🇪🇹`;
+                await sendTelegramMessage((user as any).telegramChatId, tgText, 'HTML');
+            }
+        } catch (tgErr: any) {
+            console.error('[Queue TG] Serve notification error:', tgErr.message);
+        }
 
         return appointment;
     }

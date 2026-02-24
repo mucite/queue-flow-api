@@ -35,13 +35,6 @@ export function verifyInitData(initData: string): { valid: boolean; data: Record
             return { valid: false, data: {} };
         }
 
-        // Check auth_date is not older than 1 hour
-        const authDate = parseInt(params.get('auth_date') || '0', 10);
-        if (Date.now() / 1000 - authDate > 3600) {
-            console.warn('[Telegram] initData expired (auth_date too old)');
-            return { valid: false, data: {} };
-        }
-
         // Parse all fields into an object
         const data: Record<string, string> = {};
         params.forEach((value, key) => {

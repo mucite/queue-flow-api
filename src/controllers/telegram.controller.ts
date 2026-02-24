@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
-import { verifyInitData } from '../services/telegram.service.js';
+import { verifyInitData, sendTelegramMessage } from '../services/telegram.service.js';
 import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { initializeBookingPayment } from './payment.controller.js';
@@ -25,7 +25,7 @@ export const telegramAuth = async (req: Request, res: Response) => {
 
         const { valid, data } = verifyInitData(initData);
         if (!valid) {
-            return res.status(401).json({ message: 'Invalid or expired Telegram initData' });
+            return res.status(401).json({ message: 'Invalid Telegram initData signature' });
         }
 
         // Parse user object from initData
@@ -42,11 +42,17 @@ export const telegramAuth = async (req: Request, res: Response) => {
 
         const telegramId = String(telegramUser.id);
 
-        // Check if this Telegram ID is already linked to an account
+        // Check if this Telegram ID is already linked — issue token immediately, no age check needed
         const user = await User.findOne({ telegramId });
         if (user) {
             const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
             return res.status(200).json({ token, role: user.role });
+        }
+
+        // New user — validate auth_date freshness before prompting for phone (24h window)
+        const authDate = parseInt(data.auth_date || '0', 10);
+        if (Date.now() / 1000 - authDate > 86400) {
+            return res.status(401).json({ message: 'Telegram session expired. Please reopen the app in Telegram.' });
         }
 
         // Not linked yet — prompt for phone
@@ -67,7 +73,7 @@ export const telegramAuth = async (req: Request, res: Response) => {
  */
 export const telegramRequestOTP = async (req: Request, res: Response) => {
     try {
-        const { phone } = req.body;
+        const { phone, telegramId } = req.body;
         if (!phone || typeof phone !== 'string') {
             return res.status(400).json({ message: 'Phone number is required' });
         }
@@ -124,17 +130,35 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
         }
 
         const smsSent = await sendOTP(normalizedPhone, otpCode);
+
+        // Fallback: send OTP via Telegram message if SMS failed and telegramId is provided.
+        // Mini App users have always started the bot, so their chat_id == telegramId.
+        let tgSent = false;
+        if (!smsSent && telegramId) {
+            const tgText = `🔑 <b>Tera Verification Code</b>\n\nYour code: <code>${otpCode}</code>\n\nValid for 5 minutes. Don't share this code.\n\nየማረጋገጫ ኮድዎ: <code>${otpCode}</code>`;
+            tgSent = await sendTelegramMessage(String(telegramId), tgText, 'HTML');
+        }
+
         await OTP.findOneAndUpdate(
             { phone: normalizedPhone, otp: otpCode, purpose, verified: false },
-            { smsSent, smsFailureReason: smsSent ? undefined : 'SMS service failed or disabled' }
+            {
+                smsSent: smsSent || tgSent,
+                smsFailureReason: (smsSent || tgSent) ? undefined : 'All delivery channels failed'
+            }
         );
 
+        if (!smsSent && !tgSent) {
+            return res.status(503).json({ message: 'Failed to send verification code. Please try again later.' });
+        }
+
         const timeRemaining = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+        const channel = smsSent ? 'sms' : 'telegram';
 
         return res.status(200).json({
-            message: `Verification code sent. Valid for 5 minutes.`,
+            message: `Verification code sent${tgSent && !smsSent ? ' via Telegram' : ''}. Valid for 5 minutes.`,
             expiresIn: timeRemaining,
-            phone: normalizedPhone.replace(/(\d{2})(\d{4})(\d{4})/, '$1****$3')
+            phone: normalizedPhone.replace(/(\d{2})(\d{4})(\d{4})/, '$1****$3'),
+            channel
         });
     } catch (error: any) {
         console.error('[TelegramRequestOTP] Error:', error.message);

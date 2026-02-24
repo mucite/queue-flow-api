@@ -13,6 +13,7 @@ import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
 import { formatEthiopianDateForSMS } from '../utils/ethiopianDate.js';
+import { sendTelegramMessage } from '../services/telegram.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -432,20 +433,31 @@ async function processSuccessfulPayment(payment: any) {
                 await invalidateProviderCaches(String(service.providerUserId));
             }
 
-            const user = await User.findById(payment.userId).select('phone').lean();
+            const user = await User.findById(payment.userId).select('phone telegramChatId').lean();
             if (user && user.phone && service) {
                 const ethiopianDate = formatEthiopianDateForSMS(appointment[0].appointmentDate);
+                const pad = (n: number) => String(n).padStart(3, '0');
+
+                // Send SMS confirmation
                 const smsSent = await sendBookingConfirmation(
                     user.phone,
                     service.name,
                     ethiopianDate,
                     appointment[0].queueNumber
                 );
-
                 if (smsSent) {
                     console.log(`[Booking SMS] ✓ Confirmation sent to ${user.phone} - Queue #${appointment[0].queueNumber}`);
                 } else {
                     console.warn(`[Booking SMS] ✗ Failed to send confirmation to ${user.phone}`);
+                }
+
+                // Send Telegram confirmation if user has linked account
+                if ((user as any).telegramChatId) {
+                    const tgText = `✅ <b>Appointment Confirmed!</b>\n\n📋 Service: <b>${service.name}</b>\n🎫 Queue: <b>#${pad(appointment[0].queueNumber)}</b>\n📅 Date: ${ethiopianDate}\n\nWe'll notify you when your turn is near. 🇪🇹`;
+                    const tgSent = await sendTelegramMessage((user as any).telegramChatId, tgText, 'HTML');
+                    if (tgSent) {
+                        console.log(`[Booking TG] ✓ Confirmation sent - Queue #${appointment[0].queueNumber}`);
+                    }
                 }
             } else {
                 console.warn(`[Booking SMS] Skipped — user: ${!!user}, phone: ${!!(user as any)?.phone}, service: ${!!service}`);
