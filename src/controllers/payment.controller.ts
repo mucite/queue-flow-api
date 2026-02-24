@@ -227,6 +227,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
                 debtAmount,
                 bookingFee,
                 chapaCheckoutUrl: chapaResponse.data.checkout_url,
+                reservedUntil: createdPayment.reservedUntil,
                 txRef,
                 message: debtAmount > 0
                     ? `You have ${debtAmount}br outstanding debt. Total payment: ${totalAmount}br`
