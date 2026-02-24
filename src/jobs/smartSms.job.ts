@@ -36,13 +36,6 @@ export const startSmartSmsJob = () => {
             const ethTime = formatEthiopianLog(now);
             console.log(`[Smart Notify] Running at ${ethTime}`);
 
-            // Check if within SMS sending hours (6 AM - 8 PM Ethiopian Time)
-            const ethiopianHour = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Addis_Ababa' })).getHours();
-            if (ethiopianHour < 6 || ethiopianHour >= 20) {
-                console.log(`[Smart Notify] Outside work hours (${ethiopianHour}:00 Ethiopian Time). Skipping notifications.`);
-                return;
-            }
-
             // Find all WAITING appointments for today
             const today = new Date().toISOString().split('T')[0];
             const dayStart = `${today}T00:00:00.000Z`;

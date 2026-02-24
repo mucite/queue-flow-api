@@ -15,19 +15,25 @@ interface AfroMessageResponse {
 /**
  * Send SMS via AfroMessage API
  */
-export const sendSMS = async (to: string, message: string): Promise<boolean> => {
+export const sendSMS = async (to: string, message: string, context?: string): Promise<boolean> => {
+    const tag = context ? `[SMS:${context}]` : '[SMS]';
+
     if (!SMS_ENABLED) {
-        console.log('[SMS] Disabled. Would have sent to', to);
-        console.log('[SMS] Message:', message);
+        console.log(`${tag} SMS_ENABLED=false — skipping send to ${to}`);
         return false;
     }
 
     if (!AFROMESSAGE_API_KEY) {
-        console.error('[SMS] Error: AFROMESSAGE_API_KEY not configured');
+        console.error(`${tag} AFROMESSAGE_API_KEY is not set — cannot send SMS`);
         return false;
     }
 
-    // Normalize the phone number (ensure it starts with +251 or 251)
+    if (!AFROMESSAGE_SENDER_ID) {
+        console.error(`${tag} AFROMESSAGE_SENDER_ID is not set — cannot send SMS`);
+        return false;
+    }
+
+    // Normalize to E.164 (+251...)
     let normalizedPhone = to.trim();
     if (normalizedPhone.startsWith('0')) {
         normalizedPhone = '+251' + normalizedPhone.substring(1);
@@ -37,41 +43,51 @@ export const sendSMS = async (to: string, message: string): Promise<boolean> => 
         normalizedPhone = '+' + normalizedPhone;
     }
 
-    try {
-        console.log('[SMS] Sending to', normalizedPhone);
+    console.log(`${tag} Sending to ${normalizedPhone}`);
 
-        // AfroMessage API uses GET with query parameters
+    try {
         const response = await axios.get<AfroMessageResponse>(
             `${AFROMESSAGE_API_URL}/api/send`,
             {
                 params: {
                     sender: AFROMESSAGE_SENDER_ID,
                     to: normalizedPhone,
-                    message: message
+                    message,
                 },
                 headers: {
                     'Authorization': `Bearer ${AFROMESSAGE_API_KEY}`,
-                    'Accept': 'application/json'
+                    'Accept': 'application/json',
                 },
-                timeout: 10000 // 10 seconds timeout
+                timeout: 15000,
             }
         );
 
-        if (response.status === 200 && response.data.acknowledge === 'success') {
-            console.log('[SMS] Sent successfully to', normalizedPhone);
+        if (response.data.acknowledge === 'success') {
+            console.log(`${tag} Delivered to ${normalizedPhone}`);
             return true;
-        } else {
-            console.error('[SMS] Failed with status', response.status);
-            if (response.data.response?.errors) {
-                console.error('[SMS] Errors:', response.data.response.errors);
-            }
-            return false;
         }
+
+        // API returned 200 but acknowledge !== 'success'
+        console.error(`${tag} API rejected — acknowledge: "${response.data.acknowledge}", to: ${normalizedPhone}`);
+        if (response.data.response?.errors?.length) {
+            console.error(`${tag} API errors:`, response.data.response.errors);
+        } else {
+            console.error(`${tag} Full response:`, JSON.stringify(response.data));
+        }
+        return false;
+
     } catch (error: any) {
-        console.error('[SMS] Error sending:', error.message);
-        if (error.response) {
-            console.error('[SMS] Response status:', error.response.status);
-            console.error('[SMS] Response data:', error.response.data);
+        if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
+            console.error(`${tag} Request timed out sending to ${normalizedPhone}`);
+        } else if (error.response) {
+            // AfroMessage returned a non-2xx status
+            console.error(`${tag} HTTP ${error.response.status} from AfroMessage, to: ${normalizedPhone}`);
+            console.error(`${tag} Response body:`, JSON.stringify(error.response.data));
+        } else if (error.request) {
+            // Request sent but no response received (network issue)
+            console.error(`${tag} No response from AfroMessage (network error), to: ${normalizedPhone}`);
+        } else {
+            console.error(`${tag} Unexpected error sending to ${normalizedPhone}:`, error.message);
         }
         return false;
     }
@@ -105,7 +121,7 @@ ${queueSpeed}
 
 Please head over soon. Have your ID ready!`;
 
-    return sendSMS(phone, message);
+    return sendSMS(phone, message, 'smart-queue');
 };
 
 /**
@@ -129,7 +145,7 @@ Don't share this code.
 የማረጋገጫ ኮድዎ: ${otp}
 ለ5 ደቂቃ ብቻ ይቆያል።`;
 
-    return sendSMS(phone, message);
+    return sendSMS(phone, message, 'otp');
 };
 
 /**
@@ -149,7 +165,7 @@ export const sendBookingConfirmation = async (
 
 Tera - Smart Queue Management`;
 
-    return sendSMS(phone, message);
+    return sendSMS(phone, message, 'booking-confirm');
 };
 
 export default {

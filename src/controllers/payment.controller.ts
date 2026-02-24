@@ -3,6 +3,7 @@ import Payment from '../models/Payment.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
 import Appointment from '../models/Appointment.js';
+import AppointmentSlot from '../models/AppointmentSlot.js';
 import WalletTransaction from '../models/WalletTransaction.js';
 import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service.js';
 import { DEFAULT_BOOKING_FEE } from '../config/env.js';
@@ -115,23 +116,28 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             });
         }
 
-        const [slotBookings, slotReservations] = await Promise.all([
-            Appointment.countDocuments({
-                serviceId,
-                appointmentDate,
-                status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
-            }),
-            Payment.countDocuments({
-                'appointmentData.serviceId': serviceId,
-                'appointmentData.appointmentDate': appointmentDate,
-                status: 'PENDING',
-                reservedUntil: { $gt: now }
-            })
-        ]);
+        // Atomic slot reservation using optimistic increment.
+        // findOneAndUpdate with upsert atomically increments bookedCount (creating the
+        // document on first booking). We then check the returned value: if bookedCount
+        // exceeds capacity we roll back the increment immediately. Because MongoDB
+        // serialises document-level $inc operations, each concurrent caller gets a
+        // unique post-increment value — the first `capacity` callers proceed, the rest
+        // are rolled back. The rollback window is ~1-2ms and is safe.
+        const slot = await AppointmentSlot.findOneAndUpdate(
+            { serviceId, appointmentDate },
+            {
+                $inc: { bookedCount: 1 },
+                $setOnInsert: { capacity, lastQueueNumber: 0, createdAt: new Date() }
+            },
+            { upsert: true, new: true }
+        );
 
-        const slotOccupied = slotBookings + slotReservations;
-
-        if (slotOccupied >= capacity) {
+        if (slot.bookedCount > capacity) {
+            // Over capacity — roll back our increment and reject
+            await AppointmentSlot.findOneAndUpdate(
+                { serviceId, appointmentDate },
+                { $inc: { bookedCount: -1 } }
+            );
             return res.status(400).json({
                 message: 'This time slot is already booked. Please select another time.'
             });
@@ -157,8 +163,10 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             reservedUntil: reservationExpiry
         });
 
-        // Initialize Chapa payment
-        const chapaResponse = await initializePayment({
+        // Initialize Chapa payment — roll back slot reservation on failure
+        let chapaResponse;
+        try {
+            chapaResponse = await initializePayment({
                 amount: totalAmount,
                 email: user.email || `${user.phone}@placeholder.com`,
                 txRef,
@@ -174,7 +182,18 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
                             : `Booking fee for ${service.name}`
                     )
                 }
-        });
+            });
+        } catch (chapaError: any) {
+            // Chapa failed — release the slot reservation immediately so other users
+            // can book. The payment record will also be marked FAILED.
+            await AppointmentSlot.findOneAndUpdate(
+                { serviceId, appointmentDate },
+                { $inc: { bookedCount: -1 } }
+            );
+            createdPayment.status = 'FAILED';
+            await createdPayment.save();
+            throw chapaError;
+        }
 
         // Update payment with checkout URL
         createdPayment.chapaCheckoutUrl = chapaResponse.data.checkout_url;
@@ -357,6 +376,17 @@ export const checkPaymentStatus = async (req: AuthRequest, res: Response) => {
  */
 async function processSuccessfulPayment(payment: any) {
     try {
+        // Idempotency guard: atomically claim this payment for processing.
+        // If webhook and checkPaymentStatus fire concurrently, only one wins.
+        const claimed = await Payment.findOneAndUpdate(
+            { _id: payment._id, status: 'PENDING' },
+            { $set: { status: 'PROCESSING' } }
+        );
+        if (!claimed) {
+            console.warn(`[Payment] processSuccessfulPayment called twice for ${payment._id} — skipping duplicate`);
+            return;
+        }
+
         // Clear user debt if any
         if (payment.debtAmount > 0) {
             await User.findByIdAndUpdate(
@@ -384,23 +414,25 @@ async function processSuccessfulPayment(payment: any) {
             chapaReference: payment.chapaReference
         }]);
 
-        // Get queue number
+        // Atomically assign a unique queue number using the AppointmentSlot counter.
+        // { new: true } returns the post-increment value — each concurrent caller gets
+        // a different number since MongoDB serialises $inc on a single document.
         const { serviceId, appointmentDate } = payment.appointmentData;
         const datePart = appointmentDate.split('T')[0];
-        const dayStart = `${datePart}T00:00:00.000Z`;
-        const dayEnd = `${datePart}T23:59:59.999Z`;
-        const dayCount = await Appointment.countDocuments({
-            appointmentDate: { $gte: dayStart, $lt: dayEnd },
-            serviceId,
-            status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
-        });
+
+        const slotForQueue = await AppointmentSlot.findOneAndUpdate(
+            { serviceId, appointmentDate },
+            { $inc: { lastQueueNumber: 1 } },
+            { new: true }
+        );
+        const queueNumber = slotForQueue?.lastQueueNumber ?? 1;
 
         // Create appointment
         const appointment = await Appointment.create([{
             userId: payment.userId,
             serviceId: payment.appointmentData.serviceId,
             appointmentDate: payment.appointmentData.appointmentDate,
-            queueNumber: dayCount + 1,
+            queueNumber,
             providerName: payment.appointmentData.providerName,
             subCity: payment.appointmentData.subCity,
             woreda: payment.appointmentData.woreda,

@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 export const databaseConfig = {
     // Connection pool configuration
     poolSize: parseInt(process.env.DB_POOL_SIZE || '10'), // Default 10 connections
-    maxPoolSize: parseInt(process.env.DB_MAX_POOL_SIZE || '20'), // Max 20 connections
+    maxPoolSize: parseInt(process.env.DB_MAX_POOL_SIZE || '100'), // Max 100 connections
     minPoolSize: parseInt(process.env.DB_MIN_POOL_SIZE || '5'), // Min 5 connections
 
     // Socket and timeout settings

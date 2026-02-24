@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
-import { verifyInitData, sendTelegramMessage } from '../services/telegram.service.js';
+import { verifyInitData } from '../services/telegram.service.js';
 import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { initializeBookingPayment } from './payment.controller.js';
@@ -100,20 +100,6 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
             otpCode = existingOTP.otp;
             expiresAt = existingOTP.expiresAt;
         } else {
-            // Rate limiting: max 3 new OTP requests per phone per hour
-            const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-            const recentOTPs = await OTP.countDocuments({
-                phone: normalizedPhone,
-                createdAt: { $gte: oneHourAgo }
-            });
-
-            if (recentOTPs >= 3) {
-                return res.status(429).json({
-                    message: 'Too many verification requests. Please try again later.',
-                    retryAfter: 3600
-                });
-            }
-
             otpCode = generateOTP();
             expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
@@ -131,34 +117,25 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
 
         const smsSent = await sendOTP(normalizedPhone, otpCode);
 
-        // Fallback: send OTP via Telegram message if SMS failed and telegramId is provided.
-        // Mini App users have always started the bot, so their chat_id == telegramId.
-        let tgSent = false;
-        if (!smsSent && telegramId) {
-            const tgText = `🔑 <b>Tera Verification Code</b>\n\nYour code: <code>${otpCode}</code>\n\nValid for 5 minutes. Don't share this code.\n\nየማረጋገጫ ኮድዎ: <code>${otpCode}</code>`;
-            tgSent = await sendTelegramMessage(String(telegramId), tgText, 'HTML');
-        }
-
         await OTP.findOneAndUpdate(
             { phone: normalizedPhone, otp: otpCode, purpose, verified: false },
             {
-                smsSent: smsSent || tgSent,
-                smsFailureReason: (smsSent || tgSent) ? undefined : 'All delivery channels failed'
+                smsSent,
+                smsFailureReason: smsSent ? undefined : 'SMS delivery failed'
             }
         );
 
-        if (!smsSent && !tgSent) {
-            return res.status(503).json({ message: 'Failed to send verification code. Please try again later.' });
+        if (!smsSent) {
+            return res.status(503).json({ message: 'Failed to send SMS. Please check your phone number and try again.' });
         }
 
         const timeRemaining = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
-        const channel = smsSent ? 'sms' : 'telegram';
 
         return res.status(200).json({
-            message: `Verification code sent${tgSent && !smsSent ? ' via Telegram' : ''}. Valid for 5 minutes.`,
+            message: 'Verification code sent via SMS. Valid for 5 minutes.',
             expiresIn: timeRemaining,
             phone: normalizedPhone.replace(/(\d{2})(\d{4})(\d{4})/, '$1****$3'),
-            channel
+            channel: 'sms'
         });
     } catch (error: any) {
         console.error('[TelegramRequestOTP] Error:', error.message);
@@ -258,7 +235,13 @@ export const telegramLink = async (req: Request, res: Response) => {
                 telegramLinkedAt: new Date(),
             });
         } else {
-            // Existing user — link Telegram
+            // Existing user — block if already linked to a DIFFERENT Telegram account
+            if (user.telegramId && user.telegramId !== String(telegramId)) {
+                return res.status(409).json({
+                    message: 'This phone number is already linked to a different Telegram account.'
+                });
+            }
+            // Link (or re-confirm) Telegram
             user.telegramId = String(telegramId);
             user.telegramChatId = String(telegramId);
             user.telegramLinkedAt = new Date();
