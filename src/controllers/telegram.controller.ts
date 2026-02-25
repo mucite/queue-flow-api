@@ -186,14 +186,11 @@ export const telegramLink = async (req: Request, res: Response) => {
             });
         }
 
-        // Mark OTP as verified
-        await OTP.findByIdAndUpdate(otpRecord._id, { verified: true });
-
         // Find existing user by phone or create a new one
         let user = await User.findOne({ phone: normalizedPhone });
 
         if (!user) {
-            // New user — require name + password
+            // New user — require name + password before marking OTP as verified
             if (!firstName || !fatherName) {
                 return res.status(200).json({
                     requiresName: true,
@@ -253,6 +250,9 @@ export const telegramLink = async (req: Request, res: Response) => {
             }
             await user.save();
         }
+
+        // Mark OTP as verified only after user is successfully created/linked
+        await OTP.findByIdAndUpdate(otpRecord._id, { verified: true });
 
         const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
 

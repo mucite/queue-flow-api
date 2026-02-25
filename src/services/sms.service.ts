@@ -42,8 +42,7 @@ export const sendSMS = async (to: string, message: string, context?: string): Pr
             to: normalizedPhone,
             message,
         });
-        const response = await axios.get(
-            `${AFROMESSAGE_API_URL}/api/send?${qs.toString()}`,
+        const response = await axios.get(`${AFROMESSAGE_API_URL}/api/send?${qs.toString()}`,
             {
                 headers: {
                     'Authorization': `Bearer ${AFROMESSAGE_API_KEY}`,
