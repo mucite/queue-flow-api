@@ -351,8 +351,11 @@ export const checkPaymentStatus = async (req: AuthRequest, res: Response) => {
 
         // If pending, try to verify with Chapa — throttled to once every 30 s
         // to avoid hammering Chapa on every 4-second frontend poll.
+        // ?force=true bypasses the throttle for user-triggered checks (mount, visibility return).
+        const forceCheck = req.query.force === 'true';
         const CHAPA_CHECK_COOLDOWN_MS = 30_000;
         const canCheckChapa = payment.status === 'PENDING' && (
+            forceCheck ||
             !payment.lastChapaCheckAt ||
             Date.now() - payment.lastChapaCheckAt.getTime() > CHAPA_CHECK_COOLDOWN_MS
         );
