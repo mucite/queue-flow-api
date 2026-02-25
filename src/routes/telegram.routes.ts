@@ -36,7 +36,16 @@ router.post('/request-otp',
 
 // POST /api/telegram/link — verify OTP and link Telegram ID to account
 router.post('/link',
-    createLoginLimiter(),
+    createRateLimiter({
+        windowMs: 15 * 60 * 1000, // 15-minute window
+        max: 20,                   // generous — registration flow needs 2 calls per attempt
+        blockMs: 2 * 60 * 1000,   // 2-minute block (not 5)
+        keyPrefix: 'tg-link',
+        getKey: req => {
+            const phone = String(req.body?.phone || '').trim();
+            return `${req.ip}:${phone}`;
+        },
+    }),
     validate([
         validators.ethiopianPhone,
         body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
