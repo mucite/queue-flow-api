@@ -43,14 +43,14 @@ export const sendSMS = async (to: string, message: string, context?: string): Pr
         normalizedPhone = '+' + normalizedPhone;
     }
 
-    console.log(`${tag} Sending to ${normalizedPhone}`);
+    console.log(`${tag} Sending to ${normalizedPhone} (sender: "${AFROMESSAGE_SENDER_ID || 'default'}')`);
 
     try {
         const response = await axios.get<AfroMessageResponse>(
             `${AFROMESSAGE_API_URL}/api/send`,
             {
                 params: {
-                    sender: AFROMESSAGE_SENDER_ID,
+                    ...(AFROMESSAGE_SENDER_ID ? { sender: AFROMESSAGE_SENDER_ID } : {}),
                     to: normalizedPhone,
                     message,
                 },
