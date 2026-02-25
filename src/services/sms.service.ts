@@ -5,13 +5,6 @@ const AFROMESSAGE_API_KEY = process.env.AFROMESSAGE_API_KEY || '';
 const AFROMESSAGE_SENDER_ID = process.env.AFROMESSAGE_SENDER_ID || '';
 const SMS_ENABLED = process.env.SMS_ENABLED === 'true';
 
-interface AfroMessageResponse {
-    acknowledge: string;
-    response?: {
-        errors?: string[];
-    };
-}
-
 /**
  * Send SMS via AfroMessage API
  */
@@ -43,20 +36,18 @@ export const sendSMS = async (to: string, message: string, context?: string): Pr
         normalizedPhone = '+' + normalizedPhone;
     }
 
-    console.log(`${tag} Sending to ${normalizedPhone} (sender: "${AFROMESSAGE_SENDER_ID || 'default'}')`);
-
     try {
-        const response = await axios.get<AfroMessageResponse>(
-            `${AFROMESSAGE_API_URL}/api/send`,
+        const qs = new URLSearchParams({
+            ...(AFROMESSAGE_SENDER_ID ? { sender: AFROMESSAGE_SENDER_ID } : {}),
+            to: normalizedPhone,
+            message,
+        });
+        const response = await axios.get(
+            `${AFROMESSAGE_API_URL}/api/send?${qs.toString()}`,
             {
-                params: {
-                    ...(AFROMESSAGE_SENDER_ID ? { sender: AFROMESSAGE_SENDER_ID } : {}),
-                    to: normalizedPhone,
-                    message,
-                },
                 headers: {
                     'Authorization': `Bearer ${AFROMESSAGE_API_KEY}`,
-                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
                 },
                 timeout: 15000,
             }
