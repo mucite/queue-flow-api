@@ -3,13 +3,14 @@ import { Schema, model, Document, Types } from 'mongoose';
 export interface IUser extends Document {
     firstName: string;
     fatherName: string;
-    grandfatherName?: string; // Optional for clean entry
+    grandfatherName?: string;
     phone: string;
     email?: string;
-    password?: string; // Optional - can use OTP login
+    password?: string;
     profilePicture?: string;
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
     walletDebt: number;
+    providerDebt: number;
     assignedServiceId?: Types.ObjectId;
     assignedServiceIds?: Types.ObjectId[];
     assignedSubCity?: string;
@@ -29,7 +30,7 @@ export interface IUser extends Document {
     licenseNumber?: string;
     address?: string;
     buildingName?: string;
-    onSiteBookingEnabled?: boolean; // Admin-controlled add-on service
+    onSiteBookingEnabled?: boolean;
     isFrozen?: boolean;
     frozenAt?: Date;
     frozenReason?: string;
@@ -38,37 +39,33 @@ export interface IUser extends Document {
     deactivatedBy?: Types.ObjectId;
     deletedAt?: Date;
     deletedBy?: Types.ObjectId;
-    // Two-Factor Authentication fields
-    twoFactorSecret?: string; // Encrypted TOTP secret
-    twoFactorEnabled: boolean; // Whether 2FA is active
-    twoFactorBackupCodes?: string[]; // Hashed backup codes (optional)
-    // Clean Entry & Progressive Verification
-    phoneVerified: boolean; // Phone OTP verification status
-    phoneVerifiedAt?: Date; // When phone was verified
+    twoFactorSecret?: string;
+    twoFactorEnabled: boolean;
+    twoFactorBackupCodes?: string[];
+    phoneVerified: boolean;
+    phoneVerifiedAt?: Date;
     verificationStatus: 'NONE' | 'PHONE_ONLY';
-    trustScore: number; // 0-100, calculated based on activity
+    trustScore: number;
     completedAppointments: number;
     missedAppointments: number;
-    // Two-Tier System: Staff-Assisted vs Online Self-Service
-    isAssistedUser: boolean; // true = Staff-assisted only (no password needed), false = Online user (password required)
-    // Telegram Integration
-    telegramId?: string;       // Telegram user ID (sparse unique index)
-    telegramChatId?: string;   // For bot messages (= telegramId for private chats)
+    isAssistedUser: boolean;
+    telegramId?: string;
+    telegramChatId?: string;
     telegramLinkedAt?: Date;
-    // Preferences
     preferredLanguage?: 'am' | 'en';
 }
 
 const UserSchema = new Schema<IUser>({
     firstName: { type: String, required: true },
     fatherName: { type: String, required: true },
-    grandfatherName: { type: String, default: '' }, // Optional for clean entry
+    grandfatherName: { type: String, default: '' },
     phone: { type: String, required: true, unique: true },
     email: { type: String },
-    password: { type: String }, // Optional - can use OTP login
+    password: { type: String },
     profilePicture: { type: String },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
     walletDebt: { type: Number, default: 0 },
+    providerDebt: { type: Number, default: 0 },
     assignedServiceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     assignedServiceIds: [{ type: Schema.Types.ObjectId, ref: 'Service' }],
     assignedSubCity: { type: String },
@@ -88,7 +85,7 @@ const UserSchema = new Schema<IUser>({
     licenseNumber: { type: String, unique: true, sparse: true },
     address: { type: String },
     buildingName: { type: String },
-    onSiteBookingEnabled: { type: Boolean, default: false }, // Admin-controlled add-on service: +1 ETB per booking
+    onSiteBookingEnabled: { type: Boolean, default: false },
     isFrozen: { type: Boolean, default: false },
     frozenAt: { type: Date },
     frozenReason: { type: String },
@@ -97,34 +94,25 @@ const UserSchema = new Schema<IUser>({
     deactivatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     deletedAt: { type: Date },
     deletedBy: { type: Schema.Types.ObjectId, ref: 'User' },
-    // Two-Factor Authentication fields
-    twoFactorSecret: { type: String }, // Encrypted TOTP secret
-    twoFactorEnabled: { type: Boolean, default: false }, // Whether 2FA is active
-    twoFactorBackupCodes: [{ type: String }], // Hashed backup codes (optional)
-    // Clean Entry & Progressive Verification
+    twoFactorSecret: { type: String },
+    twoFactorEnabled: { type: Boolean, default: false },
+    twoFactorBackupCodes: [{ type: String }],
     phoneVerified: { type: Boolean, default: false },
     phoneVerifiedAt: { type: Date },
     verificationStatus: { type: String, enum: ['NONE', 'PHONE_ONLY'], default: 'NONE' },
     trustScore: { type: Number, default: 0 },
     completedAppointments: { type: Number, default: 0 },
     missedAppointments: { type: Number, default: 0 },
-    // Two-Tier System: Staff-Assisted vs Online Self-Service
-    isAssistedUser: { type: Boolean, default: false }, // false = Online user (default), true = Staff-assisted only
-    // Telegram Integration
+    isAssistedUser: { type: Boolean, default: false },
     telegramId: { type: String },
     telegramChatId: { type: String },
     telegramLinkedAt: { type: Date },
-    // Preferences
     preferredLanguage: { type: String, enum: ['am', 'en'], default: 'am' },
 }, { timestamps: true });
 
-// Telegram sparse unique index
 UserSchema.index({ telegramId: 1 }, { sparse: true, unique: true });
-
-// Performance indexes for role-based queries
 UserSchema.index({ role: 1, isActive: 1 });
 UserSchema.index({ role: 1, deletedAt: 1 });
-// Text index for provider name search (weighted for relevance)
 UserSchema.index(
     {
         firstName: 'text',
@@ -133,7 +121,7 @@ UserSchema.index(
     },
     {
         weights: {
-            businessName: 10,  // Business name most important
+            businessName: 10,
             firstName: 5,
             fatherName: 5
         },

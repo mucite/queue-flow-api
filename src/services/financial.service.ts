@@ -1,4 +1,4 @@
-import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE, LAST_MINUTE_CANCEL_FEE, DEFAULT_BOOKING_FEE } from '../config/env.js';
+import { NO_SHOW_FEE, PLATFORM_NO_SHOW_SHARE, PROVIDER_NO_SHOW_SHARE } from '../config/env.js';
 
 /**
  * FinancialService - Centralized business logic for all financial calculations
@@ -31,47 +31,6 @@ export class FinancialService {
         const providerShare = bookingFee - platformShare;
 
         return { platformShare, providerShare };
-    }
-
-    /**
-     * Get the appropriate penalty fee based on penalty type
-     * @param penaltyType - Type of penalty
-     * @returns Penalty amount
-     */
-    static getPenaltyAmount(penaltyType: 'NO_SHOW' | 'LATE_CANCEL'): number {
-        switch (penaltyType) {
-            case 'NO_SHOW':
-                return NO_SHOW_FEE;
-            case 'LATE_CANCEL':
-                return LAST_MINUTE_CANCEL_FEE;
-            default:
-                return 0;
-        }
-    }
-
-    /**
-     * Calculate refund amount based on cancellation timing
-     * @param bookingFee - Original booking fee
-     * @param appointmentDate - Scheduled appointment date
-     * @param cancellationDate - When cancellation occurred
-     * @param lastMinuteWindowHours - Hours before appointment considered "last minute"
-     * @returns Refund amount
-     */
-    static calculateCancellationRefund(
-        bookingFee: number,
-        appointmentDate: Date | string,
-        cancellationDate: Date = new Date(),
-        lastMinuteWindowHours: number = 2
-    ): { refundAmount: number; penaltyAmount: number; isLastMinute: boolean } {
-        const apptTime = new Date(appointmentDate).getTime();
-        const cancelTime = new Date(cancellationDate).getTime();
-        const hoursUntilAppointment = (apptTime - cancelTime) / (1000 * 60 * 60);
-
-        const isLastMinute = hoursUntilAppointment < lastMinuteWindowHours;
-        const penaltyAmount = isLastMinute ? LAST_MINUTE_CANCEL_FEE : 0;
-        const refundAmount = Math.max(0, bookingFee - penaltyAmount);
-
-        return { refundAmount, penaltyAmount, isLastMinute };
     }
 
     /**

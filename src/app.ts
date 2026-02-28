@@ -31,18 +31,15 @@ const app = express();
 
 app.set('trust proxy', true);
 
-// Security headers - HSTS, X-Frame-Options, XSS protection, etc.
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
-    contentSecurityPolicy: false, // Managed by frontend/CDN
+    contentSecurityPolicy: false,
 }));
 
-// Accept comma-separated origins so multiple deployments (custom domain + Vercel preview) all work
 const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
     .split(',').map(o => o.trim()).filter(Boolean);
 app.use(cors({
     origin: (origin, callback) => {
-        // Allow server-to-server requests (no Origin header) and listed origins
         if (!origin || corsOrigins.includes(origin)) {
             callback(null, true);
         } else {
@@ -51,7 +48,10 @@ app.use(cors({
     },
     credentials: true,
 }));
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+    limit: '10mb',
+    verify: (req: any, _res, buf) => { req.rawBody = buf; }
+}));
 
 // Response compression middleware for bandwidth optimization
 app.use(compression({
@@ -79,11 +79,9 @@ app.get('/ready', (_req, res) => {
 
 app.use('/api', maintenanceMode);
 
-// Rate limiting - protects API from abuse
 app.use('/api', createApiLimiter());
 console.log('[Rate Limit] Enabled: 100 requests per minute per IP (Redis-backed)');
 
-// Performance monitoring - logs slow requests (>100ms)
 app.use(performanceMonitor);
 
 app.use('/api/auth', authRoutes);

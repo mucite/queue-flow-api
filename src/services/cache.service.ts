@@ -333,6 +333,63 @@ export class CacheService {
             return false;
         }
     }
+
+    // ── USER STATUS CACHE ────────────────────────────────────────────────────────────────────
+    // Caches user active/role/deletedAt status to avoid a DB hit on every authenticated request.
+    // TTL: 60 seconds — short enough that deactivations take effect quickly.
+
+    async getUserStatus(userId: string): Promise<{ isActive: boolean; role: string; deletedAt: Date | null } | null> {
+        const key = `user:${userId}:status`;
+        return this.safeExecute(
+            async () => {
+                const cached = await this.redis.get(key);
+                return cached ? JSON.parse(cached) : null;
+            },
+            null,
+            'getUserStatus'
+        );
+    }
+
+    async setUserStatus(userId: string, data: { isActive: boolean; role: string; deletedAt: Date | null }): Promise<void> {
+        const key = `user:${userId}:status`;
+        return this.safeExecute(
+            async () => { await this.redis.setex(key, 60, JSON.stringify(data)); },
+            undefined,
+            'setUserStatus'
+        );
+    }
+
+    async invalidateUserStatus(userId: string): Promise<void> {
+        const key = `user:${userId}:status`;
+        return this.safeExecute(
+            async () => { await this.redis.del(key); },
+            undefined,
+            'invalidateUserStatus'
+        );
+    }
+
+    // ── JWT Token Blacklist ──────────────────────────────────────────────────────────────────
+    // On logout, the token is blacklisted for its remaining TTL so it can't be replayed
+    // even if extracted from a cookie or Bearer header.
+
+    async blacklistToken(tokenHash: string, ttlSeconds: number): Promise<void> {
+        return this.safeExecute(
+            async () => { await this.redis.setex(`bl:${tokenHash}`, ttlSeconds, '1'); },
+            undefined,
+            'blacklistToken'
+        );
+    }
+
+    async isTokenBlacklisted(tokenHash: string): Promise<boolean> {
+        return this.safeExecute(
+            async () => {
+                const val = await this.redis.get(`bl:${tokenHash}`);
+                return val === '1';
+            },
+            false, // Graceful degradation: if Redis is down, allow the token (availability over security)
+            'isTokenBlacklisted'
+        );
+    }
 }
 
 // Export singleton instance

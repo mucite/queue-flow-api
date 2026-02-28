@@ -256,6 +256,7 @@ export const deactivateUser = async (req: AuthRequest, res: Response) => {
             { returnDocument: 'after' }
         ).select('firstName role isActive');
         if (!user) return res.status(404).json({ message: 'User not found' });
+        cacheService.invalidateUserStatus(String(id)); // invalidate so next request re-checks DB
         res.json(user);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
@@ -271,6 +272,7 @@ export const activateUser = async (req: AuthRequest, res: Response) => {
             { returnDocument: 'after' }
         ).select('firstName role isActive');
         if (!user) return res.status(404).json({ message: 'User not found' });
+        cacheService.invalidateUserStatus(String(id)); // invalidate so next request gets fresh status
         res.json(user);
     } catch (error: any) {
         res.status(500).json({ message: error.message });

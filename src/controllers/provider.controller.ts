@@ -595,11 +595,27 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
 
         const staffToUpdate: any[] = [];
 
+        // Collect all remaining service IDs across all staff members, then bulk-fetch in one query
+        const allRemainingIds = new Set<string>();
+        const staffRemainingMap = new Map<string, any[]>();
         for (const member of staffMembers) {
-            const serviceIds = Array.isArray(member.assignedServiceIds) && member.assignedServiceIds.length > 0
+            const memberServiceIds = Array.isArray(member.assignedServiceIds) && member.assignedServiceIds.length > 0
                 ? member.assignedServiceIds
                 : (member.assignedServiceId ? [member.assignedServiceId] : []);
-            const remaining = serviceIds.filter(id => String(id) !== String(service._id));
+            const remaining = memberServiceIds.filter((id: any) => String(id) !== String(service._id));
+            staffRemainingMap.set(String(member._id), remaining);
+            remaining.forEach((id: any) => allRemainingIds.add(String(id)));
+        }
+
+        // Single bulk fetch instead of per-staff Service queries
+        const remainingServicesMap = new Map<string, any>();
+        if (allRemainingIds.size > 0) {
+            const remainingServices = await Service.find({ _id: { $in: [...allRemainingIds] } }).select('subCity woreda deskCount').lean();
+            remainingServices.forEach(s => remainingServicesMap.set(String(s._id), s));
+        }
+
+        for (const member of staffMembers) {
+            const remaining = staffRemainingMap.get(String(member._id)) || [];
 
             if (remaining.length === 0) {
                 staffToUpdate.push({
@@ -617,7 +633,7 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
                     }
                 });
             } else {
-                const primaryService = await Service.findById(remaining[0]).select('subCity woreda deskCount');
+                const primaryService = remainingServicesMap.get(String(remaining[0]));
                 if (primaryService) {
                     const update: any = {
                         assignedServiceId: remaining[0],
@@ -626,8 +642,10 @@ export const deleteProviderService = async (req: AuthRequest, res: Response) => 
                     };
 
                     if (member.assignedDeskNumber) {
-                        const servicesForDesk = await Service.find({ _id: { $in: remaining } }).select('deskCount');
-                        const maxDeskCount = servicesForDesk.reduce((max, current) => Math.max(max, current.deskCount || 1), 1);
+                        const maxDeskCount = remaining.reduce((max: number, id: any) => {
+                            const svc = remainingServicesMap.get(String(id));
+                            return Math.max(max, svc?.deskCount || 1);
+                        }, 1);
                         if (member.assignedDeskNumber > maxDeskCount) {
                             update.assignedDeskNumber = null;
                         }
@@ -875,34 +893,36 @@ export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
             ? serviceIds
             : (serviceId ? [serviceId] : []);
 
+        let assignedServices: any[] = [];
         if (requestedServiceIds.length > 0) {
-            const services = await Service.find({
+            assignedServices = await Service.find({
                 _id: { $in: requestedServiceIds },
                 providerUserId: req.user.id
             });
-            if (services.length !== requestedServiceIds.length) {
+            if (assignedServices.length !== requestedServiceIds.length) {
                 return res.status(404).json({ message: 'Service not found' });
             }
-            const primaryService = services[0];
+            const primaryService = assignedServices[0];
             staff.assignedServiceId = primaryService._id;
-            staff.assignedServiceIds = services.map(service => service._id);
+            staff.assignedServiceIds = assignedServices.map(service => service._id);
             staff.assignedSubCity = primaryService.subCity;
             staff.assignedWoreda = primaryService.woreda;
             activeServiceIds = staff.assignedServiceIds;
         }
 
-        // Update desk number
+        // Update desk number — reuse already-fetched services when possible
         if (deskNumber) {
-            const servicesForDesk = await Service.find({ _id: { $in: activeServiceIds } }).select('deskCount');
-            const maxDeskCount = servicesForDesk.reduce((max, service) => Math.max(max, service.deskCount || 1), 1);
+            const servicesForDesk = assignedServices.length > 0
+                ? assignedServices
+                : await Service.find({ _id: { $in: activeServiceIds } }).select('deskCount');
+            const maxDeskCount = servicesForDesk.reduce((max: number, service: any) => Math.max(max, service.deskCount || 1), 1);
             const deskValidation = validateDeskNumber(Number(deskNumber), maxDeskCount);
             if (!deskValidation.valid) {
                 return res.status(400).json({ message: deskValidation.message });
             }
             staff.assignedDeskNumber = Number(deskNumber);
         } else if (requestedServiceIds.length > 0 && staff.assignedDeskNumber) {
-            const servicesForDesk = await Service.find({ _id: { $in: activeServiceIds } }).select('deskCount');
-            const maxDeskCount = servicesForDesk.reduce((max, service) => Math.max(max, service.deskCount || 1), 1);
+            const maxDeskCount = assignedServices.reduce((max: number, service: any) => Math.max(max, service.deskCount || 1), 1);
             if (staff.assignedDeskNumber > maxDeskCount) {
                 staff.assignedDeskNumber = undefined;
             }

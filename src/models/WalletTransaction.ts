@@ -46,9 +46,7 @@ export function formatTransactionReason(reason?: string): string {
         'NO_SHOW_PENALTY': 'No Show Penalty',
 
         // Cancellation related
-        'LATE_CANCEL': 'Late Cancellation (Within 2 hours)',
-        'LATE_CANCEL_FEE': 'Late Cancellation Fee (Within 2 hours)',
-        'EARLY_CANCEL_REFUND': 'Early Cancellation Refund',
+        'EARLY_CANCEL_REFUND': 'Cancellation Refund',
 
         // Payment related
         'BOOKING_FEE': 'Booking Fee',
@@ -58,7 +56,18 @@ export function formatTransactionReason(reason?: string): string {
         // Admin actions
         'DEBT_FORGIVENESS': 'Debt Forgiven by Admin',
         'ADMIN_FORGIVENESS': 'Debt Forgiven by Admin',
-        'FORGIVEN': 'Debt Forgiven'
+        'FORGIVEN': 'Debt Forgiven',
+
+        // Provider fees
+        'ON_SITE_BOOKING_FEE': 'On-Site Booking Fee (+1br platform add-on)',
+
+        // Provider no-show
+        'PROVIDER_NO_SHOW_REFUND': 'Full Refund - Provider Did Not Show',
+        'PROVIDER_NO_SHOW_COMPENSATION': 'Debt Relief - Provider No-Show Compensation',
+        'PROVIDER_NO_SHOW_PENALTY': 'Provider No-Show Penalty',
+
+        // Other
+        'PARTIAL_CANCEL_REFUND': 'Cancellation Refund'
     };
 
     return reasonMap[reason] || reason;

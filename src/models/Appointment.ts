@@ -15,7 +15,8 @@ export interface IAppointment extends Document {
     bookingFee?: number;
     bookingFeeStatus?: 'NONE' | 'PAID' | 'FAILED';
     paymentId?: Types.ObjectId;
-    penaltyType?: 'NO_SHOW' | 'LATE_CANCEL';
+    penaltyType?: 'NO_SHOW' | 'PROVIDER_NO_SHOW';
+    providerNoShowProcessed?: boolean; // Guard flag: auto-cancel job sets this atomically
     providerShare?: number;
     platformShare?: number;
     payoutStatus?: 'PENDING' | 'PAID';
@@ -53,7 +54,8 @@ const AppointmentSchema = new Schema<IAppointment>({
     bookingFee: { type: Number, default: 0 },
     bookingFeeStatus: { type: String, enum: ['NONE', 'PAID', 'FAILED'], default: 'PAID' },
     paymentId: { type: Schema.Types.ObjectId, ref: 'Payment' },
-    penaltyType: { type: String, enum: ['NO_SHOW', 'LATE_CANCEL'] },
+    penaltyType: { type: String, enum: ['NO_SHOW', 'PROVIDER_NO_SHOW'] },
+    providerNoShowProcessed: { type: Boolean, default: false },
     providerShare: { type: Number, default: 0 },
     platformShare: { type: Number, default: 0 },
     payoutStatus: { type: String, enum: ['PENDING', 'PAID'], default: 'PENDING' },
@@ -91,5 +93,7 @@ AppointmentSchema.index({ status: 1, sms2HourReminderSent: 1, appointmentDate: 1
 AppointmentSchema.index({ userId: 1, appointmentDate: 1, status: 1 });
 // Dedicated index for availability queries without date filter (getAvailability endpoint)
 AppointmentSchema.index({ serviceId: 1, status: 1 });
+// Compound index for provider no-show job query
+AppointmentSchema.index({ status: 1, appointmentDate: 1, providerNoShowProcessed: 1 });
 
 export default model<IAppointment>('Appointment', AppointmentSchema);

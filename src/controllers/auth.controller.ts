@@ -1,6 +1,7 @@
 import {Request, Response} from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
 import Service from '../models/Service.js';
@@ -8,6 +9,7 @@ import {logSecurityEvent} from '../utils/security.js';
 import {getClientIp, logAudit} from '../utils/audit.js';
 import {buildFlexibleRegex, buildPhoneCandidates, normalizeEthiopianPhone} from '../utils/phoneUtils.js';
 import {generateOTP, sendOTP} from '../services/sms.service.js';
+import { cacheService } from '../services/cache.service.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 
@@ -369,8 +371,27 @@ export const registerStaff = async (req: Request, res: Response) => {
 export const logout = async (req: Request, res: Response) => {
     const user = (req as any).user;
 
+    // Blacklist the current token so it can't be replayed even if the cookie is captured
+    const headerToken = req.headers.authorization?.split(' ')[1];
+    const cookieHeader = req.headers.cookie || '';
+    const cookieToken = cookieHeader.split(';').map(p => p.trim()).find(p => p.startsWith('qf_token='))?.slice('qf_token='.length);
+    const activeToken = headerToken || (cookieToken ? decodeURIComponent(cookieToken) : undefined);
+
+    if (activeToken) {
+        try {
+            const decoded = jwt.decode(activeToken) as { exp?: number } | null;
+            const nowSecs = Math.floor(Date.now() / 1000);
+            const remainingTtl = decoded?.exp ? Math.max(0, decoded.exp - nowSecs) : 7 * 24 * 3600;
+            if (remainingTtl > 0) {
+                const tokenHash = crypto.createHash('sha256').update(activeToken).digest('hex');
+                void cacheService.blacklistToken(tokenHash, remainingTtl);
+            }
+        } catch {
+            // Non-critical — don't block logout if blacklisting fails
+        }
+    }
+
     if (user) {
-        // Non-blocking audit log
         void logAudit({
             userId: user.id,
             userRole: user.role,

@@ -8,15 +8,14 @@ import AppointmentSlot from '../models/AppointmentSlot.js';
 import mongoose from 'mongoose';
 import {
     DEFAULT_PAGE_LIMIT,
-    LAST_MINUTE_CANCEL_FEE,
-    LAST_MINUTE_CANCEL_WINDOW_HOURS,
-    NO_SHOW_FEE
+    NO_SHOW_FEE,
+    PROVIDER_NO_SHOW_WINDOW_MINUTES
 } from '../config/env.js';
 import {sendToUser} from '../utils/eventBus.js';
 import {sendQueueUpdate} from '../utils/publicQueueBus.js';
 import {logAudit, getClientIp} from '../utils/audit.js';
 import {refundPayment} from '../services/chapa.service.js';
-import {parseTimeToMinutes, getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId} from '../utils/controllerHelpers.js';
+import {getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId} from '../utils/controllerHelpers.js';
 import {queueService} from '../services/queue.service.js';
 import {FinancialService} from '../services/financial.service.js';
 import {invalidateProviderCaches} from '../utils/providerQueries.js';
@@ -28,62 +27,6 @@ import {sendBookingConfirmation} from '../services/sms.service.js';
 interface AuthRequest extends Request { user?: any }
 
 const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'];
-const ADDIS_WEEKDAY_MAP: Record<string, number> = {
-    Sun: 0,
-    Mon: 1,
-    Tue: 2,
-    Wed: 3,
-    Thu: 4,
-    Fri: 5,
-    Sat: 6
-};
-
-const getAddisAbabaDay = (isoDate: string) => {
-    try {
-        const formatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Addis_Ababa', weekday: 'short' });
-        const label = formatter.format(new Date(isoDate));
-        if (label in ADDIS_WEEKDAY_MAP) {
-            return ADDIS_WEEKDAY_MAP[label];
-        }
-    } catch (error) {
-        // Fall back to server time if the timezone formatter fails.
-    }
-    return new Date(isoDate).getDay();
-};
-
-const getAddisAbabaMinutes = (isoDate: string) => {
-    try {
-        const formatter = new Intl.DateTimeFormat('en-US', {
-            timeZone: 'Africa/Addis_Ababa',
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: false
-        });
-        const parts = formatter.formatToParts(new Date(isoDate));
-        const hourPart = parts.find(part => part.type === 'hour')?.value;
-        const minutePart = parts.find(part => part.type === 'minute')?.value;
-        const hours = Number(hourPart);
-        const minutes = Number(minutePart);
-        if (Number.isFinite(hours) && Number.isFinite(minutes)) {
-            return hours * 60 + minutes;
-        }
-    } catch (error) {
-        // Fall back to server time if timezone formatting fails.
-    }
-    const fallback = new Date(isoDate);
-    return fallback.getHours() * 60 + fallback.getMinutes();
-};
-
-const getServiceSlotWindow = (service: any) => {
-    const startTime = service.startTime || '08:00';
-    const endTime = service.endTime || '17:00';
-    const startMinutes = parseTimeToMinutes(startTime);
-    const endMinutes = parseTimeToMinutes(endTime);
-    if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
-        return null;
-    }
-    return { startMinutes, endMinutes, startTime, endTime };
-};
 
 const loadProviderScope = async (userId: string) => {
     const user = await User.findById(userId).select('assignedServiceId assignedServiceIds').lean();
@@ -181,82 +124,10 @@ const validateAndFetchAppointment = async (
     return { valid: true, appointment };
 };
 
-export const createAppointment = async (req: AuthRequest, res: Response) => {
-    const { appointmentDate, serviceId, slotInterval } = req.body;
-    const nowIso = new Date().toISOString();
-    const existingUserBooking = await Appointment.findOne({
-        userId: req.user.id,
-        serviceId,
-        appointmentDate: { $gte: nowIso },
-        status: { $in: UNCOMPLETED_STATUSES }
-    }).lean();
-    if (existingUserBooking) {
-        return res.status(400).json({ message: 'You already have an upcoming appointment for this service. Please cancel it first.' });
-    }
-
-    const service = await Service.findById(serviceId).lean();
-    const serviceValidation = validateServiceAvailability(service, 'message');
-    if (!serviceValidation.valid) {
-        return res.status(serviceValidation.errorResponse!.status)
-            .json(serviceValidation.errorResponse!.json);
-    }
-
-    const validService = service!;
-    const requestedSlotInterval = slotInterval || validService.slotInterval || 30;
-    const requestedStart = new Date(appointmentDate);
-    if (Number.isNaN(requestedStart.getTime())) {
-        return res.status(400).json({ message: 'Invalid appointment date' });
-    }
-
-    const requestedDatePart = appointmentDate.split('T')[0];
-    const startOfDay = `${requestedDatePart}T00:00:00.000Z`;
-    const endOfDay = `${requestedDatePart}T23:59:59.999Z`;
-    const existingUserAppointments = await Appointment.find({
-        userId: req.user.id,
-        appointmentDate: { $gte: startOfDay, $lt: endOfDay },
-        status: { $in: UNCOMPLETED_STATUSES }
-    }).lean();
-
-    // Block same service, same day duplicate
-    const sameServiceDuplicate = existingUserAppointments.some(
-        a => a.serviceId.toString() === serviceId
-    );
-    if (sameServiceDuplicate) {
-        return res.status(400).json({ message: 'You already have an appointment for this service on this date. Please cancel it first.' });
-    }
-
-    const requestedEnd = new Date(requestedStart.getTime() + requestedSlotInterval * 60 * 1000);
-    const overlapping = existingUserAppointments.some(existingAppointment => {
-        const existingStart = new Date(existingAppointment.appointmentDate);
-        const existingInterval = existingAppointment.slotInterval || 30;
-        const existingEnd = new Date(existingStart.getTime() + existingInterval * 60 * 1000);
-        return requestedStart < existingEnd && existingStart < requestedEnd;
-    });
-
-    if (overlapping) {
-        return res.status(400).json({ message: 'You already have an overlapping appointment.' });
-    }
-
-    if (Array.isArray((validService as any).availableDays) && (validService as any).availableDays.length > 0) {
-        const day = getAddisAbabaDay(appointmentDate);
-        if (!(validService as any).availableDays.includes(day)) {
-            return res.status(400).json({ message: 'Selected date is not available for this service' });
-        }
-    }
-
-    const slotWindow = getServiceSlotWindow(validService);
-    if (!slotWindow) {
-        return res.status(400).json({ message: 'Service hours are not configured correctly' });
-    }
-    const requestedMinutes = getAddisAbabaMinutes(appointmentDate);
-    if (requestedMinutes < slotWindow.startMinutes || requestedMinutes > slotWindow.endMinutes) {
-        return res.status(400).json({ message: 'Selected time is outside service hours' });
-    }
-
+export const createAppointment = async (_req: AuthRequest, res: Response) => {
     return res.status(410).json({
         error: 'ENDPOINT_DEPRECATED',
         message: 'This endpoint is deprecated. Please use POST /payments/initialize-payment to book appointments.',
-        migrationNote: 'All bookings now go through Chapa payment gateway with debt tracking.',
         newEndpoint: '/api/payments/initialize-payment'
     });
 };
@@ -657,22 +528,14 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
              staff?.assignedDeskNumber
          );
 
-        // Invalidate provider caches after status change
-        const service = await Service.findById(updated.serviceId).select('providerUserId').lean();
+        // Run service lookup and audit log in parallel — they're independent
+        const [service] = await Promise.all([
+            Service.findById(updated.serviceId).select('providerUserId').lean(),
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_SERVE', 'Appointment', updated._id, { deskNumber: staff?.assignedDeskNumber })
+        ]);
         if (service) {
-            await invalidateProviderCaches(String(service.providerUserId));
+            invalidateProviderCaches(String(service.providerUserId)); // fire-and-forget
         }
-
-        // Log audit trail
-        await logAuditAction(
-            req,
-            req.user.id,
-            req.user.role,
-            'APPOINTMENT_SERVE',
-            'Appointment',
-            updated._id,
-            { deskNumber: staff?.assignedDeskNumber }
-        );
 
         res.json(updated);
     } catch (error: any) {
@@ -707,19 +570,15 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
         }
         const appointmentId = validation.appointmentId!;
         const updated = await queueService.completeAppointment(appointmentId);
-        const service = await Service.findById(updated.serviceId).select('providerUserId').lean();
-        if (service) {
-            await invalidateProviderCaches(String(service.providerUserId));
-        }
 
-        await logAuditAction(
-            req,
-            req.user.id,
-            req.user.role,
-            'APPOINTMENT_COMPLETE',
-            'Appointment',
-            updated._id
-        );
+        // Run service lookup and audit log in parallel — they're independent
+        const [service] = await Promise.all([
+            Service.findById(updated.serviceId).select('providerUserId').lean(),
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_COMPLETE', 'Appointment', updated._id)
+        ]);
+        if (service) {
+            invalidateProviderCaches(String(service.providerUserId)); // fire-and-forget
+        }
 
         res.json(updated);
     } catch (error: any) {
@@ -739,22 +598,14 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
         // Use service layer for business logic (includes transaction, debt, notifications)
         const updated = await queueService.missAppointment(appointmentId);
 
-        // Invalidate provider caches after miss
-        const service = await Service.findById(updated.serviceId).select('providerUserId').lean();
+        // Run service lookup and audit log in parallel — they're independent
+        const [service] = await Promise.all([
+            Service.findById(updated.serviceId).select('providerUserId').lean(),
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_MISS', 'Appointment', updated._id, { debtAdded: NO_SHOW_FEE })
+        ]);
         if (service) {
-            await invalidateProviderCaches(String(service.providerUserId));
+            invalidateProviderCaches(String(service.providerUserId)); // fire-and-forget
         }
-
-        // Log audit trail
-        await logAuditAction(
-            req,
-            req.user.id,
-            req.user.role,
-            'APPOINTMENT_MISS',
-            'Appointment',
-            updated._id,
-            { debtAdded: NO_SHOW_FEE }
-        );
 
         res.json(updated);
     } catch (error: any) {
@@ -848,168 +699,75 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     // Check if this is a staff-assisted FREE booking (walk-in)
     const isStaffAssistedFree = appointment.paymentMethod === 'WALK_IN_ASSISTED' && appointment.bookingFee === 0;
 
-    // TIME-BASED CANCELLATION POLICY:
-    // >24h before: Full refund (15 ETB)
-    // 12-24h before: Partial refund (50% = 7.50 ETB)
-    // <12h before: No refund + 25 ETB penalty = 40 ETB total
-    // EXCEPTION: Staff-assisted FREE bookings have NO penalty (already free)
+    type PendingRefund = { payment: any; amount: number; reason: string; description: string };
+    let pendingRefund: PendingRefund | null = null;
 
-    if (isStaffAssistedFree) {
-        // FREE walk-in booking - no penalty, just cancel
-        // These are for elderly/non-tech citizens who got help at Woreda
-        console.log(`[Cancellation] Staff-assisted FREE booking cancelled - no penalty applied`);
-    } else if (Number.isFinite(hoursUntil) && hoursUntil < LAST_MINUTE_CANCEL_WINDOW_HOURS) {
-        // TIER 3: <12 hours before - Late cancel penalty + no refund
-        await User.findByIdAndUpdate(req.user.id, {
-            $inc: { walletDebt: LAST_MINUTE_CANCEL_FEE }
-        });
+    // Block manual cancellation for the first 30 min after appointment time.
+    // After that window the background job fires automatically; if it hasn't yet, we handle it here.
+    if (!isStaffAssistedFree && hoursUntil < 0) {
+        const minutesPast = Math.abs(hoursUntil) * 60;
 
-        await WalletTransaction.create({
-            userId: req.user.id,
-            appointmentId: appointment._id,
-            type: 'DEBT',
-            reason: 'LATE_CANCEL_FEE',
-            amount: LAST_MINUTE_CANCEL_FEE,
-            debtAmount: LAST_MINUTE_CANCEL_FEE
-        });
-
-        // Calculate shares for provider payout
-        const { platformShare, providerShare } = FinancialService.calculateNoShowSplit(LAST_MINUTE_CANCEL_FEE);
-        appointment.penaltyType = 'LATE_CANCEL';
-        appointment.platformShare = platformShare;
-        appointment.providerShare = providerShare;
-
-        sendToUser(String(req.user.id), 'debt-added', {
-            appointmentId: appointment._id,
-            amount: LAST_MINUTE_CANCEL_FEE,
-            reason: 'Late cancellation fee (less than 12 hours notice)',
-            bookingFeeKept: appointment.bookingFee
-        });
-
-        console.log(`[Cancellation] Late cancel (<${LAST_MINUTE_CANCEL_WINDOW_HOURS}h): ${LAST_MINUTE_CANCEL_FEE} ETB penalty + no refund for appointment ${appointment._id}`);
-    } else if (Number.isFinite(hoursUntil) && hoursUntil < 24) {
-        // TIER 2: 12-24 hours before - Partial refund (50%)
-        const payment = await Payment.findOne({
-            appointmentId: appointment._id,
-            status: 'COMPLETED'
-        });
-
-        if (payment && payment.bookingFee > 0) {
-            const partialRefundAmount = payment.bookingFee * 0.5; // 50% refund = 7.50 ETB
-            try {
-                // Call Chapa refund API for partial amount
-                const refundResponse = await refundPayment(
-                    payment.chapaReference,
-                    partialRefundAmount,
-                    'Partial refund - cancellation 12-24 hours before appointment'
-                );
-
-                // Update payment status
-                payment.status = 'PARTIALLY_REFUNDED';
-                payment.refundedAt = new Date();
-                payment.refundReference = refundResponse.data.refund_id || refundResponse.data.tx_ref;
-                await payment.save();
-
-                // Create wallet transaction record
-                await WalletTransaction.create({
-                    userId: req.user.id,
-                    appointmentId: appointment._id,
-                    type: 'REFUND',
-                    reason: 'PARTIAL_CANCEL_REFUND',
-                    amount: partialRefundAmount,
-                    chapaReference: payment.chapaReference,
-                    description: `Partial refund (50%) - cancelled 12-24h before appointment`
-                });
-
-                sendToUser(String(req.user.id), 'refund-processed', {
-                    appointmentId: appointment._id,
-                    amount: partialRefundAmount,
-                    message: `Partial refund of ${partialRefundAmount}br processed (50%). Cancelled within 12-24 hours of appointment.`
-                });
-
-                console.log(`[Cancellation] Partial refund (12-24h): ${partialRefundAmount}br for appointment ${appointment._id}`);
-            } catch (error: any) {
-                console.error('Chapa partial refund error:', error.message);
-
-                // If Chapa refund fails, create pending refund record
-                await WalletTransaction.create({
-                    userId: req.user.id,
-                    appointmentId: appointment._id,
-                    type: 'REFUND',
-                    reason: 'PARTIAL_CANCEL_REFUND',
-                    amount: partialRefundAmount,
-                    description: `Partial refund pending - Chapa API error: ${error.message}`
-                });
-
-                sendToUser(String(req.user.id), 'refund-pending', {
-                    appointmentId: appointment._id,
-                    amount: partialRefundAmount,
-                    message: 'Your partial refund is being processed. It may take 3-5 business days.'
-                });
-            }
+        if (minutesPast < PROVIDER_NO_SHOW_WINDOW_MINUTES) {
+            const lockoutEndsAt = new Date(appointmentTime + PROVIDER_NO_SHOW_WINDOW_MINUTES * 60 * 1000);
+            return res.status(400).json({
+                message:
+                    `Cancellation is locked for ${PROVIDER_NO_SHOW_WINDOW_MINUTES} minutes after your appointment time. ` +
+                    `If your service provider does not attend to you by ${lockoutEndsAt.toLocaleTimeString('en-ET', { timeZone: 'Africa/Addis_Ababa', hour: '2-digit', minute: '2-digit' })}, ` +
+                    `your booking fee will be automatically refunded in full.`,
+                lockoutEndsAt: lockoutEndsAt.toISOString(),
+                autoRefundAt: lockoutEndsAt.toISOString()
+            });
         }
+
+        // > 30 min past and job hasn't fired yet — cancel with no customer penalty.
+        appointment.penaltyType = 'PROVIDER_NO_SHOW';
+        const latePayment = await Payment.findOne({ appointmentId: appointment._id, status: 'COMPLETED' });
+        if (latePayment && latePayment.bookingFee > 0) {
+            pendingRefund = {
+                payment: latePayment,
+                amount: latePayment.bookingFee,
+                reason: 'PROVIDER_NO_SHOW_REFUND',
+                description: `Full refund ${latePayment.bookingFee}br — provider no-show (${Math.round(minutesPast)}min past)`
+            };
+        }
+    } else if (isStaffAssistedFree) {
+        // FREE walk-in — no penalty, no refund needed
+
     } else {
-        // TIER 1: >24 hours before - Full refund (early cancellation)
-        const payment = await Payment.findOne({
-            appointmentId: appointment._id,
-            status: 'COMPLETED'
-        });
+        // Determine same-day vs future-day in East Africa Time (UTC+3)
+        const EAT_OFFSET = 3 * 60 * 60 * 1000;
+        const todayEATString = new Date(Date.now() + EAT_OFFSET).toISOString().split('T')[0];
+        const apptDayString = typeof appointment.appointmentDate === 'string'
+            ? appointment.appointmentDate.split('T')[0]
+            : new Date(appointment.appointmentDate).toISOString().split('T')[0];
+        const isAppointmentToday = todayEATString === apptDayString;
 
-        if (payment && payment.bookingFee > 0) {
-            try {
-                // Call Chapa refund API for full refund
-                const refundResponse = await refundPayment(
-                    payment.chapaReference,
-                    payment.bookingFee,
-                    'Full refund - cancelled more than 24 hours before appointment'
-                );
-
-                // Update payment status
-                payment.status = 'REFUNDED';
-                payment.refundedAt = new Date();
-                payment.refundReference = refundResponse.data.refund_id || refundResponse.data.tx_ref;
-                await payment.save();
-
-                // Create wallet transaction record
-                await WalletTransaction.create({
-                    userId: req.user.id,
-                    appointmentId: appointment._id,
-                    type: 'REFUND',
+        if (isAppointmentToday) {
+            // SAME DAY: booking fee kept as cancellation cost — no refund, no extra debt
+        } else {
+            // FUTURE DAY: full refund — queue for Phase 3
+            const payment = await Payment.findOne({ appointmentId: appointment._id, status: 'COMPLETED' });
+            if (payment && payment.bookingFee > 0) {
+                pendingRefund = {
+                    payment,
+                    amount: payment.bookingFee,
                     reason: 'EARLY_CANCEL_REFUND',
-                    amount: payment.bookingFee,
-                    chapaReference: payment.chapaReference,
-                    description: 'Booking fee refunded via Chapa'
-                });
-
-                sendToUser(String(req.user.id), 'refund-processed', {
-                    appointmentId: appointment._id,
-                    amount: payment.bookingFee,
-                    message: `Your refund of ${payment.bookingFee}br has been processed via Chapa`
-                });
-
-                console.log(`Refund processed for appointment ${appointment._id}: ${payment.bookingFee}br`);
-            } catch (error: any) {
-                console.error('Chapa refund error:', error.message);
-
-                // If Chapa refund fails, create pending refund record
-                await WalletTransaction.create({
-                    userId: req.user.id,
-                    appointmentId: appointment._id,
-                    type: 'REFUND',
-                    reason: 'EARLY_CANCEL_REFUND',
-                    amount: payment.bookingFee,
-                    description: `Refund pending - Chapa API error: ${error.message}`
-                });
-
-                sendToUser(String(req.user.id), 'refund-pending', {
-                    appointmentId: appointment._id,
-                    amount: payment.bookingFee,
-                    message: 'Your refund is being processed. It may take 3-5 business days.'
+                    description: 'Full refund — cancelled before appointment day'
+                };
+            } else {
+                console.error(`[Cancellation] No payment record for appointment ${appointment._id} — flagged for admin review`);
+                await logAudit({
+                    userId: req.user.id, userRole: req.user.role, action: 'APPOINTMENT_CANCEL',
+                    resource: 'Appointment', resourceId: appointment._id,
+                    details: { warning: 'No payment record found for full refund', tier: 'FULL_REFUND' },
+                    status: 'FAILED'
                 });
             }
         }
     }
 
+    // Persist cancellation first — if the Chapa refund below fails, the appointment is
+    // already durably cancelled and the refund can be retried separately.
     appointment.status = 'CANCELLED';
     appointment.cancelledByRole = 'CUSTOMER';
     appointment.cancelledAt = new Date();
@@ -1037,21 +795,75 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
 
     sendQueueUpdate(String(appointment.serviceId));
 
-    let cancellationTier: 'FREE_WALK_IN' | 'LATE_CANCEL' | 'PARTIAL_REFUND' | 'FULL_REFUND';
+    if (pendingRefund) {
+        const { payment: refundPaymentDoc, amount: refundAmt, reason: refundReason, description: refundDesc } = pendingRefund;
+        try {
+            const refundResponse = await refundPayment(
+                refundPaymentDoc.chapaReference,
+                refundAmt,
+                refundDesc
+            );
+            refundPaymentDoc.status = 'REFUNDED';
+            refundPaymentDoc.refundedAt = new Date();
+            refundPaymentDoc.refundReference = refundResponse.data?.refund_id || refundResponse.data?.tx_ref;
+            await refundPaymentDoc.save();
+
+            await WalletTransaction.create({
+                userId: req.user.id,
+                appointmentId: appointment._id,
+                type: 'REFUND',
+                reason: refundReason,
+                amount: refundAmt,
+                chapaReference: refundPaymentDoc.chapaReference,
+                description: refundDesc
+            });
+
+            sendToUser(String(req.user.id), 'refund-processed', {
+                appointmentId: appointment._id,
+                amount: refundAmt,
+                message: `Your refund of ${refundAmt}br has been processed.`
+            });
+
+        } catch (error: any) {
+            console.error('[Cancellation] Chapa refund failed:', error.message);
+            await WalletTransaction.create({
+                userId: req.user.id,
+                appointmentId: appointment._id,
+                type: 'REFUND',
+                reason: refundReason,
+                amount: refundAmt,
+                description: `Refund pending — Chapa error: ${error.message}`
+            });
+            sendToUser(String(req.user.id), 'refund-pending', {
+                appointmentId: appointment._id,
+                amount: refundAmt,
+                message: 'Your refund is being processed. It may take 3–5 business days.'
+            });
+        }
+    }
+
+    let cancellationTier: 'FREE_WALK_IN' | 'NO_REFUND' | 'FULL_REFUND' | 'PROVIDER_NO_SHOW';
     let feeCharged = 0;
     let refundAmount = 0;
 
     if (isStaffAssistedFree) {
         cancellationTier = 'FREE_WALK_IN';
-    } else if (Number.isFinite(hoursUntil) && hoursUntil < LAST_MINUTE_CANCEL_WINDOW_HOURS) {
-        cancellationTier = 'LATE_CANCEL';
-        feeCharged = LAST_MINUTE_CANCEL_FEE;
-    } else if (Number.isFinite(hoursUntil) && hoursUntil < 24) {
-        cancellationTier = 'PARTIAL_REFUND';
-        refundAmount = (appointment.bookingFee || 0) * 0.5;
-    } else {
-        cancellationTier = 'FULL_REFUND';
+    } else if (hoursUntil < 0) {
+        cancellationTier = 'PROVIDER_NO_SHOW';
         refundAmount = appointment.bookingFee || 0;
+    } else {
+        const EAT_OFFSET = 3 * 60 * 60 * 1000;
+        const todayEATString = new Date(Date.now() + EAT_OFFSET).toISOString().split('T')[0];
+        const apptDayString = typeof appointment.appointmentDate === 'string'
+            ? appointment.appointmentDate.split('T')[0]
+            : new Date(appointment.appointmentDate).toISOString().split('T')[0];
+        if (todayEATString === apptDayString) {
+            cancellationTier = 'NO_REFUND';
+            feeCharged = appointment.bookingFee || 0;
+        } else {
+            cancellationTier = 'FULL_REFUND';
+            refundAmount = appointment.bookingFee || 0;
+        }
     }
 
     await logAuditAction(
@@ -1077,9 +889,9 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         feeCharged,
         refundAmount,
         message:
-            cancellationTier === 'FREE_WALK_IN' ? 'Walk-in booking cancelled - no penalty' :
-            cancellationTier === 'LATE_CANCEL' ? `Late cancellation: ${feeCharged}br penalty charged (no refund)` :
-            cancellationTier === 'PARTIAL_REFUND' ? `Partial refund: ${refundAmount}br returned (50%)` :
+            cancellationTier === 'FREE_WALK_IN' ? 'Walk-in booking cancelled — no penalty' :
+            cancellationTier === 'PROVIDER_NO_SHOW' ? `Cancelled — provider did not show up. Full refund of ${refundAmount}br is being processed.` :
+            cancellationTier === 'NO_REFUND' ? `Same-day cancellation: your ${feeCharged}br booking fee is non-refundable.` :
             `Full refund: ${refundAmount}br returned`
     });
 };
@@ -1165,8 +977,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         }
 
         let citizen = await User.findOne({ phone: normalizedPhone });
-        let isNewUser = !citizen;
-        let isOnlineUser = !!(citizen && citizen.password);
 
         if (!citizen) {
             try {
@@ -1178,7 +988,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     phoneVerified: true,
                     isAssistedUser: true
                 });
-                console.log(`[Staff-Assisted] Created new ASSISTED user for phone ${normalizedPhone}`);
             } catch (createError: any) {
                 if (createError.code === 11000 || createError.message?.includes('duplicate key')) {
                     const existingUser = await User.findOne({ phone: normalizedPhone });
@@ -1198,7 +1007,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     }
 
                     citizen = existingUser;
-                    console.log(`[Staff-Assisted] Phone ${normalizedPhone} already exists as CUSTOMER, using existing user`);
                 } else {
                     throw createError;
                 }
@@ -1210,12 +1018,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     message: `This phone number is already registered as ${citizen.role}. Staff/admin cannot book appointments for themselves. Please use a different phone number.`,
                     registeredRole: citizen.role
                 });
-            }
-
-            if (isOnlineUser) {
-                console.log(`[Staff-Assisted] Booking for existing ONLINE user ${normalizedPhone} (courtesy)`);
-            } else {
-                console.log(`[Staff-Assisted] Booking for existing ASSISTED user ${normalizedPhone}`);
             }
         }
 
@@ -1290,19 +1092,15 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        // Calculate queue number (sequential per day per service)
+        // Assign queue number atomically — prevents duplicate numbers under concurrent staff bookings
         const dayStart = new Date(appointmentDateTime);
         dayStart.setHours(0, 0, 0, 0);
-        const dayEnd = new Date(appointmentDateTime);
-        dayEnd.setHours(23, 59, 59, 999);
-
-        const dayCount = await Appointment.countDocuments({
-            appointmentDate: { $gte: dayStart.toISOString(), $lt: dayEnd.toISOString() },
-            serviceId: validService._id,
-            status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
-        });
-
-        const queueNumber = dayCount + 1;
+        const slotDoc = await AppointmentSlot.findOneAndUpdate(
+            { serviceId: validService._id, appointmentDate: dayStart.toISOString() },
+            { $inc: { lastQueueNumber: 1 } },
+            { upsert: true, new: true }
+        );
+        const queueNumber = slotDoc.lastQueueNumber;
 
         // Check if provider has on-site booking enabled
         const provider = await User.findById(validService.providerUserId);
@@ -1327,6 +1125,22 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             estimatedTravelMinutes: 15,
             onSiteBookingFeeCharged: chargeOnSiteBookingFee
         });
+
+        // Collect on-site booking add-on fee from provider (admin-enabled: +1 ETB per walk-in)
+        if (chargeOnSiteBookingFee && validService.providerUserId) {
+            await User.findByIdAndUpdate(validService.providerUserId, {
+                $inc: { providerDebt: 1 }
+            });
+            await WalletTransaction.create({
+                userId: validService.providerUserId,
+                appointmentId: appointment._id,
+                type: 'DEBT',
+                reason: 'ON_SITE_BOOKING_FEE',
+                amount: 1,
+                debtAmount: 1,
+                description: 'On-site booking add-on fee (+1br) — deducted from next payout'
+            });
+        }
 
         await logAudit({
             userId: req.user.id,

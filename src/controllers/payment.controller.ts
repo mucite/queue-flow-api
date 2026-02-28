@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import crypto from 'crypto';
 import Payment from '../models/Payment.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
@@ -288,11 +289,29 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
  */
 export const chapaWebhook = async (req: Request, res: Response) => {
     try {
+        // --- Signature verification (HMAC-SHA256) ---
+        // Chapa signs the raw request body with CHAPA_WEBHOOK_SECRET.
+        // If the secret is configured, reject any request that doesn't match.
+        const webhookSecret = process.env.CHAPA_WEBHOOK_SECRET;
+        if (webhookSecret) {
+            const signature = (req.headers['chapa-signature'] || req.headers['x-chapa-signature']) as string | undefined;
+            const rawBody = (req as any).rawBody as Buffer | undefined;
+            if (!signature || !rawBody) {
+                return res.status(401).json({ message: 'Missing webhook signature' });
+            }
+            const expected = crypto
+                .createHmac('sha256', webhookSecret)
+                .update(rawBody)
+                .digest('hex');
+            if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+                console.warn('[Webhook] Signature mismatch — possible spoofed request');
+                return res.status(401).json({ message: 'Invalid webhook signature' });
+            }
+        }
+
         // Chapa sends 'trx_ref' (with extra 'r'), not 'tx_ref'
         const { trx_ref, tx_ref, status } = req.body;
         const txRef = trx_ref || tx_ref; // Support both field names
-
-        console.log('Webhook received:', { txRef, status, body: req.body });
 
         if (!txRef) {
             return res.status(400).json({ message: 'Transaction reference missing' });
@@ -521,23 +540,13 @@ async function processSuccessfulPayment(payment: any) {
                     };
                     const tgSent = await sendTelegramMessage((user as any).telegramChatId, tgMessages[lang], 'HTML');
                     if (tgSent) {
-                        console.log(`[Booking TG] ✓ Confirmation sent - Queue #${queueNum}`);
                         notified = true;
-                    } else {
-                        console.warn(`[Booking TG] ✗ Failed, falling back to SMS`);
                     }
                 }
 
                 if (!notified) {
-                    const smsSent = await sendBookingConfirmation(user.phone, service.name, ethiopianDate, queueNum, lang);
-                    if (smsSent) {
-                        console.log(`[Booking SMS] ✓ Confirmation sent to ${user.phone} - Queue #${queueNum}`);
-                    } else {
-                        console.warn(`[Booking SMS] ✗ Failed to send confirmation to ${user.phone}`);
-                    }
+                    await sendBookingConfirmation(user.phone, service.name, ethiopianDate, queueNum, lang);
                 }
-            } else {
-                console.warn(`[Booking SMS] Skipped — user: ${!!user}, phone: ${!!(user as any)?.phone}, service: ${!!service}`);
             }
         } catch (smsError: any) {
             // Don't fail the booking if SMS fails
@@ -568,7 +577,6 @@ async function processSuccessfulPayment(payment: any) {
             status: 'SUCCESS'
         });
 
-        console.log(`Payment processed successfully: ${payment.chapaReference}`);
     } catch (error) {
         throw error;
     }

@@ -48,18 +48,24 @@ export const payoutPreview = async (req: Request, res: Response) => {
 
         const payload = results.map(r => {
             const service = serviceMap.get(r._id.toString());
+            const providerUser = (service as any)?.providerUserId;
+            const providerDebt = providerUser?.providerDebt || 0;
+            const grossAmount = r.amount;
+            const netAmount = Math.max(0, grossAmount - providerDebt);
             return {
                 serviceId: r._id,
                 providerName: service?.providerName || 'N/A',
                 serviceName: service?.name || 'N/A',
                 subCity: service?.subCity || '',
                 woreda: service?.woreda || '',
-                payoutMethod: (service as any)?.providerUserId?.payoutMethod,
-                payoutAccountName: (service as any)?.providerUserId?.payoutAccountName,
-                payoutAccountNumber: (service as any)?.providerUserId?.payoutAccountNumber,
-                payoutMobileName: (service as any)?.providerUserId?.payoutMobileName,
-                payoutMobilePhone: (service as any)?.providerUserId?.payoutMobilePhone,
-                amount: r.amount,
+                payoutMethod: providerUser?.payoutMethod,
+                payoutAccountName: providerUser?.payoutAccountName,
+                payoutAccountNumber: providerUser?.payoutAccountNumber,
+                payoutMobileName: providerUser?.payoutMobileName,
+                payoutMobilePhone: providerUser?.payoutMobilePhone,
+                grossAmount,           // Total before debt deduction
+                providerDebt,          // Pending penalty deduction
+                amount: netAmount,     // Actual amount to transfer
                 appointmentCount: r.appointmentCount
             };
         });
@@ -102,7 +108,12 @@ export const payoutMarkPaid = async (req: Request, res: Response) => {
             return res.json({ message: 'No payouts to mark as paid' });
         }
 
-        const { amount, appointmentCount } = aggregate[0];
+        const { amount: grossAmount, appointmentCount } = aggregate[0];
+
+        // Deduct provider penalty debt from payout amount
+        const serviceDoc = await Service.findById(serviceId).populate<{ providerUserId: { _id: mongoose.Types.ObjectId; providerDebt: number } }>('providerUserId', 'providerDebt');
+        const providerDebt = serviceDoc?.providerUserId?.providerDebt || 0;
+        const netAmount = Math.max(0, grossAmount - providerDebt);
 
         await Appointment.updateMany(
             {
@@ -114,16 +125,21 @@ export const payoutMarkPaid = async (req: Request, res: Response) => {
             { $set: { payoutStatus: 'PAID' } }
         );
 
+        // Zero out the provider's accumulated debt now that it has been deducted
+        if (serviceDoc?.providerUserId?._id && providerDebt > 0) {
+            await User.findByIdAndUpdate(serviceDoc.providerUserId._id, { $set: { providerDebt: 0 } });
+        }
+
         const payout = await ProviderPayout.create({
             serviceId,
             period,
-            amount,
+            amount: netAmount,
             appointmentCount,
             status: 'PAID',
             paidBy: (req as any).user?.id
         });
 
-        res.json(payout);
+        res.json({ ...payout.toObject(), grossAmount, providerDebt, netAmount });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

@@ -3,6 +3,32 @@ import AuditLog, { AuditAction, UserRole } from '../models/AuditLog.js';
 import { Types } from 'mongoose';
 import { shouldLogAudit, getAuditMode } from '../config/audit.config.js';
 
+/**
+ * Mask an Ethiopian phone number for audit logs.
+ * "0912345678" → "091****678"
+ */
+const maskPhone = (phone: string): string => {
+    if (typeof phone !== 'string' || phone.length < 6) return '***';
+    return phone.slice(0, 3) + '****' + phone.slice(-3);
+};
+
+/**
+ * Recursively redact known sensitive fields before writing to audit log.
+ * Mutates a shallow copy — does NOT mutate the original.
+ */
+const redactSensitive = (details: Record<string, any>): Record<string, any> => {
+    const PHONE_KEYS = new Set(['phone', 'citizenPhone', 'normalizedPhone', 'payoutMobilePhone', 'payoutPhone']);
+    const redacted: Record<string, any> = {};
+    for (const [k, v] of Object.entries(details)) {
+        if (PHONE_KEYS.has(k) && typeof v === 'string') {
+            redacted[k] = maskPhone(v);
+        } else {
+            redacted[k] = v;
+        }
+    }
+    return redacted;
+};
+
 interface AuditParams {
     userId?: string | Types.ObjectId;
     userRole?: UserRole;
@@ -44,7 +70,7 @@ export const logAudit = async (params: AuditParams): Promise<void> => {
             action: params.action,
             resource: params.resource,
             resourceId: params.resourceId,
-            details: params.details,
+            details: params.details ? redactSensitive(params.details) : undefined,
             status: params.status || 'SUCCESS',
             errorMessage: params.errorMessage,
             ip: params.ip,

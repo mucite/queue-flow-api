@@ -3,7 +3,7 @@ import { Schema, model, Document, Types } from 'mongoose';
 export interface IPenaltyRequest extends Document {
     userId: Types.ObjectId;
     appointmentId: Types.ObjectId;
-    type: 'NO_SHOW' | 'LATE_CANCEL';
+    type: 'NO_SHOW';
     amount: number;
     platformShare: number;
     providerShare: number;
@@ -16,7 +16,7 @@ export interface IPenaltyRequest extends Document {
 const PenaltyRequestSchema = new Schema<IPenaltyRequest>({
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     appointmentId: { type: Schema.Types.ObjectId, ref: 'Appointment', required: true },
-    type: { type: String, enum: ['NO_SHOW', 'LATE_CANCEL'], required: true },
+    type: { type: String, enum: ['NO_SHOW'], required: true },
     amount: { type: Number, required: true },
     platformShare: { type: Number, required: true },
     providerShare: { type: Number, required: true },

@@ -16,7 +16,7 @@ export interface IPayment extends Document {
     bookingFee: number;
     chapaReference: string;
     chapaCheckoutUrl?: string;
-    status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED' | 'PARTIALLY_REFUNDED';
+    status: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
     appointmentId?: Types.ObjectId;
     reservedUntil?: Date;  // Slot reservation expiry (5 min lock)
     lastChapaCheckAt?: Date; // Throttle: last time we hit Chapa API
@@ -42,7 +42,7 @@ const PaymentSchema = new Schema<IPayment>({
     bookingFee: { type: Number, required: true },
     chapaReference: { type: String, required: true, unique: true },
     chapaCheckoutUrl: { type: String },
-    status: { type: String, enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED', 'REFUNDED', 'PARTIALLY_REFUNDED'], default: 'PENDING' },
+    status: { type: String, enum: ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED', 'REFUNDED'], default: 'PENDING' },
     appointmentId: { type: Schema.Types.ObjectId, ref: 'Appointment' },
     reservedUntil: { type: Date },  // Slot reservation expiry
     lastChapaCheckAt: { type: Date },
