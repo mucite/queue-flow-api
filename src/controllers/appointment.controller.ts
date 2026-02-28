@@ -1050,18 +1050,21 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         }
 
         // Walk-in daily cap check
-        if (validService.maxWalkInsPerDay) {
+        const walkInCap = validService.maxWalkInsPerDay ?? 0;
+        console.log(`[Walk-in Cap] serviceId=${validService._id} cap=${walkInCap} datePart=${datePart}`);
+        if (walkInCap > 0) {
             const todayWalkIns = await Appointment.countDocuments({
                 serviceId: validService._id,
                 paymentMethod: 'WALK_IN_ASSISTED',
-                appointmentDate: { $gte: startOfDay, $lte: endOfDay },
+                appointmentDate: { $regex: new RegExp(`^${datePart}`) },
                 status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
             });
-            if (todayWalkIns >= validService.maxWalkInsPerDay) {
+            console.log(`[Walk-in Cap] todayWalkIns=${todayWalkIns} cap=${walkInCap}`);
+            if (todayWalkIns >= walkInCap) {
                 return res.status(400).json({
                     error: 'WALK_IN_CAP_REACHED',
-                    message: `Daily walk-in limit of ${validService.maxWalkInsPerDay} reached. Please ask the citizen to book online.`,
-                    limit: validService.maxWalkInsPerDay,
+                    message: `Daily walk-in limit of ${walkInCap} reached. Please ask the citizen to book online.`,
+                    limit: walkInCap,
                     current: todayWalkIns
                 });
             }
