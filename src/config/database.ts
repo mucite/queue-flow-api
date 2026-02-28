@@ -5,14 +5,14 @@ import mongoose from 'mongoose';
  */
 export const databaseConfig = {
     // Connection pool configuration
-    poolSize: parseInt(process.env.DB_POOL_SIZE || '10'), // Default 10 connections
-    maxPoolSize: parseInt(process.env.DB_MAX_POOL_SIZE || '100'), // Max 100 connections
-    minPoolSize: parseInt(process.env.DB_MIN_POOL_SIZE || '5'), // Min 5 connections
+    poolSize: parseInt(process.env.DB_POOL_SIZE || '10'),
+    maxPoolSize: parseInt(process.env.DB_MAX_POOL_SIZE || '100'),
+    minPoolSize: parseInt(process.env.DB_MIN_POOL_SIZE || '5'),
 
     // Socket and timeout settings
-    socketTimeoutMS: parseInt(process.env.DB_SOCKET_TIMEOUT || '45000'), // 45 seconds
-    serverSelectionTimeoutMS: parseInt(process.env.DB_SERVER_SELECTION_TIMEOUT || '5000'), // 5 seconds
-    heartbeatFrequencyMS: parseInt(process.env.DB_HEARTBEAT_FREQUENCY || '10000'), // 10 seconds
+    socketTimeoutMS: parseInt(process.env.DB_SOCKET_TIMEOUT || '45000'),
+    serverSelectionTimeoutMS: parseInt(process.env.DB_SERVER_SELECTION_TIMEOUT || '5000'),
+    heartbeatFrequencyMS: parseInt(process.env.DB_HEARTBEAT_FREQUENCY || '10000'),
 
     // Read preference - primary for consistency
     readPreference: 'primary' as const,

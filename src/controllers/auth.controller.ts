@@ -433,33 +433,23 @@ export const requestOTP = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Phone number must start with 09 or 07 and be 10 digits long' });
         }
 
-        // Check if user exists
-        const user = await User.findOne({ phone: normalizedPhone });
+        // Parallel: user existence check + active OTP check
+        const [user, existingOTP] = await Promise.all([
+            User.findOne({ phone: normalizedPhone }).select('_id role preferredLanguage').lean(),
+            OTP.findOne({ phone: normalizedPhone, purpose, verified: false, expiresAt: { $gt: new Date() } })
+                .sort({ createdAt: -1 }).lean()
+        ]);
+
         if (!user) {
             return res.status(404).json({ message: 'User not found. Please register first.' });
         }
-
-        // Check if there's an existing valid OTP (within 5 minutes, not expired)
-        const existingOTP = await OTP.findOne({
-            phone: normalizedPhone,
-            purpose,
-            verified: false,
-            expiresAt: { $gt: new Date() }
-        }).sort({ createdAt: -1 });
 
         let otpCode: string;
         let expiresAt: Date;
 
         if (existingOTP) {
-            // Reuse existing OTP - no rate limit check needed
             otpCode = existingOTP.otp;
             expiresAt = existingOTP.expiresAt;
-            console.log(`[OTP] Reusing existing OTP for ${normalizedPhone}, expires at ${expiresAt.toISOString()}`);
-
-            // Try to resend SMS if it previously failed
-            if (!existingOTP.smsSent) {
-                console.log(`[OTP] Previous SMS failed, attempting to resend...`);
-            }
         } else {
             // Rate limiting: Max 3 NEW OTP requests per phone per hour
             const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
@@ -472,22 +462,16 @@ export const requestOTP = async (req: Request, res: Response) => {
                 const minutesRemaining = Math.ceil((60 - (Date.now() - oneHourAgo.getTime()) / 60000));
                 return res.status(429).json({
                     message: `Too many verification requests. Please try again in ${minutesRemaining} minutes.`,
-                    retryAfter: minutesRemaining * 60 // seconds
+                    retryAfter: minutesRemaining * 60
                 });
             }
 
-            // Generate new OTP
             otpCode = generateOTP();
             expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
 
-            // Delete old expired OTPs for this phone and purpose
-            await OTP.deleteMany({
-                phone: normalizedPhone,
-                purpose,
-                verified: false
-            });
+            // Fire-and-forget old OTP cleanup — create new one immediately
+            void OTP.deleteMany({ phone: normalizedPhone, purpose, verified: false });
 
-            // Create new OTP
             await OTP.create({
                 phone: normalizedPhone,
                 otp: otpCode,
@@ -497,56 +481,11 @@ export const requestOTP = async (req: Request, res: Response) => {
                 verified: false,
                 smsSent: false
             });
-
-            console.log(`[OTP] Created new OTP for ${normalizedPhone}, expires at ${expiresAt.toISOString()}`);
         }
 
-        // Update stored language preference if the client sent one
-        const resolvedLang: 'am' | 'en' = (lang === 'en' || lang === 'am') ? lang : (user.preferredLanguage || 'am');
-        if (lang === 'en' || lang === 'am') {
-            user.preferredLanguage = lang;
-            await User.findByIdAndUpdate(user._id, { preferredLanguage: lang });
-        }
+        const resolvedLang: 'am' | 'en' = (lang === 'en' || lang === 'am') ? lang : ((user as any).preferredLanguage || 'am');
 
-        // Send SMS
-        const smsSent = await sendOTP(normalizedPhone, otpCode, resolvedLang);
-
-        // Update OTP record with SMS delivery status
-        const otpUpdateResult = await OTP.findOneAndUpdate(
-            {
-                phone: normalizedPhone,
-                otp: otpCode,
-                purpose,
-                verified: false
-            },
-            {
-                smsSent,
-                smsFailureReason: smsSent ? undefined : 'SMS service failed or disabled'
-            },
-            { returnDocument: 'after' }
-        );
-
-        if (!smsSent) {
-            console.error('[OTP] Failed to send SMS to', normalizedPhone);
-            console.log(`[OTP] Code stored in database for manual retrieval: ID ${otpUpdateResult?._id}`);
-            // Still return success to avoid revealing SMS failures to prevent enumeration attacks
-            // But log the failure for monitoring
-        } else {
-            console.log(`[OTP] SMS sent successfully to ${normalizedPhone}`);
-        }
-
-        // Non-blocking audit log
-        void logAudit({
-            userId: user._id,
-            userRole: user.role as any,
-            action: 'OTP_REQUESTED',
-            resource: 'OTP',
-            details: { phone: normalizedPhone, purpose, isReused: !!existingOTP },
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent']
-        });
-
-        // Calculate remaining time
+        // Respond immediately — OTP is in DB, SMS delivery is fire-and-forget
         const timeRemaining = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
         const minutesRemaining = Math.ceil(timeRemaining / 60);
 
@@ -555,8 +494,43 @@ export const requestOTP = async (req: Request, res: Response) => {
                 ? `Verification code resent. Code expires in ${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''}.`
                 : `Verification code sent to ${normalizedPhone}. Valid for 5 minutes.`,
             expiresIn: timeRemaining,
-            phone: normalizedPhone.replace(/(\d{2})(\d{4})(\d{4})/, '$1****$3') // Mask middle digits for security
+            phone: normalizedPhone.replace(/(\d{2})(\d{4})(\d{4})/, '$1****$3')
         });
+
+        // Fire-and-forget: SMS delivery, OTP status update, lang preference, audit
+        void (async () => {
+            try {
+                const [smsSent] = await Promise.all([
+                    sendOTP(normalizedPhone, otpCode, resolvedLang),
+                    (lang === 'en' || lang === 'am')
+                        ? User.findByIdAndUpdate((user as any)._id, { preferredLanguage: lang })
+                        : Promise.resolve(null)
+                ]);
+
+                await OTP.findOneAndUpdate(
+                    { phone: normalizedPhone, otp: otpCode, purpose, verified: false },
+                    { smsSent, smsFailureReason: smsSent ? undefined : 'SMS service failed or disabled' }
+                );
+
+                if (!smsSent) {
+                    console.error('[OTP] Failed to send SMS to', normalizedPhone);
+                } else {
+                    console.log(`[OTP] SMS sent to ${normalizedPhone}`);
+                }
+
+                void logAudit({
+                    userId: (user as any)._id,
+                    userRole: (user as any).role,
+                    action: 'OTP_REQUESTED',
+                    resource: 'OTP',
+                    details: { phone: normalizedPhone, purpose, isReused: !!existingOTP },
+                    ip: getClientIp(req),
+                    userAgent: req.headers['user-agent']
+                });
+            } catch (err: any) {
+                console.error('[OTP] Post-response error:', err.message);
+            }
+        })();
     } catch (error: any) {
         console.error('[OTP] Error requesting OTP:', error);
         res.status(500).json({ message: 'Failed to send verification code' });

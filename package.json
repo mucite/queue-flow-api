@@ -12,7 +12,8 @@
     "monitor:redis": "bash scripts/monitor-redis.sh",
     "clear:rate-limits": "bash scripts/clear-rate-limits.sh",
     "analyze:audits": "ts-node scripts/analyze-audits.ts",
-    "cleanup:audits": "ts-node scripts/cleanup-audits.ts"
+    "cleanup:audits": "ts-node scripts/cleanup-audits.ts",
+    "admin": "tsx src/seed/adminSeed.ts"
   },
   "keywords": [],
   "author": "",
