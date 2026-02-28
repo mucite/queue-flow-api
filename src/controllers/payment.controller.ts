@@ -172,7 +172,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
             );
         }
 
-        // Create payment record with reservation
+        // Create a payment record with reservation
         const createdPayment = await Payment.create({
             userId: req.user.id,
             appointmentData: {
