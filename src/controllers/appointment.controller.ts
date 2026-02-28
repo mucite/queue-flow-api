@@ -1054,7 +1054,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             const todayWalkIns = await Appointment.countDocuments({
                 serviceId: validService._id,
                 paymentMethod: 'WALK_IN_ASSISTED',
-                appointmentDate: { $gte: new Date(startOfDay), $lte: new Date(endOfDay) },
+                appointmentDate: { $gte: startOfDay, $lte: endOfDay },
                 status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
             });
             if (todayWalkIns >= validService.maxWalkInsPerDay) {
