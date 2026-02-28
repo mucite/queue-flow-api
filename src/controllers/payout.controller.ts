@@ -15,14 +15,27 @@ const parsePeriod = (period: string) => {
     return { start, end };
 };
 
+// Accept either Gregorian period (YYYY-MM) or explicit startDate/endDate (ISO strings)
+const parseDateRange = (
+    period: string | undefined,
+    startDate: string | undefined,
+    endDate: string | undefined
+): { start: Date; end: Date } | null => {
+    if (startDate && endDate) {
+        const start = new Date(startDate);
+        const end = new Date(endDate);
+        if (isNaN(start.getTime()) || isNaN(end.getTime())) return null;
+        return { start, end };
+    }
+    if (period) return parsePeriod(period);
+    return null;
+};
+
 export const payoutPreview = async (req: Request, res: Response) => {
     try {
-        const { period } = req.query;
-        if (!period || typeof period !== 'string') {
-            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
-        }
-        const parsed = parsePeriod(period);
-        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+        const { period, startDate, endDate } = req.query;
+        const parsed = parseDateRange(period as string, startDate as string, endDate as string);
+        if (!parsed) return res.status(400).json({ message: 'period (YYYY-MM) or startDate+endDate required' });
 
         const results = await Appointment.aggregate([
             {
@@ -78,12 +91,11 @@ export const payoutPreview = async (req: Request, res: Response) => {
 
 export const payoutMarkPaid = async (req: Request, res: Response) => {
     try {
-        const { period, serviceId } = req.body;
-        if (!period || !serviceId) {
-            return res.status(400).json({ message: 'period and serviceId are required' });
-        }
-        const parsed = parsePeriod(period);
-        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+        const { period, startDate, endDate, label, serviceId } = req.body;
+        if (!serviceId) return res.status(400).json({ message: 'serviceId is required' });
+        const parsed = parseDateRange(period, startDate, endDate);
+        if (!parsed) return res.status(400).json({ message: 'period (YYYY-MM) or startDate+endDate required' });
+        const periodLabel: string = label || period || startDate;
 
         const serviceObjectId = new mongoose.Types.ObjectId(String(serviceId));
         const aggregate = await Appointment.aggregate([
@@ -132,7 +144,7 @@ export const payoutMarkPaid = async (req: Request, res: Response) => {
 
         const payout = await ProviderPayout.create({
             serviceId,
-            period,
+            period: periodLabel,
             amount: netAmount,
             appointmentCount,
             status: 'PAID',
@@ -147,12 +159,9 @@ export const payoutMarkPaid = async (req: Request, res: Response) => {
 
 export const payoutLineItems = async (req: Request, res: Response) => {
     try {
-        const { period, serviceId } = req.query;
-        if (!period || typeof period !== 'string') {
-            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
-        }
-        const parsed = parsePeriod(period);
-        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+        const { period, startDate, endDate, serviceId } = req.query;
+        const parsed = parseDateRange(period as string, startDate as string, endDate as string);
+        if (!parsed) return res.status(400).json({ message: 'period (YYYY-MM) or startDate+endDate required' });
 
         const query: any = {
             providerShare: { $gt: 0 },
@@ -174,12 +183,9 @@ export const payoutLineItems = async (req: Request, res: Response) => {
 
 export const settlementBalance = async (req: Request, res: Response) => {
     try {
-        const { period } = req.query;
-        if (!period || typeof period !== 'string') {
-            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
-        }
-        const parsed = parsePeriod(period);
-        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+        const { period, startDate, endDate } = req.query;
+        const parsed = parseDateRange(period as string, startDate as string, endDate as string);
+        if (!parsed) return res.status(400).json({ message: 'period (YYYY-MM) or startDate+endDate required' });
 
         // Get all providers with their services in one query
         const providers = await User.aggregate([

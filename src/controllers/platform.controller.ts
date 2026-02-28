@@ -12,14 +12,26 @@ const parsePeriod = (period: string) => {
     return { start, end };
 };
 
+const parseDateRange = (
+    period: string | undefined,
+    startDate: string | undefined,
+    endDate: string | undefined
+): { start: Date; end: Date } | null => {
+    if (startDate && endDate) {
+        const start = new Date(startDate);
+        const end = new Date(endDate);
+        if (isNaN(start.getTime()) || isNaN(end.getTime())) return null;
+        return { start, end };
+    }
+    if (period) return parsePeriod(period);
+    return null;
+};
+
 export const platformEarnings = async (req: Request, res: Response) => {
     try {
-        const { period } = req.query;
-        if (!period || typeof period !== 'string') {
-            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
-        }
-        const parsed = parsePeriod(period);
-        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+        const { period, startDate, endDate } = req.query;
+        const parsed = parseDateRange(period as string, startDate as string, endDate as string);
+        if (!parsed) return res.status(400).json({ message: 'period (YYYY-MM) or startDate+endDate required' });
 
         const results = await Appointment.aggregate([
             {
@@ -56,12 +68,10 @@ export const platformEarnings = async (req: Request, res: Response) => {
 
 export const markPlatformWithdrawn = async (req: Request, res: Response) => {
     try {
-        const { period } = req.body;
-        if (!period || typeof period !== 'string') {
-            return res.status(400).json({ message: 'period is required (YYYY-MM)' });
-        }
-        const parsed = parsePeriod(period);
-        if (!parsed) return res.status(400).json({ message: 'Invalid period' });
+        const { period, startDate, endDate, label } = req.body;
+        const parsed = parseDateRange(period, startDate, endDate);
+        if (!parsed) return res.status(400).json({ message: 'period (YYYY-MM) or startDate+endDate required' });
+        const periodLabel: string = label || period || startDate;
 
         const results = await Appointment.aggregate([
             {
@@ -101,7 +111,7 @@ export const markPlatformWithdrawn = async (req: Request, res: Response) => {
         );
 
         const withdrawal = await PlatformWithdrawal.create({
-            period,
+            period: periodLabel,
             amount: total,
             paidBy: (req as any).user?.id
         });
