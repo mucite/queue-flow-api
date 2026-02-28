@@ -149,7 +149,7 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
  */
 export const telegramLink = async (req: Request, res: Response) => {
     try {
-        const { phone, otp, telegramId, firstName, fatherName, password, lang = 'am' } = req.body;
+        const { phone, otp, telegramId, firstName, fatherName, password, lang = 'am', forceRelink = false } = req.body;
 
         if (!phone || !otp || !telegramId) {
             return res.status(400).json({ message: 'phone, otp, and telegramId are required' });
@@ -235,11 +235,16 @@ export const telegramLink = async (req: Request, res: Response) => {
         } else {
             // Existing user — block if already linked to a DIFFERENT Telegram account
             if (user.telegramId && user.telegramId !== String(telegramId)) {
-                return res.status(409).json({
-                    message: 'This phone number is already linked to a different Telegram account.'
-                });
+                if (!forceRelink) {
+                    return res.status(409).json({
+                        message: 'This phone number is already linked to a different Telegram account.',
+                        canRelink: true  // Signals the frontend to offer a re-link option
+                    });
+                }
+                // forceRelink=true: intentional device change — OTP proved phone ownership above
+                // Old Telegram ID is revoked; the new one takes over
             }
-            // Link (or re-confirm) Telegram
+            // Link, re-confirm, or intentionally re-link to new Telegram
             user.telegramId = String(telegramId);
             user.telegramChatId = String(telegramId);
             user.telegramLinkedAt = new Date();
@@ -277,6 +282,31 @@ export const telegramBook = (req: Request, res: Response) => {
 };
 
 /**
+ * POST /api/telegram/unlink
+ * Remove Telegram linkage from the authenticated user's account.
+ * Requires a valid JWT (user must be logged in via web or existing Telegram session).
+ */
+export const telegramUnlink = async (req: Request, res: Response) => {
+    try {
+        const userId = (req as any).user?.id;
+        if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+
+        const user = await User.findByIdAndUpdate(
+            userId,
+            { $unset: { telegramId: '', telegramChatId: '', telegramLinkedAt: '' } },
+            { returnDocument: 'after' }
+        ).select('firstName role telegramId');
+
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        return res.status(200).json({ message: 'Telegram unlinked successfully. You can now re-link from any Telegram account.' });
+    } catch (error: any) {
+        console.error('[TelegramUnlink] Error:', error.message);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+/**
  * POST /api/telegram/webhook
  * Handles incoming Telegram Bot API webhook events.
  * Always returns 200 immediately to acknowledge receipt.
@@ -287,14 +317,6 @@ export const telegramWebhook = async (req: Request, res: Response) => {
 
     if (expectedSecret && secretToken !== expectedSecret) {
         return res.status(403).json({ message: 'Forbidden' });
-    }
-
-    const update = req.body;
-
-    // Handle /start command
-    const message = update?.message;
-    if (message?.text?.startsWith('/start')) {
-        console.log(`[Telegram Webhook] /start from chat ${message.chat?.id}, user ${message.from?.id}`);
     }
 
     // Always acknowledge immediately

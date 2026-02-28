@@ -4,6 +4,7 @@ import {
     telegramAuth,
     telegramRequestOTP,
     telegramLink,
+    telegramUnlink,
     telegramWebhook,
     telegramBook,
 } from '../controllers/telegram.controller.js';
@@ -64,6 +65,9 @@ router.post('/book',
     ]),
     telegramBook
 );
+
+// POST /api/telegram/unlink — remove Telegram linkage (requires auth)
+router.post('/unlink', auth, telegramUnlink);
 
 // POST /api/telegram/webhook — receive Telegram Bot API updates (no auth middleware)
 router.post('/webhook', telegramWebhook);
