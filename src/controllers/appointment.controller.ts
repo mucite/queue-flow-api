@@ -1049,6 +1049,24 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
+        // Walk-in daily cap check
+        if (validService.maxWalkInsPerDay) {
+            const todayWalkIns = await Appointment.countDocuments({
+                serviceId: validService._id,
+                paymentMethod: 'WALK_IN_ASSISTED',
+                appointmentDate: { $gte: new Date(startOfDay), $lte: new Date(endOfDay) },
+                status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
+            });
+            if (todayWalkIns >= validService.maxWalkInsPerDay) {
+                return res.status(400).json({
+                    error: 'WALK_IN_CAP_REACHED',
+                    message: `Daily walk-in limit of ${validService.maxWalkInsPerDay} reached. Please ask the citizen to book online.`,
+                    limit: validService.maxWalkInsPerDay,
+                    current: todayWalkIns
+                });
+            }
+        }
+
         // Assign queue number atomically — prevents duplicate numbers under concurrent staff bookings
         const dayStart = new Date(appointmentDateTime);
         dayStart.setHours(0, 0, 0, 0);

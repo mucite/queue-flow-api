@@ -50,6 +50,8 @@ export interface IService extends Document {
     endTime?: string;
     breakPeriods?: IBreakPeriod[];
 
+    maxWalkInsPerDay?: number; // 0 = unlimited, N = cap daily walk-in assisted bookings
+
     // Analytics
     totalBookings?: number;
     avgWaitTime?: number;
@@ -110,6 +112,8 @@ const ServiceSchema = new Schema<IService>({
         label: { type: String },
         daysOfWeek: [{ type: Number, min: 0, max: 6 }]
     }],
+
+    maxWalkInsPerDay: { type: Number, min: 0 },
 
     // Analytics
     totalBookings: { type: Number, default: 0 },
