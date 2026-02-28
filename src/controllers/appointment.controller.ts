@@ -1140,7 +1140,8 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             success: true,
             appointment: {
                 id: appointment._id,
-                appointmentDate,
+                queueNumber,
+                appointmentDate: dateOnly,
                 appointmentTime,
                 service: validService.name,
                 citizen: {
