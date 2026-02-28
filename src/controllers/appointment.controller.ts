@@ -1028,9 +1028,10 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        const datePart = appointmentDate.split('T')[0];
-        const startOfDay = `${datePart}T00:00:00.000Z`;
-        const endOfDay = `${datePart}T23:59:59.999Z`;
+        // Use dateOnly (already parsed/normalized) — NOT appointmentDate.split('T')[0],
+        // since the raw input may be a full JS date string like "Mon Mar 02 2026 00:00:00 GMT+0000"
+        const startOfDay = `${dateOnly}T00:00:00.000Z`;
+        const endOfDay = `${dateOnly}T23:59:59.999Z`;
 
         const existingAppointment = await Appointment.findOne({
             userId: citizen._id,
@@ -1051,12 +1052,12 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
 
         // Walk-in daily cap check
         const walkInCap = validService.maxWalkInsPerDay ?? 0;
-        console.log(`[Walk-in Cap] serviceId=${validService._id} cap=${walkInCap} datePart=${datePart}`);
+        console.log(`[Walk-in Cap] serviceId=${validService._id} cap=${walkInCap} dateOnly=${dateOnly}`);
         if (walkInCap > 0) {
             const todayWalkIns = await Appointment.countDocuments({
                 serviceId: validService._id,
                 paymentMethod: 'WALK_IN_ASSISTED',
-                appointmentDate: { $regex: new RegExp(`^${datePart}`) },
+                appointmentDate: { $regex: new RegExp(`^${dateOnly}`) },
                 status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
             });
             console.log(`[Walk-in Cap] todayWalkIns=${todayWalkIns} cap=${walkInCap}`);
