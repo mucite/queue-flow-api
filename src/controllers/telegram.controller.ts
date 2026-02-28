@@ -43,10 +43,13 @@ export const telegramAuth = async (req: Request, res: Response) => {
         const telegramId = String(telegramUser.id);
 
         // Check if this Telegram ID is already linked — issue token immediately, no age check needed
-        const user = await User.findOne({ telegramId });
+        const user = await User.findOne({ telegramId }).select('_id role isActive deletedAt').lean();
         if (user) {
-            const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
-            return res.status(200).json({ token, role: user.role });
+            if ((user as any).role !== 'CUSTOMER') {
+                return res.status(403).json({ message: 'Telegram access is only available for customer accounts.' });
+            }
+            const token = jwt.sign({ id: (user as any)._id, role: (user as any).role }, JWT_SECRET, { expiresIn: '7d' });
+            return res.status(200).json({ token, role: (user as any).role });
         }
 
         // New user — validate auth_date freshness before prompting for phone (24h window)
@@ -84,14 +87,19 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
         }
 
         const purpose = 'PHONE_VERIFICATION';
+        const resolvedLang: 'am' | 'en' = lang === 'en' ? 'en' : 'am';
 
-        // Check for existing valid OTP (reuse if not expired)
-        const existingOTP = await OTP.findOne({
-            phone: normalizedPhone,
-            purpose,
-            verified: false,
-            expiresAt: { $gt: new Date() }
-        }).sort({ createdAt: -1 });
+        // Parallel: role check + existing OTP check
+        const [existingUser, existingOTP] = await Promise.all([
+            User.findOne({ phone: normalizedPhone }).select('role deletedAt').lean(),
+            OTP.findOne({ phone: normalizedPhone, purpose, verified: false, expiresAt: { $gt: new Date() } })
+                .sort({ createdAt: -1 }).lean()
+        ]);
+
+        // Block non-customer accounts from using Telegram
+        if (existingUser && (existingUser as any).role !== 'CUSTOMER') {
+            return res.status(403).json({ message: 'Telegram access is only available for customer accounts.' });
+        }
 
         let otpCode: string;
         let expiresAt: Date;
@@ -103,7 +111,7 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
             otpCode = generateOTP();
             expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
-            await OTP.deleteMany({ phone: normalizedPhone, purpose, verified: false });
+            void OTP.deleteMany({ phone: normalizedPhone, purpose, verified: false });
             await OTP.create({
                 phone: normalizedPhone,
                 otp: otpCode,
@@ -115,28 +123,31 @@ export const telegramRequestOTP = async (req: Request, res: Response) => {
             });
         }
 
-        const smsSent = await sendOTP(normalizedPhone, otpCode, ['am', 'en'].includes(lang) ? lang : 'am');
-
-        await OTP.findOneAndUpdate(
-            { phone: normalizedPhone, otp: otpCode, purpose, verified: false },
-            {
-                smsSent,
-                smsFailureReason: smsSent ? undefined : 'SMS delivery failed'
-            }
-        );
-
-        if (!smsSent) {
-            return res.status(503).json({ message: 'Failed to send SMS. Please check your phone number and try again.' });
-        }
-
+        // Respond immediately — OTP is in DB, SMS delivery is fire-and-forget
         const timeRemaining = Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
 
-        return res.status(200).json({
+        res.status(200).json({
             message: 'Verification code sent via SMS. Valid for 5 minutes.',
             expiresIn: timeRemaining,
             phone: normalizedPhone.replace(/(\d{2})(\d{4})(\d{4})/, '$1****$3'),
             channel: 'sms'
         });
+
+        // Fire-and-forget: SMS send + OTP status update
+        void (async () => {
+            try {
+                const smsSent = await sendOTP(normalizedPhone, otpCode, resolvedLang);
+                await OTP.findOneAndUpdate(
+                    { phone: normalizedPhone, otp: otpCode, purpose, verified: false },
+                    { smsSent, smsFailureReason: smsSent ? undefined : 'SMS delivery failed' }
+                );
+                if (!smsSent) {
+                    console.error('[TelegramRequestOTP] SMS failed for', normalizedPhone);
+                }
+            } catch (err: any) {
+                console.error('[TelegramRequestOTP] Post-response error:', err.message);
+            }
+        })();
     } catch (error: any) {
         console.error('[TelegramRequestOTP] Error:', error.message);
         return res.status(500).json({ message: 'Internal server error' });
@@ -188,6 +199,11 @@ export const telegramLink = async (req: Request, res: Response) => {
 
         // Find existing user by phone or create a new one
         let user = await User.findOne({ phone: normalizedPhone });
+
+        // Block non-customer accounts from linking Telegram
+        if (user && user.role !== 'CUSTOMER') {
+            return res.status(403).json({ message: 'Telegram access is only available for customer accounts.' });
+        }
 
         if (!user) {
             // New user — require name + password before marking OTP as verified
