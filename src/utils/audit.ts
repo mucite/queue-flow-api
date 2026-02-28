@@ -75,7 +75,6 @@ export const logAudit = async (params: AuditParams): Promise<void> => {
             errorMessage: params.errorMessage,
             ip: params.ip,
             userAgent: params.userAgent,
-            createdAt: new Date()
         });
     } catch (error) {
         // Don't throw errors for audit logging failures

@@ -55,8 +55,7 @@ const AuditLogSchema = new Schema<IAuditLog>({
     userAgent: { type: String },
     status: { type: String, enum: ['SUCCESS', 'FAILED'], default: 'SUCCESS' },
     errorMessage: { type: String },
-    createdAt: { type: Date, default: Date.now }
-});
+}, { timestamps: { createdAt: true, updatedAt: false } });
 
 // Indexes for efficient querying
 AuditLogSchema.index({ userId: 1, createdAt: -1 });
