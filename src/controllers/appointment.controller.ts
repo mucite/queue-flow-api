@@ -403,60 +403,29 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
                 }
             },
             {
-                $project: {
-                    userId: 1,
-                    serviceId: 1,
-                    appointmentDate: 1,
-                    appointmentTime: 1,
-                    queueNumber: 1,
-                    status: 1,
-                    bookingType: 1,
-                    bookingFee: 1,
-                    bookingFeeStatus: 1,
-                    paymentMethod: 1,
-                    assignedDeskNumber: 1,
-                    smartSmsSent: 1,
-                    estimatedTravelMinutes: 1,
-                    createdAt: 1,
-                    // Flatten service data
-                    'serviceId.name': { $arrayElemAt: ['$serviceData.name', 0] },
-                    'serviceId.providerName': { $arrayElemAt: ['$serviceData.providerName', 0] },
-                    'serviceId.subCity': { $arrayElemAt: ['$serviceData.subCity', 0] },
-                    'serviceId.woreda': { $arrayElemAt: ['$serviceData.woreda', 0] },
-                    'serviceId.bookingFee': { $arrayElemAt: ['$serviceData.bookingFee', 0] },
-                    'serviceId.slotInterval': { $arrayElemAt: ['$serviceData.slotInterval', 0] },
-                    'serviceId.category': { $arrayElemAt: ['$serviceData.category', 0] },
-                    'serviceId._id': { $arrayElemAt: ['$serviceData._id', 0] },
-                    // Flatten user data
-                    'userId.firstName': { $arrayElemAt: ['$userData.firstName', 0] },
-                    'userId.fatherName': { $arrayElemAt: ['$userData.fatherName', 0] },
-                    'userId.grandfatherName': { $arrayElemAt: ['$userData.grandfatherName', 0] },
-                    'userId.phone': { $arrayElemAt: ['$userData.phone', 0] },
-                    'userId.profilePicture': { $arrayElemAt: ['$userData.profilePicture', 0] },
-                    'userId._id': { $arrayElemAt: ['$userData._id', 0] }
+                $addFields: {
+                    serviceId: {
+                        _id: { $arrayElemAt: ['$serviceData._id', 0] },
+                        name: { $arrayElemAt: ['$serviceData.name', 0] },
+                        providerName: { $arrayElemAt: ['$serviceData.providerName', 0] },
+                        subCity: { $arrayElemAt: ['$serviceData.subCity', 0] },
+                        woreda: { $arrayElemAt: ['$serviceData.woreda', 0] },
+                        bookingFee: { $arrayElemAt: ['$serviceData.bookingFee', 0] },
+                        slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
+                        category: { $arrayElemAt: ['$serviceData.category', 0] }
+                    },
+                    userId: {
+                        _id: { $arrayElemAt: ['$userData._id', 0] },
+                        firstName: { $arrayElemAt: ['$userData.firstName', 0] },
+                        fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
+                        grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
+                        phone: { $arrayElemAt: ['$userData.phone', 0] },
+                        profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
+                    }
                 }
             },
             {
-                $addFields: {
-                    serviceId: {
-                        _id: '$serviceId._id',
-                        name: '$serviceId.name',
-                        providerName: '$serviceId.providerName',
-                        subCity: '$serviceId.subCity',
-                        woreda: '$serviceId.woreda',
-                        bookingFee: '$serviceId.bookingFee',
-                        slotInterval: '$serviceId.slotInterval',
-                        category: '$serviceId.category'
-                    },
-                    userId: {
-                        _id: '$userId._id',
-                        firstName: '$userId.firstName',
-                        fatherName: '$userId.fatherName',
-                        grandfatherName: '$userId.grandfatherName',
-                        phone: '$userId.phone',
-                        profilePicture: '$userId.profilePicture'
-                    }
-                }
+                $project: { serviceData: 0, userData: 0 }
             }
         ]);
 

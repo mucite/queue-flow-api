@@ -122,42 +122,44 @@ export const listProviderRequests = async (req: Request, res: Response) => {
 export const approveProviderService = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        const service = await Service.findById(id);
+
+        const service = await Service.findByIdAndUpdate(
+            id,
+            { status: 'ACTIVE' },
+            { new: true }
+        );
         if (!service) return res.status(404).json({ message: 'Service not found' });
-        service.status = 'ACTIVE';
-        await service.save();
-
-        // Activate provider user account when their first service is approved
-        let provider = null;
-        if (service.providerUserId) {
-            provider = await User.findById(service.providerUserId);
-            if (provider && provider.isActive === false) {
-                provider.isActive = true;
-                await provider.save();
-            }
-        }
-
-        // Notify provider of approval — Telegram first, SMS fallback
-        if (provider) {
-            let notified = false;
-            if (provider.telegramChatId) {
-                notified = await sendTelegramMessage(
-                    provider.telegramChatId,
-                    `✅ <b>ተፈቅዷል!</b>\n\nመለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`,
-                    'HTML'
-                );
-            }
-            if (!notified) {
-                await sendSMS(provider.phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`);
-            }
-        }
-
-        // Invalidate provider cache
-        if (service.providerUserId) {
-            invalidateProviderStatus(String(service.providerUserId));
-        }
 
         res.json(service);
+
+        // Fire-and-forget: activate provider account + notify + invalidate cache
+        if (service.providerUserId) {
+            void (async () => {
+                try {
+                    const [provider] = await Promise.all([
+                        User.findById(service.providerUserId).select('telegramChatId phone isActive').lean(),
+                        User.updateOne({ _id: service.providerUserId, isActive: false }, { $set: { isActive: true } }),
+                        invalidateProviderStatus(String(service.providerUserId))
+                    ]);
+
+                    if (provider) {
+                        let notified = false;
+                        if ((provider as any).telegramChatId) {
+                            notified = await sendTelegramMessage(
+                                (provider as any).telegramChatId,
+                                `✅ <b>ተፈቅዷል!</b>\n\nመለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`,
+                                'HTML'
+                            );
+                        }
+                        if (!notified) {
+                            await sendSMS((provider as any).phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`);
+                        }
+                    }
+                } catch (err: any) {
+                    console.error('[approveProviderService] Post-response error:', err.message);
+                }
+            })();
+        }
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
