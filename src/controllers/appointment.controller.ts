@@ -22,7 +22,7 @@ import {invalidateProviderCaches} from '../utils/providerQueries.js';
 import {cacheService} from '../services/cache.service.js';
 import {normalizeEthiopianPhone} from '../utils/phoneUtils.js';
 import {formatEthiopianDateForSMS, formatEthiopianTimeForSMS} from '../utils/ethiopianDate.js';
-import {sendBookingConfirmation} from '../services/sms.service.js';
+import {sendTelegramMessage} from '../services/telegram.service.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -788,7 +788,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString)
     ]);
 
-    const service = await Service.findById(appointment.serviceId).select('providerUserId');
+    const service = await Service.findById(appointment.serviceId).select('providerUserId name');
     if (service) {
         await invalidateProviderCaches(String(service.providerUserId));
     }
@@ -894,6 +894,40 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
             cancellationTier === 'NO_REFUND' ? `Same-day cancellation: your ${feeCharged}br booking fee is non-refundable.` :
             `Full refund: ${refundAmount}br returned`
     });
+
+    // Fire-and-forget Telegram cancellation notification
+    void (async () => {
+        try {
+            const tgUser = await User.findById(req.user.id).select('telegramChatId preferredLanguage').lean() as any;
+            if (!tgUser?.telegramChatId) return;
+
+            const lang: 'am' | 'en' = tgUser.preferredLanguage || 'am';
+            const svcName = (service as any)?.name || '';
+
+            const msgs: Record<typeof cancellationTier, { am: string; en: string }> = {
+                FREE_WALK_IN: {
+                    am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💬 ምንም ክፍያ አልተቀጣም።`,
+                    en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💬 No fee charged.`,
+                },
+                NO_REFUND: {
+                    am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💳 ${feeCharged}ብር — ዛሬ ስለሰረዙ ተመላሽ አይደረግም።`,
+                    en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💳 ${feeCharged} ETB — non-refundable (same-day cancellation).`,
+                },
+                FULL_REFUND: {
+                    am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
+                    en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
+                },
+                PROVIDER_NO_SHOW: {
+                    am: `❌ <b>ቀጠሮ ተሰርዟል — አቅራቢው አልቀረበም</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
+                    en: `❌ <b>Booking Cancelled — Provider No-Show</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
+                },
+            };
+
+            await sendTelegramMessage(tgUser.telegramChatId, msgs[cancellationTier][lang], 'HTML');
+        } catch (tgErr: any) {
+            console.error('[Cancellation TG] Notification error:', tgErr.message);
+        }
+    })();
 };
 
 /**
@@ -1160,14 +1194,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         });
 
         await invalidateProviderCaches(validService._id.toString());
-
-        // Send booking confirmation SMS to citizen
-        try {
-            const ethiopianDate = formatEthiopianDateForSMS(appointmentDateTime.toISOString());
-            await sendBookingConfirmation(normalizedPhone, validService.name, ethiopianDate, queueNumber);
-        } catch (smsError: any) {
-            console.error('[Staff-Assisted] SMS error:', smsError.message);
-        }
 
         res.json({
             success: true,

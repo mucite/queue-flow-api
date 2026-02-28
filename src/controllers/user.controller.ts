@@ -8,6 +8,7 @@ import SecurityEvent from '../models/SecurityEvent.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 import { sendSMS } from '../services/sms.service.js';
+import { sendTelegramMessage } from '../services/telegram.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { cacheService } from '../services/cache.service.js';
 
@@ -136,9 +137,19 @@ export const approveProviderService = async (req: Request, res: Response) => {
             }
         }
 
-        // Notify provider of approval
+        // Notify provider of approval — Telegram first, SMS fallback
         if (provider) {
-            await sendSMS(provider.phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`);
+            let notified = false;
+            if (provider.telegramChatId) {
+                notified = await sendTelegramMessage(
+                    provider.telegramChatId,
+                    `✅ <b>ተፈቅዷል!</b>\n\nመለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`,
+                    'HTML'
+                );
+            }
+            if (!notified) {
+                await sendSMS(provider.phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ።`);
+            }
         }
 
         // Invalidate provider cache
