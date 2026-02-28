@@ -16,6 +16,7 @@ import { cacheService } from '../services/cache.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
 import { formatEthiopianDateForSMS } from '../utils/ethiopianDate.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
+import { FinancialService } from '../services/financial.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -478,6 +479,7 @@ async function processSuccessfulPayment(payment: any): Promise<any> {
         const queueNumber = slotForQueue?.lastQueueNumber ?? 1;
 
         // Create appointment
+        const { platformShare, providerShare } = FinancialService.calculateBookingFeeSplit(payment.bookingFee);
         const appointment = await Appointment.create([{
             userId: payment.userId,
             serviceId: payment.appointmentData.serviceId,
@@ -489,6 +491,8 @@ async function processSuccessfulPayment(payment: any): Promise<any> {
             slotInterval: payment.appointmentData.slotInterval,
             bookingFee: payment.bookingFee,
             bookingFeeStatus: 'PAID',
+            platformShare,
+            providerShare,
             paymentId: payment._id,
             estimatedTravelMinutes: payment.appointmentData.estimatedTravelMinutes || 15,
             status: 'SCHEDULED',
