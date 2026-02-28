@@ -155,7 +155,7 @@ export const login = async (req: Request, res: Response) => {
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
         // Optimized: Try exact match first (fastest path for 95%+ of logins)
-        let user: any = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive isFrozen frozenReason deletedAt isAssistedUser');
+        let user: any = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive isFrozen frozenReason deletedAt isAssistedUser').lean();
 
         // Fallback: Try alternative formats only if exact match fails
         if (!user) {
@@ -166,11 +166,12 @@ export const login = async (req: Request, res: Response) => {
                 ...regexes.map(regex => ({ phone: { $regex: regex } }))
             ];
             const query = orConditions.length > 0 ? { $or: orConditions } : { phone: normalizedPhone };
-            user = await User.findOne(query).select('_id phone password role isActive isFrozen frozenReason deletedAt isAssistedUser');
+            user = await User.findOne(query).select('_id phone password role isActive isFrozen frozenReason deletedAt isAssistedUser').lean();
         }
 
         if (!user || user.deletedAt) {
-            await logSecurityEvent({
+            // Fire-and-forget: security log should not delay 401 response
+            void logSecurityEvent({
                 type: 'LOGIN_FAILED',
                 ip: getClientIp(req),
                 userAgent: req.headers['user-agent'],
@@ -210,7 +211,8 @@ export const login = async (req: Request, res: Response) => {
 
         const match = await bcrypt.compare(password, user.password);
         if (!match) {
-            await logSecurityEvent({
+            // Fire-and-forget: security log should not delay 401 response
+            void logSecurityEvent({
                 type: 'LOGIN_FAILED',
                 userId: String(user._id),
                 ip: getClientIp(req),
@@ -755,7 +757,7 @@ export const upgradeToOnline = async (req: Request, res: Response) => {
         }
 
         // Upgrade user to online
-        user.password = await bcrypt.hash(password, 12);
+        user.password = await bcrypt.hash(password, 10);
         user.isAssistedUser = false;
         user.phoneVerified = true;
         user.phoneVerifiedAt = new Date();

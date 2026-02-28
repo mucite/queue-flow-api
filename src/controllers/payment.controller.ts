@@ -28,36 +28,36 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
     try {
         const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes, _telegramReturnUrl } = req.body;
 
-        // Validate service
-        const service = await Service.findById(serviceId);
+        // Fetch service, check for duplicate booking, and get user info — all in parallel
+        const [service, existingUserBooking, user] = await Promise.all([
+            Service.findById(serviceId).lean(),
+            Appointment.findOne({
+                userId: req.user.id,
+                serviceId,
+                status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
+            }).lean(),
+            User.findById(req.user.id).select('firstName fatherName email phone walletDebt').lean()
+        ]);
+
         if (!service) {
             return res.status(404).json({ message: 'Service not found' });
         }
-        if (service.deletedAt) {
+        if ((service as any).deletedAt) {
             return res.status(400).json({ message: 'Service is no longer available' });
         }
-        if (service.status !== 'ACTIVE') {
+        if ((service as any).status !== 'ACTIVE') {
             return res.status(400).json({ message: 'Service is not active' });
         }
-
-        // Check if user already has an active appointment for this service (any date)
-        const datePart = appointmentDate.split('T')[0];
-        const existingUserBooking = await Appointment.findOne({
-            userId: req.user.id,
-            serviceId,
-            status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
-        }).lean();
         if (existingUserBooking) {
             return res.status(400).json({
                 message: 'You already have an active appointment for this service. Please wait for it to complete or cancel it before booking again.'
             });
         }
-
-        // Get user with debt information
-        const user = await User.findById(req.user.id).select('firstName fatherName email phone walletDebt');
         if (!user) {
             return res.status(404).json({ message: 'User not found' });
         }
+
+        const datePart = appointmentDate.split('T')[0];
 
         // Calculate total amount
         const bookingFee = service.bookingFee || DEFAULT_BOOKING_FEE;
@@ -228,28 +228,7 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
         createdPayment.chapaCheckoutUrl = chapaResponse.data.checkout_url;
         await createdPayment.save();
 
-        // Invalidate capacity and availability caches immediately
-        await Promise.all([
-            cacheService.resetCapacity(serviceId, dateString),
-            cacheService.invalidateAvailability(serviceId, dateString)
-        ]);
-
-        await logAudit({
-                userId: req.user.id,
-                userRole: req.user.role,
-                action: 'PAYMENT_INITIALIZE',
-                resource: 'Payment',
-                resourceId: createdPayment._id,
-                details: {
-                    totalAmount,
-                    debtAmount,
-                    bookingFee,
-                    serviceId
-                },
-                ip: getClientIp(req),
-                userAgent: req.headers['user-agent']
-        });
-
+        // Respond immediately — cache invalidation and audit log are fire-and-forget
         res.json({
                 paymentId: createdPayment._id,
                 totalAmount,
@@ -262,6 +241,22 @@ export const initializeBookingPayment = async (req: AuthRequest, res: Response) 
                     ? `You have ${debtAmount}br outstanding debt. Total payment: ${totalAmount}br`
                     : `Booking fee: ${bookingFee}br`
         });
+
+        // Fire-and-forget: cache invalidation + audit (non-critical, ~10-30ms saved)
+        void Promise.all([
+            cacheService.resetCapacity(serviceId, dateString),
+            cacheService.invalidateAvailability(serviceId, dateString),
+            logAudit({
+                userId: req.user.id,
+                userRole: req.user.role,
+                action: 'PAYMENT_INITIALIZE',
+                resource: 'Payment',
+                resourceId: createdPayment._id,
+                details: { totalAmount, debtAmount, bookingFee, serviceId },
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent']
+            })
+        ]);
     } catch (error: any) {
         console.error('Payment initialization error:', error);
 
@@ -388,21 +383,17 @@ export const checkPaymentStatus = async (req: AuthRequest, res: Response) => {
                     payment.chapaReference = verification.data.reference;
                     await payment.save();
 
-                    await processSuccessfulPayment(payment);
-                    // Reload payment after successful processing
-                    const updatedPayment = await Payment.findById(paymentId).populate('appointmentId');
-                    if (updatedPayment) {
-                        return res.json({
-                            status: updatedPayment.status,
-                            appointmentId: updatedPayment.appointmentId,
-                            totalAmount: updatedPayment.totalAmount,
-                            debtCleared: updatedPayment.debtAmount,
-                            bookingFeePaid: updatedPayment.bookingFee,
-                            completedAt: updatedPayment.completedAt,
-                            refundedAt: updatedPayment.refundedAt,
-                            refundReference: updatedPayment.refundReference
-                        });
-                    }
+                    const newAppointment = await processSuccessfulPayment(payment);
+                    return res.json({
+                        status: 'COMPLETED',
+                        appointmentId: newAppointment || null,
+                        totalAmount: payment.totalAmount,
+                        debtCleared: payment.debtAmount,
+                        bookingFeePaid: payment.bookingFee,
+                        completedAt: payment.completedAt,
+                        refundedAt: payment.refundedAt,
+                        refundReference: payment.refundReference
+                    });
                 }
             } catch (error: any) {
                 console.error('Payment verification error:', error.message || error);
@@ -433,7 +424,7 @@ export const checkPaymentStatus = async (req: AuthRequest, res: Response) => {
 /**
  * Process successful payment and create appointment
  */
-async function processSuccessfulPayment(payment: any) {
+async function processSuccessfulPayment(payment: any): Promise<any> {
     try {
         // Idempotency guard: atomically claim this payment for processing.
         // If webhook and checkPaymentStatus fire concurrently, only one wins.
@@ -517,66 +508,67 @@ async function processSuccessfulPayment(payment: any) {
             cacheService.invalidateAvailability(serviceId, datePart)
         ]);
 
-        // Invalidate provider caches + send booking confirmation SMS
-        const service = await Service.findById(serviceId).select('providerUserId name');
-        try {
-            if (service) {
-                await invalidateProviderCaches(String(service.providerUserId));
-            }
-
-            const user = await User.findById(payment.userId).select('phone telegramChatId preferredLanguage').lean();
-            if (user && user.phone && service) {
-                const ethiopianDate = formatEthiopianDateForSMS(appointment[0].appointmentDate);
-                const pad = (n: number) => String(n).padStart(3, '0');
-                const lang: 'am' | 'en' = (user as any).preferredLanguage || 'am';
-                const queueNum = appointment[0].queueNumber;
-
-                // Prefer Telegram for linked users — send SMS only as fallback
-                let notified = false;
-                if ((user as any).telegramChatId) {
-                    const tgMessages = {
-                        am: `✅ <b>ቀጠሮዎ ተረጋግጧል!</b>\n\n📋 አገልግሎት: <b>${service.name}</b>\n🎫 ተራ ቁጥር: <b>#${pad(queueNum)}</b>\n📅 ቀን: ${ethiopianDate}\n\nተርዎ ሲደርስ እናሳውቀዎታለን። 🇪🇹`,
-                        en: `✅ <b>Appointment Confirmed!</b>\n\n📋 Service: <b>${service.name}</b>\n🎫 Queue: <b>#${pad(queueNum)}</b>\n📅 Date: ${ethiopianDate}\n\nWe'll notify you when your turn is near. 🇪🇹`,
-                    };
-                    const tgSent = await sendTelegramMessage((user as any).telegramChatId, tgMessages[lang], 'HTML');
-                    if (tgSent) {
-                        notified = true;
-                    }
-                }
-
-                if (!notified) {
-                    await sendBookingConfirmation(user.phone, service.name, ethiopianDate, queueNum, lang);
-                }
-            }
-        } catch (smsError: any) {
-            // Don't fail the booking if SMS fails
-            console.error('[Booking SMS] Error sending confirmation:', smsError.message);
-        }
-
-        // Send notifications
+        // Dispatch SSE events immediately (sync, no delay)
         sendToUser(String(payment.userId), 'payment-success', {
             appointmentId: appointment[0]._id,
             queueNumber: appointment[0].queueNumber,
             totalPaid: payment.totalAmount,
             debtCleared: payment.debtAmount
         });
-
         sendQueueUpdate(String(serviceId));
 
-        await logAudit({
-            userId: payment.userId,
-            userRole: 'CUSTOMER',
-            action: 'PAYMENT_COMPLETE',
-            resource: 'Payment',
-            resourceId: payment._id,
-            details: {
-                appointmentId: appointment[0]._id,
-                totalAmount: payment.totalAmount,
-                debtCleared: payment.debtAmount
-            },
-            status: 'SUCCESS'
-        });
+        // Fire-and-forget: provider cache invalidation, notification (Telegram/SMS), audit
+        void (async () => {
+            try {
+                const [service, user] = await Promise.all([
+                    Service.findById(serviceId).select('providerUserId name').lean(),
+                    User.findById(payment.userId).select('phone telegramChatId preferredLanguage').lean()
+                ]);
 
+                if (service) {
+                    await invalidateProviderCaches(String((service as any).providerUserId));
+                }
+
+                if (user && (user as any).phone && service) {
+                    const ethiopianDate = formatEthiopianDateForSMS(appointment[0].appointmentDate);
+                    const pad = (n: number) => String(n).padStart(3, '0');
+                    const lang: 'am' | 'en' = (user as any).preferredLanguage || 'am';
+                    const queueNum = appointment[0].queueNumber;
+                    const serviceName = (service as any).name;
+
+                    let notified = false;
+                    if ((user as any).telegramChatId) {
+                        const tgMessages = {
+                            am: `✅ <b>ቀጠሮዎ ተረጋግጧል!</b>\n\n📋 አገልግሎት: <b>${serviceName}</b>\n🎫 ተራ ቁጥር: <b>#${pad(queueNum)}</b>\n📅 ቀን: ${ethiopianDate}\n\nተርዎ ሲደርስ እናሳውቀዎታለን። 🇪🇹`,
+                            en: `✅ <b>Appointment Confirmed!</b>\n\n📋 Service: <b>${serviceName}</b>\n🎫 Queue: <b>#${pad(queueNum)}</b>\n📅 Date: ${ethiopianDate}\n\nWe'll notify you when your turn is near. 🇪🇹`,
+                        };
+                        const tgSent = await sendTelegramMessage((user as any).telegramChatId, tgMessages[lang], 'HTML');
+                        if (tgSent) notified = true;
+                    }
+                    if (!notified) {
+                        await sendBookingConfirmation((user as any).phone, (service as any).name, ethiopianDate, queueNum, lang);
+                    }
+                }
+
+                await logAudit({
+                    userId: payment.userId,
+                    userRole: 'CUSTOMER',
+                    action: 'PAYMENT_COMPLETE',
+                    resource: 'Payment',
+                    resourceId: payment._id,
+                    details: {
+                        appointmentId: appointment[0]._id,
+                        totalAmount: payment.totalAmount,
+                        debtCleared: payment.debtAmount
+                    },
+                    status: 'SUCCESS'
+                });
+            } catch (err: any) {
+                console.error('[processSuccessfulPayment] Post-payment error:', err.message);
+            }
+        })();
+
+        return appointment[0];
     } catch (error) {
         throw error;
     }

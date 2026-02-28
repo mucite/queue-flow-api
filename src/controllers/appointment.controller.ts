@@ -699,14 +699,9 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     // Check if this is a staff-assisted FREE booking (walk-in)
     const isStaffAssistedFree = appointment.paymentMethod === 'WALK_IN_ASSISTED' && appointment.bookingFee === 0;
 
-    type PendingRefund = { payment: any; amount: number; reason: string; description: string };
-    let pendingRefund: PendingRefund | null = null;
-
     // Block manual cancellation for the first 30 min after appointment time.
-    // After that window the background job fires automatically; if it hasn't yet, we handle it here.
     if (!isStaffAssistedFree && hoursUntil < 0) {
         const minutesPast = Math.abs(hoursUntil) * 60;
-
         if (minutesPast < PROVIDER_NO_SHOW_WINDOW_MINUTES) {
             const lockoutEndsAt = new Date(appointmentTime + PROVIDER_NO_SHOW_WINDOW_MINUTES * 60 * 1000);
             return res.status(400).json({
@@ -718,139 +713,21 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
                 autoRefundAt: lockoutEndsAt.toISOString()
             });
         }
-
-        // > 30 min past and job hasn't fired yet — cancel with no customer penalty.
-        appointment.penaltyType = 'PROVIDER_NO_SHOW';
-        const latePayment = await Payment.findOne({ appointmentId: appointment._id, status: 'COMPLETED' });
-        if (latePayment && latePayment.bookingFee > 0) {
-            pendingRefund = {
-                payment: latePayment,
-                amount: latePayment.bookingFee,
-                reason: 'PROVIDER_NO_SHOW_REFUND',
-                description: `Full refund ${latePayment.bookingFee}br — provider no-show (${Math.round(minutesPast)}min past)`
-            };
-        }
-    } else if (isStaffAssistedFree) {
-        // FREE walk-in — no penalty, no refund needed
-
-    } else {
-        // Determine same-day vs future-day in East Africa Time (UTC+3)
-        const EAT_OFFSET = 3 * 60 * 60 * 1000;
-        const todayEATString = new Date(Date.now() + EAT_OFFSET).toISOString().split('T')[0];
-        const apptDayString = typeof appointment.appointmentDate === 'string'
-            ? appointment.appointmentDate.split('T')[0]
-            : new Date(appointment.appointmentDate).toISOString().split('T')[0];
-        const isAppointmentToday = todayEATString === apptDayString;
-
-        if (isAppointmentToday) {
-            // SAME DAY: booking fee kept as cancellation cost — no refund, no extra debt
-        } else {
-            // FUTURE DAY: full refund — queue for Phase 3
-            const payment = await Payment.findOne({ appointmentId: appointment._id, status: 'COMPLETED' });
-            if (payment && payment.bookingFee > 0) {
-                pendingRefund = {
-                    payment,
-                    amount: payment.bookingFee,
-                    reason: 'EARLY_CANCEL_REFUND',
-                    description: 'Full refund — cancelled before appointment day'
-                };
-            } else {
-                console.error(`[Cancellation] No payment record for appointment ${appointment._id} — flagged for admin review`);
-                await logAudit({
-                    userId: req.user.id, userRole: req.user.role, action: 'APPOINTMENT_CANCEL',
-                    resource: 'Appointment', resourceId: appointment._id,
-                    details: { warning: 'No payment record found for full refund', tier: 'FULL_REFUND' },
-                    status: 'FAILED'
-                });
-            }
-        }
     }
 
-    // Persist cancellation first — if the Chapa refund below fails, the appointment is
-    // already durably cancelled and the refund can be retried separately.
-    appointment.status = 'CANCELLED';
-    appointment.cancelledByRole = 'CUSTOMER';
-    appointment.cancelledAt = new Date();
-    await appointment.save();
-
-    const dateString = typeof appointment.appointmentDate === 'string'
-        ? appointment.appointmentDate.split('T')[0]
-        : (appointment.appointmentDate as Date).toISOString().split('T')[0];
-
-    // Release the slot so it can be booked again
-    await AppointmentSlot.findOneAndUpdate(
-        { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
-        { $inc: { bookedCount: -1 } }
-    );
-
-    await Promise.all([
-        cacheService.resetCapacity(appointment.serviceId.toString(), dateString),
-        cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString)
-    ]);
-
-    const service = await Service.findById(appointment.serviceId).select('providerUserId name');
-    if (service) {
-        await invalidateProviderCaches(String(service.providerUserId));
-    }
-
-    sendQueueUpdate(String(appointment.serviceId));
-
-    if (pendingRefund) {
-        const { payment: refundPaymentDoc, amount: refundAmt, reason: refundReason, description: refundDesc } = pendingRefund;
-        try {
-            const refundResponse = await refundPayment(
-                refundPaymentDoc.chapaReference,
-                refundAmt,
-                refundDesc
-            );
-            refundPaymentDoc.status = 'REFUNDED';
-            refundPaymentDoc.refundedAt = new Date();
-            refundPaymentDoc.refundReference = refundResponse.data?.refund_id || refundResponse.data?.tx_ref;
-            await refundPaymentDoc.save();
-
-            await WalletTransaction.create({
-                userId: req.user.id,
-                appointmentId: appointment._id,
-                type: 'REFUND',
-                reason: refundReason,
-                amount: refundAmt,
-                chapaReference: refundPaymentDoc.chapaReference,
-                description: refundDesc
-            });
-
-            sendToUser(String(req.user.id), 'refund-processed', {
-                appointmentId: appointment._id,
-                amount: refundAmt,
-                message: `Your refund of ${refundAmt}br has been processed.`
-            });
-
-        } catch (error: any) {
-            console.error('[Cancellation] Chapa refund failed:', error.message);
-            await WalletTransaction.create({
-                userId: req.user.id,
-                appointmentId: appointment._id,
-                type: 'REFUND',
-                reason: refundReason,
-                amount: refundAmt,
-                description: `Refund pending — Chapa error: ${error.message}`
-            });
-            sendToUser(String(req.user.id), 'refund-pending', {
-                appointmentId: appointment._id,
-                amount: refundAmt,
-                message: 'Your refund is being processed. It may take 3–5 business days.'
-            });
-        }
-    }
-
+    // Compute cancellation tier from local variables — no DB needed
     let cancellationTier: 'FREE_WALK_IN' | 'NO_REFUND' | 'FULL_REFUND' | 'PROVIDER_NO_SHOW';
     let feeCharged = 0;
     let refundAmount = 0;
+    let needsRefund = false;
 
     if (isStaffAssistedFree) {
         cancellationTier = 'FREE_WALK_IN';
     } else if (hoursUntil < 0) {
         cancellationTier = 'PROVIDER_NO_SHOW';
         refundAmount = appointment.bookingFee || 0;
+        needsRefund = refundAmount > 0;
+        appointment.penaltyType = 'PROVIDER_NO_SHOW';
     } else {
         const EAT_OFFSET = 3 * 60 * 60 * 1000;
         const todayEATString = new Date(Date.now() + EAT_OFFSET).toISOString().split('T')[0];
@@ -863,25 +740,18 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         } else {
             cancellationTier = 'FULL_REFUND';
             refundAmount = appointment.bookingFee || 0;
+            needsRefund = refundAmount > 0;
         }
     }
 
-    await logAuditAction(
-        req,
-        req.user.id,
-        req.user.role,
-        'APPOINTMENT_CANCEL',
-        'Appointment',
-        appointment._id,
-        {
-            cancellationTier,
-            hoursUntil: hoursUntil || 0,
-            feeCharged,
-            refundAmount,
-            isStaffAssistedFree
-        }
-    );
+    // Persist cancellation — if the async refund below fails, the appointment is
+    // already durably cancelled and the refund can be retried separately.
+    appointment.status = 'CANCELLED';
+    appointment.cancelledByRole = 'CUSTOMER';
+    appointment.cancelledAt = new Date();
+    await appointment.save();
 
+    // Respond immediately — all post-cancel side-effects run fire-and-forget
     res.json({
         appointment,
         cancellationTier,
@@ -895,37 +765,121 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
             `Full refund: ${refundAmount}br returned`
     });
 
-    // Fire-and-forget Telegram cancellation notification
+    // Fire-and-forget: slot release, cache, refund, audit, notification
     void (async () => {
         try {
+            const dateString = typeof appointment.appointmentDate === 'string'
+                ? appointment.appointmentDate.split('T')[0]
+                : (appointment.appointmentDate as Date).toISOString().split('T')[0];
+
+            // Release slot + fetch service + invalidate caches in parallel
+            const [service] = await Promise.all([
+                Service.findById(appointment.serviceId).select('providerUserId name').lean(),
+                AppointmentSlot.findOneAndUpdate(
+                    { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
+                    { $inc: { bookedCount: -1 } }
+                ),
+                cacheService.resetCapacity(appointment.serviceId.toString(), dateString),
+                cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString)
+            ]);
+
+            if (service) {
+                await invalidateProviderCaches(String(service.providerUserId));
+            }
+            sendQueueUpdate(String(appointment.serviceId));
+
+            // Process refund if needed
+            if (needsRefund) {
+                const minutesPast = hoursUntil < 0 ? Math.abs(hoursUntil) * 60 : 0;
+                const refundReason = cancellationTier === 'PROVIDER_NO_SHOW' ? 'PROVIDER_NO_SHOW_REFUND' : 'EARLY_CANCEL_REFUND';
+                const refundDesc = cancellationTier === 'PROVIDER_NO_SHOW'
+                    ? `Full refund ${refundAmount}br — provider no-show (${Math.round(minutesPast)}min past)`
+                    : 'Full refund — cancelled before appointment day';
+
+                const paymentDoc = await Payment.findOne({ appointmentId: appointment._id, status: 'COMPLETED' });
+                if (paymentDoc && paymentDoc.bookingFee > 0) {
+                    try {
+                        const refundResponse = await refundPayment(paymentDoc.chapaReference, refundAmount, refundDesc);
+                        paymentDoc.status = 'REFUNDED';
+                        paymentDoc.refundedAt = new Date();
+                        paymentDoc.refundReference = refundResponse.data?.refund_id || refundResponse.data?.tx_ref;
+                        await paymentDoc.save();
+
+                        await WalletTransaction.create({
+                            userId: req.user.id,
+                            appointmentId: appointment._id,
+                            type: 'REFUND',
+                            reason: refundReason,
+                            amount: refundAmount,
+                            chapaReference: paymentDoc.chapaReference,
+                            description: refundDesc
+                        });
+
+                        sendToUser(String(req.user.id), 'refund-processed', {
+                            appointmentId: appointment._id,
+                            amount: refundAmount,
+                            message: `Your refund of ${refundAmount}br has been processed.`
+                        });
+                    } catch (error: any) {
+                        console.error('[Cancellation] Chapa refund failed:', error.message);
+                        await WalletTransaction.create({
+                            userId: req.user.id,
+                            appointmentId: appointment._id,
+                            type: 'REFUND',
+                            reason: refundReason,
+                            amount: refundAmount,
+                            description: `Refund pending — Chapa error: ${error.message}`
+                        });
+                        sendToUser(String(req.user.id), 'refund-pending', {
+                            appointmentId: appointment._id,
+                            amount: refundAmount,
+                            message: 'Your refund is being processed. It may take 3–5 business days.'
+                        });
+                    }
+                } else {
+                    console.error(`[Cancellation] No payment record for appointment ${appointment._id} — flagged for admin review`);
+                    await logAudit({
+                        userId: req.user.id, userRole: req.user.role, action: 'APPOINTMENT_CANCEL',
+                        resource: 'Appointment', resourceId: appointment._id,
+                        details: { warning: 'No payment record found for full refund', tier: cancellationTier },
+                        status: 'FAILED'
+                    });
+                }
+            }
+
+            // Audit log
+            await logAuditAction(
+                req, req.user.id, req.user.role, 'APPOINTMENT_CANCEL', 'Appointment', appointment._id,
+                { cancellationTier, hoursUntil: hoursUntil || 0, feeCharged, refundAmount, isStaffAssistedFree }
+            );
+
+            // Telegram notification
             const tgUser = await User.findById(req.user.id).select('telegramChatId preferredLanguage').lean() as any;
-            if (!tgUser?.telegramChatId) return;
-
-            const lang: 'am' | 'en' = tgUser.preferredLanguage || 'am';
-            const svcName = (service as any)?.name || '';
-
-            const msgs: Record<typeof cancellationTier, { am: string; en: string }> = {
-                FREE_WALK_IN: {
-                    am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💬 ምንም ክፍያ አልተቀጣም።`,
-                    en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💬 No fee charged.`,
-                },
-                NO_REFUND: {
-                    am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💳 ${feeCharged}ብር — ዛሬ ስለሰረዙ ተመላሽ አይደረግም።`,
-                    en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💳 ${feeCharged} ETB — non-refundable (same-day cancellation).`,
-                },
-                FULL_REFUND: {
-                    am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
-                    en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
-                },
-                PROVIDER_NO_SHOW: {
-                    am: `❌ <b>ቀጠሮ ተሰርዟል — አቅራቢው አልቀረበም</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
-                    en: `❌ <b>Booking Cancelled — Provider No-Show</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
-                },
-            };
-
-            await sendTelegramMessage(tgUser.telegramChatId, msgs[cancellationTier][lang], 'HTML');
-        } catch (tgErr: any) {
-            console.error('[Cancellation TG] Notification error:', tgErr.message);
+            if (tgUser?.telegramChatId) {
+                const lang: 'am' | 'en' = tgUser.preferredLanguage || 'am';
+                const svcName = (service as any)?.name || '';
+                const msgs: Record<typeof cancellationTier, { am: string; en: string }> = {
+                    FREE_WALK_IN: {
+                        am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💬 ምንም ክፍያ አልተቀጣም።`,
+                        en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💬 No fee charged.`,
+                    },
+                    NO_REFUND: {
+                        am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💳 ${feeCharged}ብር — ዛሬ ስለሰረዙ ተመላሽ አይደረግም።`,
+                        en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💳 ${feeCharged} ETB — non-refundable (same-day cancellation).`,
+                    },
+                    FULL_REFUND: {
+                        am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
+                        en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
+                    },
+                    PROVIDER_NO_SHOW: {
+                        am: `❌ <b>ቀጠሮ ተሰርዟል — አቅራቢው አልቀረበም</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
+                        en: `❌ <b>Booking Cancelled — Provider No-Show</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
+                    },
+                };
+                await sendTelegramMessage(tgUser.telegramChatId, msgs[cancellationTier][lang], 'HTML');
+            }
+        } catch (err: any) {
+            console.error('[cancelAppointment] Post-cancel error:', err.message);
         }
     })();
 };
@@ -1221,5 +1175,3 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         });
     }
 };
-
-
