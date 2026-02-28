@@ -387,7 +387,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
     try {
         const {
             name, category, subCity, woreda, deskCount, slotInterval,
-            address, availableDays, startTime, endTime, breakPeriods
+            maxWalkInsPerDay, address, availableDays, startTime, endTime, breakPeriods
         } = req.body;
 
         const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda').lean();
@@ -447,7 +447,8 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             availableDays: finalDays,
             startTime: finalStartTime,
             endTime: finalEndTime,
-            breakPeriods: Array.isArray(breakPeriods) ? breakPeriods : []
+            breakPeriods: Array.isArray(breakPeriods) ? breakPeriods : [],
+            ...(maxWalkInsPerDay != null && maxWalkInsPerDay !== '' && { maxWalkInsPerDay: Number(maxWalkInsPerDay) })
         });
 
         sendServiceCreatedNotification([service]);
@@ -476,7 +477,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         const {
             name, subCity, woreda, deskCount, slotInterval,
-            address, availableDays, startTime, endTime, breakPeriods
+            maxWalkInsPerDay, address, availableDays, startTime, endTime, breakPeriods
         } = req.body;
 
         if (name) service.name = name;
@@ -533,6 +534,16 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
         // Update break periods
         if (Array.isArray(breakPeriods)) {
             service.breakPeriods = breakPeriods;
+        }
+
+        // Update walk-in daily cap (empty string or null = remove cap)
+        if (maxWalkInsPerDay !== undefined) {
+            if (maxWalkInsPerDay === '' || maxWalkInsPerDay === null) {
+                service.maxWalkInsPerDay = undefined;
+            } else {
+                const cap = Number(maxWalkInsPerDay);
+                if (Number.isFinite(cap) && cap >= 0) service.maxWalkInsPerDay = cap;
+            }
         }
 
         await service.save();
