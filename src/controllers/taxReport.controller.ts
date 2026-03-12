@@ -115,7 +115,10 @@ export const generateTaxSummary = async (req: Request, res: Response) => {
         for (let month = 1; month <= 12; month++) {
             const bookingData = bookingAgg.find(d => d._id.month === month);
             monthlyData.push({
-                month: new Date(yearNum, month - 1).toLocaleString('default', { month: 'long' }),
+                month: new Date(yearNum, month - 1).toLocaleString('en-US', {
+                    month: 'long',
+                    timeZone: 'Africa/Addis_Ababa'
+                }),
                 monthNum: month,
                 bookingCount: bookingData?.count || 0,
                 totalRevenue: bookingData?.totalRevenue || 0
