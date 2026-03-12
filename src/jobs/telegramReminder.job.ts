@@ -60,5 +60,5 @@ export const startTelegramReminderJob = () => {
         timezone: 'Africa/Addis_Ababa'
     });
 
-    console.log('✓ Telegram daily reminder job started (runs at 08:00 Ethiopian Time)');
+    console.log('✓ Telegram daily reminder job started (runs at 08:00 / 2:00 AM Ethiopian day time)');
 };

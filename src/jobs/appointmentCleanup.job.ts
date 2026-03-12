@@ -4,7 +4,7 @@ import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 
 /**
  * Appointment Cleanup Job
- * Runs daily at 02:00 Ethiopian Time to clean up old appointments
+ * Runs daily at 02:00 (8:00 PM Ethiopian night time) to clean up old appointments
  *
  * Features:
  * - Deletes CANCELLED appointments older than 30 days
@@ -83,5 +83,5 @@ export const startAppointmentCleanupJob = () => {
         timezone: 'Africa/Addis_Ababa'
     });
 
-    console.log('[Appointment Cleanup Job] Scheduled to run daily at 02:00 Ethiopian Time');
+    console.log('[Appointment Cleanup Job] Scheduled to run daily at 02:00 (8:00 PM Ethiopian night time)');
 };

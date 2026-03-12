@@ -78,10 +78,10 @@ validateAndLogEnv();
             console.log('[Cron Job] Smart SMS job started (runs every 10 minutes)');
 
             startAppointmentCleanupJob();
-            console.log('[Cron Job] Appointment cleanup job started (runs daily at 02:00 Ethiopian Time)');
+            console.log('[Cron Job] Appointment cleanup job started (runs daily at 02:00 / 8:00 PM Ethiopian night)');
 
             startTelegramReminderJob();
-            console.log('[Cron Job] Telegram reminder job started (runs daily at 08:00 Ethiopian Time)');
+            console.log('[Cron Job] Telegram reminder job started (runs daily at 08:00 / 2:00 AM Ethiopian day)');
         });
 
         // Graceful shutdown
