@@ -127,7 +127,14 @@ async function setPassword() {
         console.error('Usage: set-password --phone <phone> --password <newpass>');
         process.exit(1);
     }
-    if (password.length < 6) { console.error('❌ Password must be at least 6 characters'); process.exit(1); }
+    if (password.length < 6) { 
+        console.error('❌ Password must be at least 6 characters'); 
+        process.exit(1); 
+    }
+    if (!/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+        console.error('❌ Password must contain at least one letter and one number');
+        process.exit(1);
+    }
 
     const normalized = normalizePhone(phone);
     const user = await User.findOne({ phone: normalized, role: 'ADMIN', deletedAt: null });

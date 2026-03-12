@@ -240,6 +240,14 @@ export const registerProvider = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Subcity and woreda are required' });
         }
 
+        // Validate password for provider (business user): minimum 6 characters with at least one letter and one number
+        if (!password || password.length < 6) {
+            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        }
+        if (!/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+            return res.status(400).json({ message: 'Password must contain at least one letter and one number' });
+        }
+
         // Create provider
         const hashed = await bcrypt.hash(password, 10);
         const provider = await User.create({

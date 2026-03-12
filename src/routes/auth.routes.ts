@@ -11,9 +11,10 @@ import {
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { createLoginLimiter } from '../middleware/rateLimit.js';
-import { validate, userValidators, validators } from '../middleware/validation.js';
+import { validate, userValidators, validators, businessUserValidators } from '../middleware/validation.js';
 import { validateZod } from '../middleware/zodValidation.js';
 import { userRegistrationSchema, userLoginSchema } from 'queue-validation-shared';
+// TODO: Import businessUserRegistrationSchema from queue-validation-shared when available
 import { body } from 'express-validator';
 
 const router = Router();
@@ -61,7 +62,7 @@ router.post('/upgrade-to-online',
     validate([
         validators.ethiopianPhone,
         body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
-        body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters')
+        body('password').isLength({ min: 4 }).withMessage('Password must be at least 4 characters')
     ]),
     upgradeToOnline
 );
@@ -69,13 +70,8 @@ router.post('/upgrade-to-online',
 router.post('/register/staff',
     auth,
     role('ADMIN'),
-    validate([
-        validators.string('firstName', 2, 50),
-        validators.string('fatherName', 2, 50),
-        validators.ethiopianPhone,
-        body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters'),
-        body('role').isIn(['STAFF', 'ADMIN']).withMessage('Role must be STAFF or ADMIN'),
-    ]),
+    validate(businessUserValidators.register),
+    body('role').isIn(['STAFF', 'ADMIN']).withMessage('Role must be STAFF or ADMIN'),
     registerStaff
 );
 

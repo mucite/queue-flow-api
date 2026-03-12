@@ -214,21 +214,12 @@ export const telegramLink = async (req: Request, res: Response) => {
                 });
             }
 
-            // Validate password: 8-72 chars, at least one uppercase, one lowercase, one digit
+            // Validate password: minimum 4 chars
             if (!password || typeof password !== 'string') {
                 return res.status(400).json({ message: 'Password is required.' });
             }
-            if (password.length < 8) {
-                return res.status(400).json({ message: 'Password must be at least 8 characters.' });
-            }
-            if (!/[A-Z]/.test(password)) {
-                return res.status(400).json({ message: 'Password must contain at least one uppercase letter.' });
-            }
-            if (!/[a-z]/.test(password)) {
-                return res.status(400).json({ message: 'Password must contain at least one lowercase letter.' });
-            }
-            if (!/\d/.test(password)) {
-                return res.status(400).json({ message: 'Password must contain at least one number.' });
+            if (password.length < 4) {
+                return res.status(400).json({ message: 'Password must be at least 4 characters.' });
             }
 
             const hashedPassword = await bcrypt.hash(password, 10);

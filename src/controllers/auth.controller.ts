@@ -108,8 +108,8 @@ export const register = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Phone already registered' });
         }
 
-        if (!password || password.length < 6) {
-            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        if (!password || password.length < 4) {
+            return res.status(400).json({ message: 'Password must be at least 4 characters' });
         }
 
         const hashed = await bcrypt.hash(password, 10);
@@ -299,6 +299,14 @@ export const registerStaff = async (req: Request, res: Response) => {
 
         if (!/^(09|07)\d{8}$/.test(String(normalizedPhone))) {
             return res.status(400).json({ message: 'Phone number must be 10 digits and start with 09 or 07' });
+        }
+
+        // Validate password for business user: minimum 6 characters with at least one letter and one number
+        if (!password || password.length < 6) {
+            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        }
+        if (!/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+            return res.status(400).json({ message: 'Password must contain at least one letter and one number' });
         }
 
         const existingUser = await User.findOne({ phone: normalizedPhone });
@@ -724,9 +732,9 @@ export const upgradeToOnline = async (req: Request, res: Response) => {
         }
 
         // Validate password strength
-        if (password.length < 6) {
+        if (password.length < 4) {
             return res.status(400).json({
-                message: 'Password must be at least 6 characters long'
+                message: 'Password must be at least 4 characters long'
             });
         }
 

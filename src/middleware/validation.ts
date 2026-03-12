@@ -175,10 +175,30 @@ export const userValidators = {
         validators.string('fatherName', 2, 50),
         validators.ethiopianPhone,
         body('password')
-            .isLength({ min: 8 })
-            .withMessage('Password must be at least 8 characters')
-            .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
-            .withMessage('Password must contain uppercase, lowercase, and number'),
+            .isLength({ min: 4 })
+            .withMessage('Password must be at least 4 characters'),
+    ],
+
+    login: [
+        validators.ethiopianPhone,
+        body('password').notEmpty().withMessage('Password is required'),
+    ],
+};
+
+/**
+ * Business user-specific validations (staff, admin, provider)
+ * Stricter password requirements: minimum 6 characters with at least one letter and one number
+ */
+export const businessUserValidators = {
+    register: [
+        validators.string('firstName', 2, 50),
+        validators.string('fatherName', 2, 50),
+        validators.ethiopianPhone,
+        body('password')
+            .isLength({ min: 6 })
+            .withMessage('Password must be at least 6 characters')
+            .matches(/^(?=.*[a-zA-Z])(?=.*\d)/)
+            .withMessage('Password must contain at least one letter and one number'),
     ],
 
     login: [
