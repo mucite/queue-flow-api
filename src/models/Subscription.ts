@@ -23,7 +23,7 @@ export interface ISubscription extends Document {
 
 const SubscriptionSchema = new Schema<ISubscription>({
     providerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
-    tier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'], required: true },
+    tier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE'], required: true },
     status: {
         type: String,
         enum: ['ACTIVE', 'PAST_DUE', 'CANCELLED', 'EXPIRED'],
@@ -36,7 +36,7 @@ const SubscriptionSchema = new Schema<ISubscription>({
     refundedAt: { type: Date },
     autoRenew: { type: Boolean, default: true },
     cancelAtPeriodEnd: { type: Boolean, default: false },
-    scheduledTierChange: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'] },
+    scheduledTierChange: { type: String, enum: ['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE'] },
     lastPaymentId: { type: Schema.Types.ObjectId, ref: 'SubscriptionPayment' },
     grantedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     notes: { type: String },

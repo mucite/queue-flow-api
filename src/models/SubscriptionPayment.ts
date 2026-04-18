@@ -25,7 +25,7 @@ export interface ISubscriptionPayment extends Document {
 const SubscriptionPaymentSchema = new Schema<ISubscriptionPayment>({
     providerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
-    tier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'], required: true },
+    tier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE'], required: true },
     months: { type: Number, required: true, min: 1 },
     amount: { type: Number, required: true, min: 0 },
     chapaReference: { type: String, required: true, unique: true },

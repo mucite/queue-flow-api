@@ -1,4 +1,4 @@
-export type TierKey = 'STARTER' | 'GROWTH' | 'PRO';
+export type TierKey = 'STARTER' | 'GROWTH' | 'PRO' | 'ENTERPRISE';
 
 export interface TierLimits {
     maxStaff: number;
@@ -63,8 +63,23 @@ export const TIERS: Record<TierKey, Tier> = {
         analyticsLevel: 'advanced',
         supportLevel: 'dedicated_am',
     },
+    ENTERPRISE: {
+        key: 'ENTERPRISE',
+        label: 'Enterprise',
+        priceEtb: 0,
+        target: 'Multi-branch banks, hospitals, chains',
+        maxStaff: UNLIMITED,
+        maxServices: UNLIMITED,
+        maxBranches: UNLIMITED,
+        monthlyAppointments: UNLIMITED,
+        telegramMiniApp: true,
+        priorityReminders: true,
+        analyticsLevel: 'advanced',
+        supportLevel: 'dedicated_am',
+    },
 };
 
 export const isUnlimited = (n: number) => n === UNLIMITED;
 export const getTier = (key: TierKey): Tier => TIERS[key];
 export const listTiers = (): Tier[] => [TIERS.STARTER, TIERS.GROWTH, TIERS.PRO];
+export const listAllTiers = (): Tier[] => [TIERS.STARTER, TIERS.GROWTH, TIERS.PRO, TIERS.ENTERPRISE];

@@ -60,7 +60,7 @@ router.post('/admin/manual-payment',
     role('ADMIN'),
     validate([
         body('providerId').isMongoId(),
-        body('tier').isIn(['STARTER', 'GROWTH', 'PRO']),
+        body('tier').isIn(['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE']),
         body('months').optional().isInt({ min: 1, max: 12 }),
         body('amount').optional().isFloat({ min: 0 }),
         body('notes').optional().isString(),
