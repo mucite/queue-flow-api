@@ -51,6 +51,12 @@ export const recordNoShow = async (appointmentId: ObjectIdLike, source: 'AUTO_TI
     }
 
     const policy = await getOrCreatePolicy(providerId);
+
+    if (!policy.enabled) {
+        await User.findByIdAndUpdate(customerId, { $inc: { missedAppointments: 1 } });
+        return { recorded: true, count: 0, warned: false, blocked: false };
+    }
+
     const count = await countActiveNoShowsInWindow(providerId, customerId, policy.rollingWindowDays);
 
     let warned = false;
