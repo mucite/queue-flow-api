@@ -531,7 +531,7 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
         }
 
         const appointments = await Appointment.find({
-            serviceId,
+            serviceId: String(serviceId),
             status: { $in: UNCOMPLETED_STATUSES },
         }).select('appointmentDate').lean();
 
