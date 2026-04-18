@@ -33,6 +33,7 @@ export const activateOrExtend = async (
     const now = new Date();
     const baseStart = existing && existing.currentPeriodEnd > now ? existing.currentPeriodEnd : now;
     const newEnd = new Date(baseStart.getTime() + months * 30 * 24 * 60 * 60 * 1000);
+    const isFirstRealPayment = !!opts?.paymentId && (!existing || !existing.firstPaidAt);
 
     const update: Partial<ISubscription> = {
         tier,
@@ -43,6 +44,7 @@ export const activateOrExtend = async (
         lastPaymentId: opts?.paymentId as any,
         grantedBy: opts?.grantedBy as any,
         notes: opts?.notes,
+        ...(isFirstRealPayment && { firstPaidAt: now }),
     };
 
     if (!existing) {
@@ -52,6 +54,14 @@ export const activateOrExtend = async (
     Object.assign(existing, update);
     await existing.save();
     return existing;
+};
+
+export const REFUND_WINDOW_DAYS = 14;
+
+export const getRefundEligibility = (sub: ISubscription | null | undefined): { eligible: boolean; eligibleUntil?: Date } => {
+    if (!sub || !sub.firstPaidAt || sub.refundedAt) return { eligible: false };
+    const eligibleUntil = new Date(sub.firstPaidAt.getTime() + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    return { eligible: eligibleUntil.getTime() > Date.now(), eligibleUntil };
 };
 
 export const grantTrial = async (

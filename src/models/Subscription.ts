@@ -10,6 +10,8 @@ export interface ISubscription extends Document {
     currentPeriodStart: Date;
     currentPeriodEnd: Date;
     trialEndsAt?: Date;
+    firstPaidAt?: Date;
+    refundedAt?: Date;
     autoRenew: boolean;
     cancelAtPeriodEnd: boolean;
     scheduledTierChange?: TierKey;
@@ -32,6 +34,8 @@ const SubscriptionSchema = new Schema<ISubscription>({
     currentPeriodStart: { type: Date, required: true },
     currentPeriodEnd: { type: Date, required: true },
     trialEndsAt: { type: Date },
+    firstPaidAt: { type: Date },
+    refundedAt: { type: Date },
     autoRenew: { type: Boolean, default: true },
     cancelAtPeriodEnd: { type: Boolean, default: false },
     scheduledTierChange: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'] },

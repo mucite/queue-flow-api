@@ -7,6 +7,7 @@ import {
     chapaWebhook,
     checkSubscriptionPaymentStatus,
     cancelMySubscriptionAtPeriodEnd,
+    requestRefund,
     scheduleMyTierChange,
     adminListSubscriptions,
     adminGrantTrial,
@@ -43,6 +44,8 @@ router.get('/payment/:paymentId',
 );
 
 router.post('/cancel-at-period-end', auth, role('PROVIDER'), cancelMySubscriptionAtPeriodEnd);
+
+router.post('/request-refund', auth, role('PROVIDER'), requestRefund);
 
 router.post('/schedule-tier-change',
     auth,

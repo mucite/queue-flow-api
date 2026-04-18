@@ -14,6 +14,8 @@ import {
     cancelAtPeriodEnd as svcCancelAtPeriodEnd,
     scheduleTierChange,
     isSubscriptionActive,
+    getRefundEligibility,
+    REFUND_WINDOW_DAYS,
 } from '../services/subscription.service.js';
 import { TIERS, TierKey, listTiers } from '../config/tiers.js';
 import { FRONTEND_URL } from '../config/env.js';
@@ -34,11 +36,17 @@ export const getMySubscription = async (req: AuthRequest, res: Response) => {
             getUsageSnapshot(req.user.id),
         ]);
         const tier = sub ? TIERS[sub.tier] : TIERS.STARTER;
+        const refund = getRefundEligibility(sub);
         res.json({
             subscription: sub,
             active: isSubscriptionActive(sub),
             tier,
             usage,
+            refund: {
+                windowDays: REFUND_WINDOW_DAYS,
+                eligible: refund.eligible,
+                eligibleUntil: refund.eligibleUntil,
+            },
         });
     } catch (err: any) {
         res.status(500).json({ message: err.message });
@@ -219,6 +227,66 @@ async function finalizeSubscriptionPayment(payment: any) {
         status: 'SUCCESS',
     });
 }
+
+export const requestRefund = async (req: AuthRequest, res: Response) => {
+    try {
+        const sub = await getActiveSubscription(req.user.id);
+        if (!sub) return res.status(404).json({ message: 'No subscription found' });
+
+        const refund = getRefundEligibility(sub);
+        if (!refund.eligible) {
+            return res.status(400).json({
+                message: `Refund window has closed. Refunds are available within ${REFUND_WINDOW_DAYS} days of first payment.`,
+            });
+        }
+
+        const payment = await SubscriptionPayment.findOne({
+            providerId: req.user.id,
+            status: 'COMPLETED',
+        }).sort({ paidAt: -1 });
+        if (!payment) return res.status(404).json({ message: 'No completed payment to refund' });
+
+        const refundedAt = new Date();
+        payment.status = 'REFUNDED';
+        payment.refundedAt = refundedAt;
+        await payment.save();
+
+        sub.status = 'CANCELLED';
+        sub.cancelAtPeriodEnd = false;
+        sub.autoRenew = false;
+        sub.refundedAt = refundedAt;
+        await sub.save();
+
+        void logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'SUBSCRIPTION_REFUND_REQUESTED',
+            resource: 'Subscription',
+            resourceId: sub._id,
+            details: {
+                tier: sub.tier,
+                amount: payment.amount,
+                paymentId: payment._id,
+                chapaReference: payment.chapaReference,
+            },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent'],
+        });
+
+        res.json({
+            message: 'Refund requested. We will process it within 1-2 business days.',
+            subscription: sub,
+            payment: {
+                id: payment._id,
+                amount: payment.amount,
+                chapaReference: payment.chapaReference,
+            },
+        });
+    } catch (err: any) {
+        console.error('[Subscription] refund error:', err);
+        res.status(500).json({ message: err.message || 'Failed to request refund' });
+    }
+};
 
 export const cancelMySubscriptionAtPeriodEnd = async (req: AuthRequest, res: Response) => {
     try {
