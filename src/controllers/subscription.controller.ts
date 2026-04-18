@@ -273,7 +273,6 @@ export const requestRefund = async (req: AuthRequest, res: Response) => {
 
         sub.status = 'CANCELLED';
         sub.cancelAtPeriodEnd = false;
-        sub.autoRenew = false;
         sub.refundedAt = refundedAt;
         await sub.save();
 
