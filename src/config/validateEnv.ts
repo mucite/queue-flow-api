@@ -89,7 +89,6 @@ export function validateEnv(): ValidationResult {
         { key: 'PORT', min: 1, max: 65535 },
         { key: 'MONGO_POOL_SIZE', min: 10, max: 1000 },
         { key: 'MONGO_MIN_POOL_SIZE', min: 1, max: 100 },
-        { key: 'DEFAULT_BOOKING_FEE', min: 0, max: 10000 },
     ];
 
     for (const { key, min, max } of numericVars) {

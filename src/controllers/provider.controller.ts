@@ -31,12 +31,10 @@ const VALID_CATEGORIES = [
     'OTHER'
 ] as const;
 
-const PAYOUT_METHODS = ['BANK', 'MOBILE'] as const;
-
 const ETHIOPIAN_PHONE_REGEX = /^(09|07)\d{8}$/;
 
 // Field selections
-const PROVIDER_PROFILE_FIELDS = 'firstName fatherName grandfatherName phone email businessName licenseNumber address buildingName providerSubCity providerWoreda payoutMethod payoutAccountName payoutAccountNumber payoutBankName payoutMobileName payoutMobilePhone payoutMobileProvider';
+const PROVIDER_PROFILE_FIELDS = 'firstName fatherName grandfatherName phone email businessName licenseNumber address buildingName providerSubCity providerWoreda';
 const STAFF_SELECT_FIELDS = 'firstName fatherName grandfatherName phone assignedServiceId assignedServiceIds assignedDeskNumber staffRoleTitle';
 
 // ============================================================================
@@ -84,35 +82,6 @@ const validateCategory = (category: string): { valid: boolean; message?: string 
     return { valid: true };
 };
 
-const validatePayoutMethod = (
-    method: string,
-    accountName?: string,
-    accountNumber?: string,
-    mobileName?: string,
-    mobilePhone?: string
-): { valid: boolean; message?: string } => {
-    if (!PAYOUT_METHODS.includes(method as any)) {
-        return { valid: false, message: 'Invalid payout method' };
-    }
-
-    if (method === 'BANK') {
-        if (!accountName || !accountNumber) {
-            return { valid: false, message: 'Bank account name and number are required' };
-        }
-    }
-
-    if (method === 'MOBILE') {
-        if (!mobileName || !mobilePhone) {
-            return { valid: false, message: 'Mobile payment name and phone are required' };
-        }
-        const phoneValidation = validateEthiopianPhone(mobilePhone);
-        if (!phoneValidation.valid) {
-            return { valid: false, message: 'Mobile payment phone must be 10 digits and start with 09 or 07' };
-        }
-    }
-
-    return { valid: true };
-};
 
 // Use validateServiceHoursHelper from controllerHelpers
 const validateServiceHours = validateServiceHoursHelper;
@@ -181,8 +150,6 @@ export const registerProvider = async (req: Request, res: Response) => {
             firstName, fatherName, grandfatherName, phone, email, password,
             businessName, licenseNumber, category, address, buildingName,
             subCity, woreda, serviceList, deskCount, slotInterval,
-            payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName,
-            payoutMobileName, payoutMobilePhone, payoutMobileProvider
         } = req.body;
 
         const normalizedPhone = normalizeEthiopianPhone(phone);
@@ -192,14 +159,6 @@ export const registerProvider = async (req: Request, res: Response) => {
 
         const phoneValidation = validateEthiopianPhone(normalizedPhone);
         if (!phoneValidation.valid) return res.status(400).json({ message: phoneValidation.message });
-
-        if (payoutMethod) {
-            const payoutValidation = validatePayoutMethod(
-                payoutMethod, payoutAccountName, payoutAccountNumber,
-                payoutMobileName, payoutMobilePhone
-            );
-            if (!payoutValidation.valid) return res.status(400).json({ message: payoutValidation.message });
-        }
 
         if (category) {
             const categoryValidation = validateCategory(category);
@@ -256,8 +215,6 @@ export const registerProvider = async (req: Request, res: Response) => {
             role: 'PROVIDER', businessName, licenseNumber,
             address, buildingName,
             providerSubCity: subCity, providerWoreda: woreda,
-            payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName,
-            payoutMobileName, payoutMobilePhone, payoutMobileProvider,
             isActive: false
         });
 
@@ -345,24 +302,10 @@ export const getMyProfile = async (req: AuthRequest, res: Response) => {
 
 export const updateMyProfile = async (req: AuthRequest, res: Response) => {
     try {
-        const {
-            email, address, buildingName, subCity, woreda,
-            payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName,
-            payoutMobileName, payoutMobilePhone, payoutMobileProvider
-        } = req.body;
+        const { email, address, buildingName, subCity, woreda } = req.body;
 
         if (!subCity || !woreda) {
             return res.status(400).json({ message: 'Subcity and woreda are required' });
-        }
-
-        if (payoutMethod) {
-            const payoutValidation = validatePayoutMethod(
-                payoutMethod, payoutAccountName, payoutAccountNumber,
-                payoutMobileName, payoutMobilePhone
-            );
-            if (!payoutValidation.valid) {
-                return res.status(400).json({ message: payoutValidation.message });
-            }
         }
 
         const provider = await User.findByIdAndUpdate(
@@ -370,8 +313,6 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
             {
                 email, address, buildingName,
                 providerSubCity: subCity, providerWoreda: woreda,
-                payoutMethod, payoutAccountName, payoutAccountNumber, payoutBankName,
-                payoutMobileName, payoutMobilePhone, payoutMobileProvider
             },
             { returnDocument: 'after' }
         ).select(PROVIDER_PROFILE_FIELDS);

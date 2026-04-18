@@ -1,28 +1,23 @@
-import {Request, Response} from 'express';
+import { Request, Response } from 'express';
 import Appointment from '../models/Appointment.js';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
-import WalletTransaction from '../models/WalletTransaction.js';
-import Payment from '../models/Payment.js';
 import AppointmentSlot from '../models/AppointmentSlot.js';
 import mongoose from 'mongoose';
-import {
-    DEFAULT_PAGE_LIMIT,
-    NO_SHOW_FEE,
-    PROVIDER_NO_SHOW_WINDOW_MINUTES
-} from '../config/env.js';
-import {sendToUser} from '../utils/eventBus.js';
-import {sendQueueUpdate} from '../utils/publicQueueBus.js';
-import {logAudit, getClientIp} from '../utils/audit.js';
-import {refundPayment} from '../services/chapa.service.js';
-import {getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId} from '../utils/controllerHelpers.js';
-import {queueService} from '../services/queue.service.js';
-import {FinancialService} from '../services/financial.service.js';
-import {invalidateProviderCaches} from '../utils/providerQueries.js';
-import {cacheService} from '../services/cache.service.js';
-import {normalizeEthiopianPhone} from '../utils/phoneUtils.js';
-import {formatEthiopianDateForSMS, formatEthiopianTimeForSMS} from '../utils/ethiopianDate.js';
-import {sendTelegramMessage} from '../services/telegram.service.js';
+import { DEFAULT_PAGE_LIMIT } from '../config/env.js';
+import { sendToUser } from '../utils/eventBus.js';
+import { sendQueueUpdate } from '../utils/publicQueueBus.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
+import { getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId } from '../utils/controllerHelpers.js';
+import { queueService } from '../services/queue.service.js';
+import { isCustomerBlockedForProvider } from '../services/noShow.service.js';
+import { canCreateAppointment } from '../services/subscription.service.js';
+import { invalidateProviderCaches } from '../utils/providerQueries.js';
+import { cacheService } from '../services/cache.service.js';
+import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
+import { formatEthiopianDateForSMS, formatEthiopianTimeForSMS } from '../utils/ethiopianDate.js';
+import { sendTelegramMessage } from '../services/telegram.service.js';
+import { sendBookingConfirmation } from '../services/sms.service.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -30,24 +25,14 @@ const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'];
 
 const loadProviderScope = async (userId: string) => {
     const user = await User.findById(userId).select('assignedServiceId assignedServiceIds').lean();
-    if (!user) {
-        return null;
-    }
+    if (!user) return null;
     const serviceIds = Array.isArray(user.assignedServiceIds) && user.assignedServiceIds.length > 0
         ? user.assignedServiceIds
         : (user.assignedServiceId ? [user.assignedServiceId] : []);
-    if (serviceIds.length === 0) {
-        return null;
-    }
-    return {
-        serviceIds
-    };
+    if (serviceIds.length === 0) return null;
+    return { serviceIds };
 };
 
-/**
- * Load provider scope and apply it to a query object
- * Returns error response if scope is not found
- */
 const applyProviderScopeToQuery = async (
     userId: string,
     query: any
@@ -56,80 +41,209 @@ const applyProviderScopeToQuery = async (
     if (!scope) {
         return {
             success: false,
-            errorResponse: {
-                status: 403,
-                json: { message: 'Provider assignment required' }
-            }
+            errorResponse: { status: 403, json: { message: 'Provider assignment required' } },
         };
     }
-
-    // Filter by assigned services only - services already have location info
     query.serviceId = { $in: scope.serviceIds };
-
     return { success: true };
 };
 
-/**
- * Validate appointment ID and staff access in one step
- * Used by staff-only endpoints that require both checks
- */
 const validateStaffAppointmentAccess = async (
     paramId: any,
     staffUserId: string
 ): Promise<{ valid: boolean; appointmentId?: string; errorResponse?: { status: number; json: any } }> => {
     const idValidation = validateAppointmentId(paramId);
-    if (!idValidation.valid) {
-        return idValidation;
-    }
+    if (!idValidation.valid) return idValidation;
 
     const appointmentId = idValidation.appointmentId!;
     const hasAccess = await queueService.validateStaffAccess(staffUserId, appointmentId);
     if (!hasAccess) {
         return {
             valid: false,
-            errorResponse: {
-                status: 403,
-                json: { message: 'You do not have access to this appointment' }
-            }
+            errorResponse: { status: 403, json: { message: 'You do not have access to this appointment' } },
         };
     }
-
     return { valid: true, appointmentId };
 };
 
-/**
- * Validate appointment ID and fetch appointment from database
- * Returns the appointment if valid, or an error response
- */
 const validateAndFetchAppointment = async (
     paramId: any
 ): Promise<{ valid: boolean; appointment?: any; errorResponse?: { status: number; json: any } }> => {
     const idValidation = validateAppointmentId(paramId);
-    if (!idValidation.valid) {
-        return idValidation;
-    }
+    if (!idValidation.valid) return idValidation;
 
     const appointmentId = idValidation.appointmentId!;
     const appointment = await Appointment.findById(appointmentId);
     if (!appointment) {
         return {
             valid: false,
-            errorResponse: {
-                status: 404,
-                json: { message: 'Appointment not found' }
-            }
+            errorResponse: { status: 404, json: { message: 'Appointment not found' } },
         };
     }
-
     return { valid: true, appointment };
 };
 
-export const createAppointment = async (_req: AuthRequest, res: Response) => {
-    return res.status(410).json({
-        error: 'ENDPOINT_DEPRECATED',
-        message: 'This endpoint is deprecated. Please use POST /payments/initialize-payment to book appointments.',
-        newEndpoint: '/api/payments/initialize-payment'
-    });
+/**
+ * Direct booking — no customer payment. Tier limits apply to the business.
+ */
+export const createAppointment = async (req: AuthRequest, res: Response) => {
+    try {
+        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes } = req.body;
+
+        const [service, existing] = await Promise.all([
+            Service.findById(serviceId).lean(),
+            Appointment.findOne({
+                userId: req.user.id,
+                serviceId,
+                status: { $in: UNCOMPLETED_STATUSES },
+            }).lean(),
+        ]);
+
+        if (!service) return res.status(404).json({ message: 'Service not found' });
+        if ((service as any).deletedAt) return res.status(400).json({ message: 'Service is no longer available' });
+        if ((service as any).status !== 'ACTIVE') return res.status(400).json({ message: 'Service is not active' });
+        if (existing) {
+            return res.status(400).json({
+                message: 'You already have an active appointment for this service. Please wait for it to complete or cancel it before booking again.',
+            });
+        }
+
+        const providerUserId = (service as any).providerUserId;
+        if (providerUserId) {
+            const blocked = await isCustomerBlockedForProvider(String(providerUserId), req.user.id);
+            if (blocked) {
+                return res.status(403).json({
+                    error: 'CUSTOMER_BLOCKED',
+                    message: 'You are temporarily blocked from booking with this business due to no-shows. Please contact the business to resolve.',
+                });
+            }
+
+            const tierCheck = await canCreateAppointment(String(providerUserId));
+            if (!tierCheck.allowed) {
+                return res.status(403).json({
+                    error: 'TIER_LIMIT_REACHED',
+                    message: 'This business has reached its monthly appointment limit. Please try again next month.',
+                    current: tierCheck.current,
+                    limit: tierCheck.limit,
+                });
+            }
+        }
+
+        const datePart = String(appointmentDate).split('T')[0];
+        const dayStart = `${datePart}T00:00:00.000Z`;
+        const dayEnd = `${datePart}T23:59:59.999Z`;
+        const capacity = (service as any).deskCount || 1;
+        const requestedSlotInterval = slotInterval || (service as any).slotInterval || 30;
+        const startTime = (service as any).startTime || '08:00';
+        const endTime = (service as any).endTime || '17:00';
+        const startMinutes = parseInt(startTime.split(':')[0]) * 60 + parseInt(startTime.split(':')[1]);
+        const endMinutes = parseInt(endTime.split(':')[0]) * 60 + parseInt(endTime.split(':')[1]);
+        const totalPossibleSlots = Math.floor((endMinutes - startMinutes) / requestedSlotInterval) + 1;
+        const maxDayCapacity = totalPossibleSlots * capacity;
+
+        const existingBookings = await Appointment.countDocuments({
+            serviceId,
+            appointmentDate: { $gte: dayStart, $lt: dayEnd },
+            status: { $in: UNCOMPLETED_STATUSES },
+        });
+        if (existingBookings >= maxDayCapacity) {
+            return res.status(400).json({ message: 'This day is fully booked. Please select another date.' });
+        }
+
+        const slot = await AppointmentSlot.findOneAndUpdate(
+            { serviceId, appointmentDate },
+            {
+                $inc: { bookedCount: 1, lastQueueNumber: 1 },
+                $set: { capacity },
+                $setOnInsert: { createdAt: new Date() },
+            },
+            { upsert: true, returnDocument: 'after' }
+        );
+
+        if (slot.bookedCount > capacity) {
+            const actualBooked = await Appointment.countDocuments({
+                serviceId,
+                appointmentDate,
+                status: { $in: UNCOMPLETED_STATUSES },
+            });
+            if (actualBooked >= capacity) {
+                await AppointmentSlot.findOneAndUpdate(
+                    { serviceId, appointmentDate },
+                    { $inc: { bookedCount: -1, lastQueueNumber: -1 } }
+                );
+                return res.status(400).json({ message: 'This time slot is already booked. Please select another time.' });
+            }
+        }
+
+        const queueNumber = slot.lastQueueNumber ?? 1;
+
+        const appointment = await Appointment.create({
+            userId: req.user.id,
+            serviceId,
+            appointmentDate,
+            queueNumber,
+            providerName: providerName || (service as any).providerName,
+            subCity: subCity || (service as any).subCity,
+            woreda: woreda || (service as any).woreda,
+            slotInterval: requestedSlotInterval,
+            estimatedTravelMinutes: estimatedTravelMinutes ?? 15,
+            status: 'SCHEDULED',
+        });
+
+        await Promise.all([
+            cacheService.resetCapacity(serviceId, datePart),
+            cacheService.invalidateAvailability(serviceId, datePart),
+        ]);
+
+        sendQueueUpdate(String(serviceId));
+        sendToUser(String(req.user.id), 'appointment-created', {
+            appointmentId: appointment._id,
+            queueNumber,
+        });
+
+        void (async () => {
+            try {
+                if (providerUserId) await invalidateProviderCaches(String(providerUserId));
+                const user = await User.findById(req.user.id).select('phone telegramChatId preferredLanguage firstName fatherName').lean() as any;
+                if (user?.phone) {
+                    const ethiopianDate = formatEthiopianDateForSMS(appointment.appointmentDate);
+                    const pad = (n: number) => String(n).padStart(3, '0');
+                    const lang: 'am' | 'en' = user.preferredLanguage || 'am';
+                    let notified = false;
+                    if (user.telegramChatId) {
+                        const msg = lang === 'am'
+                            ? `✅ <b>ቀጠሮዎ ተረጋግጧል!</b>\n\n📋 ${(service as any).name}\n🎫 ተራ: <b>#${pad(queueNumber)}</b>\n📅 ${ethiopianDate}`
+                            : `✅ <b>Appointment Confirmed!</b>\n\n📋 ${(service as any).name}\n🎫 Queue: <b>#${pad(queueNumber)}</b>\n📅 ${ethiopianDate}`;
+                        const sent = await sendTelegramMessage(user.telegramChatId, msg, 'HTML');
+                        if (sent) notified = true;
+                    }
+                    if (!notified) {
+                        await sendBookingConfirmation(user.phone, (service as any).name, ethiopianDate, queueNumber, lang);
+                    }
+                }
+                await logAudit({
+                    userId: req.user.id,
+                    userRole: req.user.role,
+                    action: 'APPOINTMENT_CREATE',
+                    resource: 'Appointment',
+                    resourceId: appointment._id,
+                    details: { serviceId, appointmentDate, queueNumber },
+                    status: 'SUCCESS',
+                });
+            } catch (err: any) {
+                console.error('[createAppointment] post-create error:', err.message);
+            }
+        })();
+
+        res.status(201).json({
+            appointment,
+            queueNumber,
+            message: `Appointment confirmed. Queue #${String(queueNumber).padStart(3, '0')}.`,
+        });
+    } catch (err: any) {
+        console.error('[createAppointment] error:', err);
+        res.status(500).json({ message: err.message || 'Failed to create appointment' });
+    }
 };
 
 export const getAllAppointments = async (req: AuthRequest, res: Response) => {
@@ -141,51 +255,35 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         if (serviceId) query.serviceId = serviceId;
         if (date) {
             const dateStr = String(date);
-            const startOfDay = `${dateStr}T00:00:00.000Z`;
-            const endOfDay = `${dateStr}T23:59:59.999Z`;
-            query.appointmentDate = { $gte: startOfDay, $lt: endOfDay };
+            query.appointmentDate = { $gte: `${dateStr}T00:00:00.000Z`, $lt: `${dateStr}T23:59:59.999Z` };
         }
         if (startDate || endDate) {
             const start = startDate ? `${startDate}T00:00:00.000Z` : undefined;
             const end = endDate ? `${endDate}T23:59:59.999Z` : undefined;
-            query.appointmentDate = {
-                ...(start ? { $gte: start } : {}),
-                ...(end ? { $lte: end } : {})
-            };
+            query.appointmentDate = { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) };
         }
         if (req.user.role === 'CUSTOMER') {
             query.userId = req.user.id;
         } else if (req.user.role === 'PROVIDER') {
             const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id').lean();
             const serviceIds = services.map(s => s._id);
-            if (serviceIds.length === 0) {
-                return res.json({ items: [], total: 0, page: 1, limit: normalizedLimit });
-            }
+            if (serviceIds.length === 0) return res.json({ items: [], total: 0, page: 1, limit: normalizedLimit });
             query.serviceId = { $in: serviceIds };
         } else {
             const scopeResult = await applyProviderScopeToQuery(req.user.id, query);
             if (!scopeResult.success) {
-                return res.status(scopeResult.errorResponse!.status)
-                    .json(scopeResult.errorResponse!.json);
+                return res.status(scopeResult.errorResponse!.status).json(scopeResult.errorResponse!.json);
             }
         }
-        if (activeOnly === '1' || activeOnly === 'true') {
-            query.status = { $in: UNCOMPLETED_STATUSES };
-        }
+        if (activeOnly === '1' || activeOnly === 'true') query.status = { $in: UNCOMPLETED_STATUSES };
         if (status) {
-            const normalized = String(status)
-                .split(',')
-                .map(s => s.trim())
-                .filter(Boolean);
-            if (normalized.length > 0) {
-                query.status = { $in: normalized };
-            }
+            const normalized = String(status).split(',').map(s => s.trim()).filter(Boolean);
+            if (normalized.length > 0) query.status = { $in: normalized };
         }
 
         const normalizedPage = Math.max(1, Number(page) || 1);
 
-        // Convert string IDs to ObjectIds for aggregation
-        const aggregationQuery = { ...query };
+        const aggregationQuery: any = { ...query };
         if (aggregationQuery.serviceId && typeof aggregationQuery.serviceId === 'string') {
             aggregationQuery.serviceId = new mongoose.Types.ObjectId(aggregationQuery.serviceId);
         }
@@ -198,94 +296,11 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
             aggregationQuery.userId = new mongoose.Types.ObjectId(aggregationQuery.userId);
         }
 
-        if (page || limit) {
-            const [items, total] = await Promise.all([
-                Appointment.aggregate([
-                    { $match: aggregationQuery },
-                    { $sort: { appointmentDate: -1 } },
-                    { $skip: (normalizedPage - 1) * normalizedLimit },
-                    { $limit: normalizedLimit },
-                    {
-                        $lookup: {
-                            from: 'services',
-                            localField: 'serviceId',
-                            foreignField: '_id',
-                            as: 'serviceData'
-                        }
-                    },
-                    {
-                        $lookup: {
-                            from: 'users',
-                            localField: 'userId',
-                            foreignField: '_id',
-                            as: 'userData'
-                        }
-                    },
-                    {
-                        $addFields: {
-                            serviceId: {
-                                $cond: {
-                                    if: { $gt: [{ $size: '$serviceData' }, 0] },
-                                    then: {
-                                        _id: { $arrayElemAt: ['$serviceData._id', 0] },
-                                        name: { $arrayElemAt: ['$serviceData.name', 0] },
-                                        providerName: { $arrayElemAt: ['$serviceData.providerName', 0] },
-                                        subCity: { $arrayElemAt: ['$serviceData.subCity', 0] },
-                                        woreda: { $arrayElemAt: ['$serviceData.woreda', 0] },
-                                        bookingFee: { $arrayElemAt: ['$serviceData.bookingFee', 0] },
-                                        slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
-                                        category: { $arrayElemAt: ['$serviceData.category', 0] }
-                                    },
-                                    else: null
-                                }
-                            },
-                            userId: {
-                                $cond: {
-                                    if: { $gt: [{ $size: '$userData' }, 0] },
-                                    then: {
-                                        _id: { $arrayElemAt: ['$userData._id', 0] },
-                                        firstName: { $arrayElemAt: ['$userData.firstName', 0] },
-                                        fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
-                                        grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
-                                        phone: { $arrayElemAt: ['$userData.phone', 0] },
-                                        profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
-                                    },
-                                    else: null
-                                }
-                            }
-                        }
-                    },
-                    { $project: { serviceData: 0, userData: 0 } }
-                ]),
-                Appointment.countDocuments(query)
-            ]);
-            return res.json({
-                items,
-                total,
-                page: normalizedPage,
-                limit: normalizedLimit
-            });
-        }
-
-        const list = await Appointment.aggregate([
-            { $match: aggregationQuery },
-            { $sort: { appointmentDate: -1 } },
+        const baseAggregation = [
             {
-                $lookup: {
-                    from: 'services',
-                    localField: 'serviceId',
-                    foreignField: '_id',
-                    as: 'serviceData'
-                }
+                $lookup: { from: 'services', localField: 'serviceId', foreignField: '_id', as: 'serviceData' },
             },
-            {
-                $lookup: {
-                    from: 'users',
-                    localField: 'userId',
-                    foreignField: '_id',
-                    as: 'userData'
-                }
-            },
+            { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: 'userData' } },
             {
                 $addFields: {
                     serviceId: {
@@ -297,12 +312,11 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                                 providerName: { $arrayElemAt: ['$serviceData.providerName', 0] },
                                 subCity: { $arrayElemAt: ['$serviceData.subCity', 0] },
                                 woreda: { $arrayElemAt: ['$serviceData.woreda', 0] },
-                                bookingFee: { $arrayElemAt: ['$serviceData.bookingFee', 0] },
                                 slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
-                                category: { $arrayElemAt: ['$serviceData.category', 0] }
+                                category: { $arrayElemAt: ['$serviceData.category', 0] },
                             },
-                            else: null
-                        }
+                            else: null,
+                        },
                     },
                     userId: {
                         $cond: {
@@ -313,14 +327,34 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                                 fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
                                 grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
                                 phone: { $arrayElemAt: ['$userData.phone', 0] },
-                                profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
+                                profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] },
                             },
-                            else: null
-                        }
-                    }
-                }
+                            else: null,
+                        },
+                    },
+                },
             },
-            { $project: { serviceData: 0, userData: 0 } }
+            { $project: { serviceData: 0, userData: 0 } },
+        ];
+
+        if (page || limit) {
+            const [items, total] = await Promise.all([
+                Appointment.aggregate([
+                    { $match: aggregationQuery },
+                    { $sort: { appointmentDate: -1 } },
+                    { $skip: (normalizedPage - 1) * normalizedLimit },
+                    { $limit: normalizedLimit },
+                    ...baseAggregation,
+                ]),
+                Appointment.countDocuments(query),
+            ]);
+            return res.json({ items, total, page: normalizedPage, limit: normalizedLimit });
+        }
+
+        const list = await Appointment.aggregate([
+            { $match: aggregationQuery },
+            { $sort: { appointmentDate: -1 } },
+            ...baseAggregation,
         ]);
         res.json(list);
     } catch (error: any) {
@@ -334,74 +368,40 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
         const matchStage: any = {};
         if (date) {
             const dateStr = String(date);
-            const startOfDay = `${dateStr}T00:00:00.000Z`;
-            const endOfDay = `${dateStr}T23:59:59.999Z`;
-            matchStage.appointmentDate = { $gte: startOfDay, $lt: endOfDay };
+            matchStage.appointmentDate = { $gte: `${dateStr}T00:00:00.000Z`, $lt: `${dateStr}T23:59:59.999Z` };
         }
 
-        // If not admin/staff, only show own appointments
         if (req.user.role === 'CUSTOMER') {
             matchStage.userId = req.user.id;
         } else if (req.user.role === 'PROVIDER') {
-            // Check cache first
             const cacheKey = `provider:services:${req.user.id}`;
             let serviceIds = await cacheService.get(cacheKey);
-
             if (!serviceIds) {
-                // Cache miss - query database
                 const services = await Service.find({ providerUserId: req.user.id, deletedAt: null }).select('_id').lean();
                 serviceIds = services.map(s => s._id);
-                // Cache for 5 minutes (services rarely change)
                 await cacheService.set(cacheKey, serviceIds, 300);
             }
-
-            if (serviceIds.length === 0) {
-                return res.json([]);
-            }
+            if (serviceIds.length === 0) return res.json([]);
             matchStage.serviceId = { $in: serviceIds };
         } else {
-            // Staff or Admin - check cache first
             const cacheKey = `staff:services:${req.user.id}`;
             let serviceIds = await cacheService.get(cacheKey);
-
             if (!serviceIds) {
-                // Cache miss - load scope
                 const scopeResult = await applyProviderScopeToQuery(req.user.id, matchStage);
                 if (!scopeResult.success) {
-                    return res.status(scopeResult.errorResponse!.status)
-                        .json(scopeResult.errorResponse!.json);
+                    return res.status(scopeResult.errorResponse!.status).json(scopeResult.errorResponse!.json);
                 }
-                // Extract service IDs from the applied query
                 serviceIds = matchStage.serviceId?.$in || [];
-                // Cache for 5 minutes
-                if (serviceIds.length > 0) {
-                    await cacheService.set(cacheKey, serviceIds, 300);
-                }
+                if (serviceIds.length > 0) await cacheService.set(cacheKey, serviceIds, 300);
             } else {
-                // Use cached service IDs
                 matchStage.serviceId = { $in: serviceIds };
             }
         }
 
-        // Use aggregation pipeline for better performance (single DB query instead of 3)
         const list = await Appointment.aggregate([
             { $match: matchStage },
-            {
-                $lookup: {
-                    from: 'services',
-                    localField: 'serviceId',
-                    foreignField: '_id',
-                    as: 'serviceData'
-                }
-            },
-            {
-                $lookup: {
-                    from: 'users',
-                    localField: 'userId',
-                    foreignField: '_id',
-                    as: 'userData'
-                }
-            },
+            { $lookup: { from: 'services', localField: 'serviceId', foreignField: '_id', as: 'serviceData' } },
+            { $lookup: { from: 'users', localField: 'userId', foreignField: '_id', as: 'userData' } },
             {
                 $addFields: {
                     serviceId: {
@@ -410,9 +410,8 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
                         providerName: { $arrayElemAt: ['$serviceData.providerName', 0] },
                         subCity: { $arrayElemAt: ['$serviceData.subCity', 0] },
                         woreda: { $arrayElemAt: ['$serviceData.woreda', 0] },
-                        bookingFee: { $arrayElemAt: ['$serviceData.bookingFee', 0] },
                         slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
-                        category: { $arrayElemAt: ['$serviceData.category', 0] }
+                        category: { $arrayElemAt: ['$serviceData.category', 0] },
                     },
                     userId: {
                         _id: { $arrayElemAt: ['$userData._id', 0] },
@@ -420,13 +419,11 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
                         fatherName: { $arrayElemAt: ['$userData.fatherName', 0] },
                         grandfatherName: { $arrayElemAt: ['$userData.grandfatherName', 0] },
                         phone: { $arrayElemAt: ['$userData.phone', 0] },
-                        profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] }
-                    }
-                }
+                        profilePicture: { $arrayElemAt: ['$userData.profilePicture', 0] },
+                    },
+                },
             },
-            {
-                $project: { serviceData: 0, userData: 0 }
-            }
+            { $project: { serviceData: 0, userData: 0 } },
         ]);
 
         res.json(list);
@@ -442,37 +439,17 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
 
         if (req.user.role !== 'CUSTOMER') {
             const scope = await loadProviderScope(req.user.id);
-            if (!scope) {
-                return res.status(403).json({ message: 'Provider assignment required' });
-            }
+            if (!scope) return res.status(403).json({ message: 'Provider assignment required' });
             const allowed = scope.serviceIds.some(id => String(id) == String(serviceId));
-            if (!allowed) {
-                return res.status(403).json({ message: 'Forbidden' });
-            }
+            if (!allowed) return res.status(403).json({ message: 'Forbidden' });
         }
 
-        const now = new Date();
-        const [appointments, reservedPayments] = await Promise.all([
-            Appointment.find({
-                serviceId,
-                status: { $in: UNCOMPLETED_STATUSES }
-            }).select('appointmentDate').lean(),
-            Payment.find({
-                'appointmentData.serviceId': serviceId,
-                $or: [
-                    { status: 'PENDING', reservedUntil: { $gt: now } },
-                    { status: 'PROCESSING' }  // actively being confirmed — slot is taken
-                ]
-            }).select('appointmentData.appointmentDate').lean()
-        ]);
+        const appointments = await Appointment.find({
+            serviceId,
+            status: { $in: UNCOMPLETED_STATUSES },
+        }).select('appointmentDate').lean();
 
-        const reserved = reservedPayments.map(p => ({
-            appointmentDate: p.appointmentData.appointmentDate,
-            _reserved: true
-        }));
-
-        const result = [...appointments, ...reserved];
-        res.json(result);
+        res.json(appointments);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
@@ -482,29 +459,17 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
     try {
         const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
         if (!validation.valid) {
-            return res.status(validation.errorResponse!.status)
-                .json(validation.errorResponse!.json);
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
         const appointmentId = validation.appointmentId!;
-
-        // Get staff desk number
         const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
+        const updated = await queueService.serveAppointment(appointmentId, req.user.id, staff?.assignedDeskNumber);
 
-        // Use service layer for business logic
-        const updated = await queueService.serveAppointment(
-            appointmentId,
-             req.user.id,
-             staff?.assignedDeskNumber
-         );
-
-        // Run service lookup and audit log in parallel — they're independent
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_SERVE', 'Appointment', updated._id, { deskNumber: staff?.assignedDeskNumber })
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_SERVE', 'Appointment', updated._id, { deskNumber: staff?.assignedDeskNumber }),
         ]);
-        if (service) {
-            invalidateProviderCaches(String(service.providerUserId)); // fire-and-forget
-        }
+        if (service) invalidateProviderCaches(String(service.providerUserId));
 
         res.json(updated);
     } catch (error: any) {
@@ -516,14 +481,9 @@ export const requeueAppointment = async (req: AuthRequest, res: Response) => {
     try {
         const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
         if (!validation.valid) {
-            return res.status(validation.errorResponse!.status)
-                .json(validation.errorResponse!.json);
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
-        const appointmentId = validation.appointmentId!;
-
-        // Use service layer for business logic
-        const updated = await queueService.requeueAppointment(appointmentId);
-
+        const updated = await queueService.requeueAppointment(validation.appointmentId!);
         res.json(updated);
     } catch (error: any) {
         res.status(400).json({ message: error.message });
@@ -534,20 +494,15 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
     try {
         const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
         if (!validation.valid) {
-            return res.status(validation.errorResponse!.status)
-                .json(validation.errorResponse!.json);
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
-        const appointmentId = validation.appointmentId!;
-        const updated = await queueService.completeAppointment(appointmentId);
+        const updated = await queueService.completeAppointment(validation.appointmentId!);
 
-        // Run service lookup and audit log in parallel — they're independent
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_COMPLETE', 'Appointment', updated._id)
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_COMPLETE', 'Appointment', updated._id),
         ]);
-        if (service) {
-            invalidateProviderCaches(String(service.providerUserId)); // fire-and-forget
-        }
+        if (service) invalidateProviderCaches(String(service.providerUserId));
 
         res.json(updated);
     } catch (error: any) {
@@ -559,22 +514,15 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
     try {
         const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
         if (!validation.valid) {
-            return res.status(validation.errorResponse!.status)
-                .json(validation.errorResponse!.json);
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
-        const appointmentId = validation.appointmentId!;
+        const updated = await queueService.missAppointment(validation.appointmentId!);
 
-        // Use service layer for business logic (includes transaction, debt, notifications)
-        const updated = await queueService.missAppointment(appointmentId);
-
-        // Run service lookup and audit log in parallel — they're independent
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_MISS', 'Appointment', updated._id, { debtAdded: NO_SHOW_FEE })
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_MISS', 'Appointment', updated._id),
         ]);
-        if (service) {
-            invalidateProviderCaches(String(service.providerUserId)); // fire-and-forget
-        }
+        if (service) invalidateProviderCaches(String(service.providerUserId));
 
         res.json(updated);
     } catch (error: any) {
@@ -585,42 +533,23 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
 export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     const validation = await validateAndFetchAppointment(req.params.id);
     if (!validation.valid) {
-        return res.status(validation.errorResponse!.status)
-            .json(validation.errorResponse!.json);
+        return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
     }
     const appointment = validation.appointment!;
 
-    // Staff can only release/cancel staff-assisted bookings (walk-in, free)
-    // Paid online bookings must be cancelled by the customer for proper refund handling
-    const isStaffAssistedBooking = appointment.paymentMethod === 'WALK_IN_ASSISTED' && appointment.bookingFee === 0;
-
-    if (!isStaffAssistedBooking) {
-        return res.status(403).json({
-            message: 'Cannot release paid online bookings. Customer must cancel for proper refund processing.'
-        });
-    }
-
-    // Staff can release staff-assisted bookings at any time (no time restriction)
-    // These are free walk-in bookings, so no refund issues
-
-    // Staff release - no penalty added
     appointment.status = 'CANCELLED';
     appointment.cancelledByRole = 'STAFF';
     appointment.cancelledAt = new Date();
-    appointment.cancellationReason = (req.body && req.body.reason) || 'Released by staff without penalty';
+    appointment.cancellationReason = (req.body && req.body.reason) || 'Released by staff';
     await appointment.save();
 
-    // Release the slot so it can be rebooked
     await AppointmentSlot.findOneAndUpdate(
         { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
         { $inc: { bookedCount: -1 } }
     );
 
-    // Invalidate provider caches after release
     const service = await Service.findById(appointment.serviceId).select('providerUserId').lean();
-    if (service) {
-        await invalidateProviderCaches(String(service.providerUserId));
-    }
+    if (service) await invalidateProviderCaches(String(service.providerUserId));
 
     sendQueueUpdate(String(appointment.serviceId));
 
@@ -630,118 +559,49 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
         action: 'APPOINTMENT_CANCEL',
         resource: 'Appointment',
         resourceId: appointment._id,
-        details: { reason: appointment.cancellationReason, noPenalty: true, releasedByStaff: true },
+        details: { reason: appointment.cancellationReason, releasedByStaff: true },
         ip: getClientIp(req),
-        userAgent: getUserAgent(req)
+        userAgent: getUserAgent(req),
     });
 
     sendToUser(String(appointment.userId), 'appointment-released', {
         appointmentId: appointment._id,
-        message: 'Your appointment was released without penalty'
+        message: 'Your appointment was released',
     });
 
-    res.json({
-        ...appointment.toObject(),
-        message: 'Appointment released without penalty'
-    });
+    res.json({ ...appointment.toObject(), message: 'Appointment released' });
 };
 
 export const cancelAppointment = async (req: AuthRequest, res: Response) => {
     const validation = await validateAndFetchAppointment(req.params.id);
     if (!validation.valid) {
-        return res.status(validation.errorResponse!.status)
-            .json(validation.errorResponse!.json);
+        return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
     }
     const appointment = validation.appointment!;
 
     if (appointment.userId.toString() !== req.user.id) {
         return res.status(403).json({ message: 'Forbidden' });
     }
-    if (!['WAITING', 'SERVING', 'SCHEDULED'].includes(appointment.status)) {
+    if (!UNCOMPLETED_STATUSES.includes(appointment.status)) {
         return res.status(400).json({ message: 'Appointment cannot be cancelled' });
     }
 
-    const appointmentTime = new Date(appointment.appointmentDate).getTime();
-    const nowTime = Date.now();
-    const hoursUntil = (appointmentTime - nowTime) / (1000 * 60 * 60);
-
-    // Check if this is a staff-assisted FREE booking (walk-in)
-    const isStaffAssistedFree = appointment.paymentMethod === 'WALK_IN_ASSISTED' && appointment.bookingFee === 0;
-
-    // Block manual cancellation for the first 30 min after appointment time.
-    if (!isStaffAssistedFree && hoursUntil < 0) {
-        const minutesPast = Math.abs(hoursUntil) * 60;
-        if (minutesPast < PROVIDER_NO_SHOW_WINDOW_MINUTES) {
-            const lockoutEndsAt = new Date(appointmentTime + PROVIDER_NO_SHOW_WINDOW_MINUTES * 60 * 1000);
-            return res.status(400).json({
-                message:
-                    `Cancellation is locked for ${PROVIDER_NO_SHOW_WINDOW_MINUTES} minutes after your appointment time. ` +
-                    `If your service provider does not attend to you by ${lockoutEndsAt.toLocaleTimeString('en-ET', { timeZone: 'Africa/Addis_Ababa', hour: '2-digit', minute: '2-digit' })}, ` +
-                    `your booking fee will be automatically refunded in full.`,
-                lockoutEndsAt: lockoutEndsAt.toISOString(),
-                autoRefundAt: lockoutEndsAt.toISOString()
-            });
-        }
-    }
-
-    // Compute cancellation tier from local variables — no DB needed
-    let cancellationTier: 'FREE_WALK_IN' | 'NO_REFUND' | 'FULL_REFUND' | 'PROVIDER_NO_SHOW';
-    let feeCharged = 0;
-    let refundAmount = 0;
-    let needsRefund = false;
-
-    if (isStaffAssistedFree) {
-        cancellationTier = 'FREE_WALK_IN';
-    } else if (hoursUntil < 0) {
-        cancellationTier = 'PROVIDER_NO_SHOW';
-        refundAmount = appointment.bookingFee || 0;
-        needsRefund = refundAmount > 0;
-        appointment.penaltyType = 'PROVIDER_NO_SHOW';
-    } else {
-        const EAT_OFFSET = 3 * 60 * 60 * 1000;
-        const todayEATString = new Date(Date.now() + EAT_OFFSET).toISOString().split('T')[0];
-        const apptDayString = typeof appointment.appointmentDate === 'string'
-            ? appointment.appointmentDate.split('T')[0]
-            : new Date(appointment.appointmentDate).toISOString().split('T')[0];
-        if (todayEATString === apptDayString) {
-            cancellationTier = 'NO_REFUND';
-            feeCharged = appointment.bookingFee || 0;
-        } else {
-            cancellationTier = 'FULL_REFUND';
-            refundAmount = appointment.bookingFee || 0;
-            needsRefund = refundAmount > 0;
-        }
-    }
-
-    // Persist cancellation — if the async refund below fails, the appointment is
-    // already durably cancelled and the refund can be retried separately.
     appointment.status = 'CANCELLED';
     appointment.cancelledByRole = 'CUSTOMER';
     appointment.cancelledAt = new Date();
     await appointment.save();
 
-    // Respond immediately — all post-cancel side-effects run fire-and-forget
     res.json({
         appointment,
-        cancellationTier,
-        hoursUntilAppointment: hoursUntil || 0,
-        feeCharged,
-        refundAmount,
-        message:
-            cancellationTier === 'FREE_WALK_IN' ? 'Walk-in booking cancelled — no penalty' :
-            cancellationTier === 'PROVIDER_NO_SHOW' ? `Cancelled — provider did not show up. Full refund of ${refundAmount}br is being processed.` :
-            cancellationTier === 'NO_REFUND' ? `Same-day cancellation: your ${feeCharged}br booking fee is non-refundable.` :
-            `Full refund: ${refundAmount}br returned`
+        message: 'Appointment cancelled',
     });
 
-    // Fire-and-forget: slot release, cache, refund, audit, notification
     void (async () => {
         try {
             const dateString = typeof appointment.appointmentDate === 'string'
                 ? appointment.appointmentDate.split('T')[0]
                 : (appointment.appointmentDate as Date).toISOString().split('T')[0];
 
-            // Release slot + fetch service + invalidate caches in parallel
             const [service] = await Promise.all([
                 Service.findById(appointment.serviceId).select('providerUserId name').lean(),
                 AppointmentSlot.findOneAndUpdate(
@@ -749,114 +609,31 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
                     { $inc: { bookedCount: -1 } }
                 ),
                 cacheService.resetCapacity(appointment.serviceId.toString(), dateString),
-                cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString)
+                cacheService.invalidateAvailability(appointment.serviceId.toString(), dateString),
             ]);
 
-            if (service) {
-                await invalidateProviderCaches(String(service.providerUserId));
-            }
+            if (service) await invalidateProviderCaches(String(service.providerUserId));
             sendQueueUpdate(String(appointment.serviceId));
 
-            // Process refund if needed
-            if (needsRefund) {
-                const minutesPast = hoursUntil < 0 ? Math.abs(hoursUntil) * 60 : 0;
-                const refundReason = cancellationTier === 'PROVIDER_NO_SHOW' ? 'PROVIDER_NO_SHOW_REFUND' : 'EARLY_CANCEL_REFUND';
-                const refundDesc = cancellationTier === 'PROVIDER_NO_SHOW'
-                    ? `Full refund ${refundAmount}br — provider no-show (${Math.round(minutesPast)}min past)`
-                    : 'Full refund — cancelled before appointment day';
+            await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_CANCEL', 'Appointment', appointment._id);
 
-                const paymentDoc = await Payment.findOne({ appointmentId: appointment._id, status: 'COMPLETED' });
-                if (paymentDoc && paymentDoc.bookingFee > 0) {
-                    try {
-                        const refundResponse = await refundPayment(paymentDoc.chapaReference, refundAmount, refundDesc);
-                        paymentDoc.status = 'REFUNDED';
-                        paymentDoc.refundedAt = new Date();
-                        paymentDoc.refundReference = refundResponse.data?.refund_id || refundResponse.data?.tx_ref;
-                        await paymentDoc.save();
-
-                        await WalletTransaction.create({
-                            userId: req.user.id,
-                            appointmentId: appointment._id,
-                            type: 'REFUND',
-                            reason: refundReason,
-                            amount: refundAmount,
-                            chapaReference: paymentDoc.chapaReference,
-                            description: refundDesc
-                        });
-
-                        sendToUser(String(req.user.id), 'refund-processed', {
-                            appointmentId: appointment._id,
-                            amount: refundAmount,
-                            message: `Your refund of ${refundAmount}br has been processed.`
-                        });
-                    } catch (error: any) {
-                        console.error('[Cancellation] Chapa refund failed:', error.message);
-                        await WalletTransaction.create({
-                            userId: req.user.id,
-                            appointmentId: appointment._id,
-                            type: 'REFUND',
-                            reason: refundReason,
-                            amount: refundAmount,
-                            description: `Refund pending — Chapa error: ${error.message}`
-                        });
-                        sendToUser(String(req.user.id), 'refund-pending', {
-                            appointmentId: appointment._id,
-                            amount: refundAmount,
-                            message: 'Your refund is being processed. It may take 3–5 business days.'
-                        });
-                    }
-                } else {
-                    console.error(`[Cancellation] No payment record for appointment ${appointment._id} — flagged for admin review`);
-                    await logAudit({
-                        userId: req.user.id, userRole: req.user.role, action: 'APPOINTMENT_CANCEL',
-                        resource: 'Appointment', resourceId: appointment._id,
-                        details: { warning: 'No payment record found for full refund', tier: cancellationTier },
-                        status: 'FAILED'
-                    });
-                }
-            }
-
-            // Audit log
-            await logAuditAction(
-                req, req.user.id, req.user.role, 'APPOINTMENT_CANCEL', 'Appointment', appointment._id,
-                { cancellationTier, hoursUntil: hoursUntil || 0, feeCharged, refundAmount, isStaffAssistedFree }
-            );
-
-            // Telegram notification
             const tgUser = await User.findById(req.user.id).select('telegramChatId preferredLanguage').lean() as any;
             if (tgUser?.telegramChatId) {
                 const lang: 'am' | 'en' = tgUser.preferredLanguage || 'am';
                 const svcName = (service as any)?.name || '';
-                const msgs: Record<typeof cancellationTier, { am: string; en: string }> = {
-                    FREE_WALK_IN: {
-                        am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💬 ምንም ክፍያ አልተቀጣም።`,
-                        en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💬 No fee charged.`,
-                    },
-                    NO_REFUND: {
-                        am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n💳 ${feeCharged}ብር — ዛሬ ስለሰረዙ ተመላሽ አይደረግም።`,
-                        en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n💳 ${feeCharged} ETB — non-refundable (same-day cancellation).`,
-                    },
-                    FULL_REFUND: {
-                        am: `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
-                        en: `❌ <b>Booking Cancelled</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
-                    },
-                    PROVIDER_NO_SHOW: {
-                        am: `❌ <b>ቀጠሮ ተሰርዟል — አቅራቢው አልቀረበም</b>\n\n📋 አገልግሎት: ${svcName}\n✅ ${refundAmount}ብር ሙሉ ተመላሽ እየተካሄደ ነው።`,
-                        en: `❌ <b>Booking Cancelled — Provider No-Show</b>\n\n📋 Service: ${svcName}\n✅ Full refund of ${refundAmount} ETB is being processed.`,
-                    },
-                };
-                await sendTelegramMessage(tgUser.telegramChatId, msgs[cancellationTier][lang], 'HTML');
+                const msg = lang === 'am'
+                    ? `❌ <b>ቀጠሮ ተሰርዟል</b>\n\n📋 ${svcName}`
+                    : `❌ <b>Booking Cancelled</b>\n\n📋 ${svcName}`;
+                await sendTelegramMessage(tgUser.telegramChatId, msg, 'HTML');
             }
         } catch (err: any) {
-            console.error('[cancelAppointment] Post-cancel error:', err.message);
+            console.error('[cancelAppointment] post-cancel error:', err.message);
         }
     })();
 };
 
 /**
- * Staff-Assisted Booking
- * For Woreda reception staff to book appointments on behalf of citizens without smartphones
- * POST /api/appointments/staff-assisted
+ * Staff-assisted booking: STAFF/PROVIDER books on behalf of a walk-in citizen.
  */
 export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
     try {
@@ -868,13 +645,13 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             appointmentDate: rawAppointmentDate,
             appointmentTime,
             notes,
-            forceBook
+            forceBook,
         } = req.body;
 
         const appointmentDate = String(rawAppointmentDate || '');
         if (!citizenPhone || !serviceId || !appointmentDate || !appointmentTime) {
             return res.status(400).json({
-                error: 'Missing required fields: citizenPhone, serviceId, appointmentDate, appointmentTime'
+                error: 'Missing required fields: citizenPhone, serviceId, appointmentDate, appointmentTime',
             });
         }
 
@@ -882,7 +659,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         if (!/^0[97]\d{8}$/.test(normalizedPhone)) {
             return res.status(400).json({
                 error: 'Invalid phone number',
-                message: 'Phone number must be 10 digits starting with 09 or 07'
+                message: 'Phone number must be 10 digits starting with 09 or 07',
             });
         }
 
@@ -893,48 +670,43 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         const service = await Service.findById(serviceId).lean();
         const serviceValidation = validateServiceAvailability(service, 'error');
         if (!serviceValidation.valid) {
-            return res.status(serviceValidation.errorResponse!.status)
-                .json(serviceValidation.errorResponse!.json);
+            return res.status(serviceValidation.errorResponse!.status).json(serviceValidation.errorResponse!.json);
         }
-
         const validService = service!;
+
         let parsedDate: Date;
         try {
             parsedDate = new Date(appointmentDate);
-            if (isNaN(parsedDate.getTime())) {
-                throw new Error('Invalid date');
-            }
-        } catch (e) {
-            return res.status(400).json({
-                error: 'Invalid date format',
-                received: appointmentDate,
-                expected: 'YYYY-MM-DD or valid date string'
-            });
+            if (isNaN(parsedDate.getTime())) throw new Error('Invalid date');
+        } catch {
+            return res.status(400).json({ error: 'Invalid date format', received: appointmentDate });
         }
-
         const year = parsedDate.getFullYear();
         const month = String(parsedDate.getMonth() + 1).padStart(2, '0');
         const day = String(parsedDate.getDate()).padStart(2, '0');
         const dateOnly = `${year}-${month}-${day}`;
-
         const ethiopianDateTimeString = `${dateOnly}T${appointmentTime}:00.000+03:00`;
         const appointmentDateTime = new Date(ethiopianDateTimeString);
         if (isNaN(appointmentDateTime.getTime())) {
-            return res.status(400).json({
-                error: 'Invalid time format',
-                received: { appointmentDate, appointmentTime },
-                dateOnly,
-                constructed: ethiopianDateTimeString
-            });
+            return res.status(400).json({ error: 'Invalid time format', received: { appointmentDate, appointmentTime } });
         }
-
-        const now = new Date();
-        if (appointmentDateTime < now) {
+        if (appointmentDateTime < new Date()) {
             return res.status(400).json({ error: 'Cannot book appointments in the past' });
         }
 
-        let citizen = await User.findOne({ phone: normalizedPhone });
+        if (validService.providerUserId) {
+            const tierCheck = await canCreateAppointment(String(validService.providerUserId));
+            if (!tierCheck.allowed) {
+                return res.status(403).json({
+                    error: 'TIER_LIMIT_REACHED',
+                    message: 'This business has reached its monthly appointment limit.',
+                    current: tierCheck.current,
+                    limit: tierCheck.limit,
+                });
+            }
+        }
 
+        let citizen = await User.findOne({ phone: normalizedPhone });
         if (!citizen) {
             try {
                 citizen = await User.create({
@@ -943,37 +715,39 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     phone: normalizedPhone,
                     role: 'CUSTOMER',
                     phoneVerified: true,
-                    isAssistedUser: true
+                    isAssistedUser: true,
                 });
             } catch (createError: any) {
                 if (createError.code === 11000 || createError.message?.includes('duplicate key')) {
                     const existingUser = await User.findOne({ phone: normalizedPhone });
-                    if (!existingUser) {
-                        return res.status(500).json({
-                            error: 'Failed to create or retrieve user',
-                            message: 'Phone number registration failed. Please try again.'
-                        });
-                    }
-
+                    if (!existingUser) return res.status(500).json({ error: 'Failed to create or retrieve user' });
                     if (existingUser.role !== 'CUSTOMER') {
                         return res.status(400).json({
                             error: 'Phone number already registered',
-                            message: `This phone number is already registered as ${existingUser.role}. Staff/admin cannot book appointments for themselves. Please use a different phone number.`,
-                            registeredRole: existingUser.role
+                            message: `This phone number is already registered as ${existingUser.role}.`,
+                            registeredRole: existingUser.role,
                         });
                     }
-
                     citizen = existingUser;
                 } else {
                     throw createError;
                 }
             }
-        } else {
-            if (citizen.role !== 'CUSTOMER') {
-                return res.status(400).json({
-                    error: 'Phone number already registered',
-                    message: `This phone number is already registered as ${citizen.role}. Staff/admin cannot book appointments for themselves. Please use a different phone number.`,
-                    registeredRole: citizen.role
+        } else if (citizen.role !== 'CUSTOMER') {
+            return res.status(400).json({
+                error: 'Phone number already registered',
+                message: `This phone number is already registered as ${citizen.role}.`,
+                registeredRole: citizen.role,
+            });
+        }
+
+        if (validService.providerUserId) {
+            const blocked = await isCustomerBlockedForProvider(String(validService.providerUserId), citizen._id);
+            if (blocked && !forceBook) {
+                return res.status(403).json({
+                    error: 'CUSTOMER_BLOCKED',
+                    message: 'This customer is currently blocked by this business. Pass forceBook=true to override.',
+                    canOverride: true,
                 });
             }
         }
@@ -981,33 +755,26 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
         const recentNoShows = await Appointment.countDocuments({
             userId: citizen._id,
-            paymentMethod: 'WALK_IN_ASSISTED',
             status: { $in: ['MISSED', 'MISSED_TIMEOUT', 'MISSED_EXPIRED'] },
-            createdAt: { $gte: ninetyDaysAgo }
+            createdAt: { $gte: ninetyDaysAgo },
         });
 
         if (recentNoShows >= 3 && !forceBook) {
-            console.log(`[Staff-Assisted] WARNING: Citizen ${normalizedPhone} has ${recentNoShows} no-shows in past 90 days`);
-
             return res.status(400).json({
                 error: 'NO_SHOW_WARNING',
-                message: `⚠️ WARNING: This citizen has ${recentNoShows} no-shows in the past 3 months. Please verify they will attend before booking.`,
+                message: `⚠️ This citizen has ${recentNoShows} no-shows in the past 3 months.`,
                 noShowCount: recentNoShows,
                 citizenName: `${citizen.firstName} ${citizen.fatherName}`,
                 citizenPhone: citizen.phone,
                 canOverride: true,
-                hint: 'To proceed anyway, add "forceBook": true to your request'
+                hint: 'To proceed anyway, add "forceBook": true to your request',
             });
-        }
-
-        if (recentNoShows >= 3 && forceBook) {
-            console.log(`[Staff-Assisted] Force booking despite ${recentNoShows} no-shows for ${normalizedPhone} (staff override)`);
         }
 
         const existingServiceAppointment = await Appointment.findOne({
             userId: citizen._id,
             serviceId: validService._id,
-            status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
+            status: { $in: UNCOMPLETED_STATUSES },
         }).lean();
 
         if (existingServiceAppointment) {
@@ -1015,7 +782,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             const ethiopianTime = existingServiceAppointment.appointmentTime
                 ? formatEthiopianTimeForSMS(existingServiceAppointment.appointmentTime)
                 : 'N/A';
-
             return res.status(400).json({
                 error: 'DUPLICATE_BOOKING',
                 message: `This citizen already has an active appointment for ${validService.name}`,
@@ -1023,20 +789,18 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     date: ethiopianDate,
                     time: ethiopianTime,
                     queueNumber: existingServiceAppointment.queueNumber || null,
-                    status: existingServiceAppointment.status
-                }
+                    status: existingServiceAppointment.status,
+                },
             });
         }
 
-        // Use dateOnly (already parsed/normalized) — NOT appointmentDate.split('T')[0],
-        // since the raw input may be a full JS date string like "Mon Mar 02 2026 00:00:00 GMT+0000"
         const startOfDay = `${dateOnly}T00:00:00.000Z`;
         const endOfDay = `${dateOnly}T23:59:59.999Z`;
 
         const existingAppointment = await Appointment.findOne({
             userId: citizen._id,
             appointmentDate: { $gte: startOfDay, $lt: endOfDay },
-            status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
+            status: { $in: UNCOMPLETED_STATUSES },
         }).lean();
 
         if (existingAppointment) {
@@ -1045,33 +809,11 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 existing: {
                     date: existingAppointment.appointmentDate,
                     time: existingAppointment.appointmentTime,
-                    service: existingAppointment.serviceId
-                }
+                    service: existingAppointment.serviceId,
+                },
             });
         }
 
-        // Walk-in daily cap check
-        const walkInCap = validService.maxWalkInsPerDay ?? 0;
-        console.log(`[Walk-in Cap] serviceId=${validService._id} cap=${walkInCap} dateOnly=${dateOnly}`);
-        if (walkInCap > 0) {
-            const todayWalkIns = await Appointment.countDocuments({
-                serviceId: validService._id,
-                paymentMethod: 'WALK_IN_ASSISTED',
-                appointmentDate: { $regex: new RegExp(`^${dateOnly}`) },
-                status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] }
-            });
-            console.log(`[Walk-in Cap] todayWalkIns=${todayWalkIns} cap=${walkInCap}`);
-            if (todayWalkIns >= walkInCap) {
-                return res.status(400).json({
-                    error: 'WALK_IN_CAP_REACHED',
-                    message: `Daily walk-in limit of ${walkInCap} reached. Please ask the citizen to book online.`,
-                    limit: walkInCap,
-                    current: todayWalkIns
-                });
-            }
-        }
-
-        // Assign queue number atomically — prevents duplicate numbers under concurrent staff bookings
         const dayStart = new Date(appointmentDateTime);
         dayStart.setHours(0, 0, 0, 0);
         const slotDoc = await AppointmentSlot.findOneAndUpdate(
@@ -1081,10 +823,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         );
         const queueNumber = slotDoc.lastQueueNumber;
 
-        // Check if provider has on-site booking enabled
-        const provider = await User.findById(validService.providerUserId);
-        const chargeOnSiteBookingFee = provider?.onSiteBookingEnabled === true;
-
         const appointment = await Appointment.create({
             userId: citizen._id,
             serviceId: validService._id,
@@ -1093,33 +831,13 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             queueNumber,
             status: 'SCHEDULED',
             bookingType: 'APPOINTMENT',
-            bookingFee: 0,
-            bookingFeeStatus: 'NONE',
-            paymentMethod: 'WALK_IN_ASSISTED',
             assistedByStaff: req.user.id,
             providerName: validService.providerName,
             subCity: validService.subCity,
             woreda: validService.woreda,
             slotInterval: validService.slotInterval || 30,
             estimatedTravelMinutes: 15,
-            onSiteBookingFeeCharged: chargeOnSiteBookingFee
         });
-
-        // Collect on-site booking add-on fee from provider (admin-enabled: +1 ETB per walk-in)
-        if (chargeOnSiteBookingFee && validService.providerUserId) {
-            await User.findByIdAndUpdate(validService.providerUserId, {
-                $inc: { providerDebt: 1 }
-            });
-            await WalletTransaction.create({
-                userId: validService.providerUserId,
-                appointmentId: appointment._id,
-                type: 'DEBT',
-                reason: 'ON_SITE_BOOKING_FEE',
-                amount: 1,
-                debtAmount: 1,
-                description: 'On-site booking add-on fee (+1br) — deducted from next payout'
-            });
-        }
 
         await logAudit({
             userId: req.user.id,
@@ -1132,10 +850,10 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 serviceId,
                 appointmentDate,
                 appointmentTime,
-                staffNotes: notes
+                staffNotes: notes,
             },
             ip: getClientIp(req),
-            userAgent: req.headers['user-agent']
+            userAgent: req.headers['user-agent'],
         });
 
         await invalidateProviderCaches(validService._id.toString());
@@ -1150,20 +868,18 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 service: validService.name,
                 citizen: {
                     name: `${citizen.firstName} ${citizen.fatherName}`,
-                    phone: normalizedPhone
+                    phone: normalizedPhone,
                 },
                 status: appointment.status,
-                bookingReference: appointment._id.toString().slice(-8).toUpperCase()
+                bookingReference: appointment._id.toString().slice(-8).toUpperCase(),
             },
-            message: 'Appointment booked successfully. Please provide written confirmation to citizen (Queue #' + String(queueNumber).padStart(3, '0') + ').'
+            message: `Appointment booked. Queue #${String(queueNumber).padStart(3, '0')}.`,
         });
-
     } catch (error: any) {
         console.error('[Staff-Assisted Booking] Error:', error);
         res.status(500).json({
             error: 'Failed to create appointment',
             message: error.message || 'Unknown error',
-            details: process.env.NODE_ENV === 'development' ? error.stack : undefined
         });
     }
 };

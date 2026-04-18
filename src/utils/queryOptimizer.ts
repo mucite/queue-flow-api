@@ -97,12 +97,12 @@ export const projections = {
     },
     service: {
         minimal: '_id name category subCity woreda',
-        list: '_id name category subCity woreda providerName address slotInterval deskCount bookingFee status publicSlug',
+        list: '_id name category subCity woreda providerName address slotInterval deskCount status publicSlug',
         detail: '-__v', // Everything except version key
     },
     appointment: {
         minimal: '_id serviceId userId slotTime status',
-        list: '_id serviceId userId slotTime status bookingFee createdAt',
+        list: '_id serviceId userId slotTime status createdAt',
         detail: '-__v',
     }
 };

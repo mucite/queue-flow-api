@@ -9,8 +9,6 @@ export interface IUser extends Document {
     password?: string;
     profilePicture?: string;
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
-    walletDebt: number;
-    providerDebt: number;
     assignedServiceId?: Types.ObjectId;
     assignedServiceIds?: Types.ObjectId[];
     assignedSubCity?: string;
@@ -19,18 +17,10 @@ export interface IUser extends Document {
     staffRoleTitle?: string;
     providerSubCity?: string;
     providerWoreda?: string;
-    payoutMethod?: 'BANK' | 'MOBILE';
-    payoutAccountName?: string;
-    payoutAccountNumber?: string;
-    payoutBankName?: string;
-    payoutMobileName?: string;
-    payoutMobilePhone?: string;
-    payoutMobileProvider?: string;
     businessName?: string;
     licenseNumber?: string;
     address?: string;
     buildingName?: string;
-    onSiteBookingEnabled?: boolean;
     isFrozen?: boolean;
     frozenAt?: Date;
     frozenReason?: string;
@@ -64,8 +54,6 @@ const UserSchema = new Schema<IUser>({
     password: { type: String },
     profilePicture: { type: String },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
-    walletDebt: { type: Number, default: 0 },
-    providerDebt: { type: Number, default: 0 },
     assignedServiceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     assignedServiceIds: [{ type: Schema.Types.ObjectId, ref: 'Service' }],
     assignedSubCity: { type: String },
@@ -74,18 +62,10 @@ const UserSchema = new Schema<IUser>({
     staffRoleTitle: { type: String },
     providerSubCity: { type: String },
     providerWoreda: { type: String },
-    payoutMethod: { type: String, enum: ['BANK', 'MOBILE'] },
-    payoutAccountName: { type: String },
-    payoutAccountNumber: { type: String },
-    payoutBankName: { type: String },
-    payoutMobileName: { type: String },
-    payoutMobilePhone: { type: String },
-    payoutMobileProvider: { type: String },
     businessName: { type: String },
     licenseNumber: { type: String, unique: true, sparse: true },
     address: { type: String },
     buildingName: { type: String },
-    onSiteBookingEnabled: { type: Boolean, default: false },
     isFrozen: { type: Boolean, default: false },
     frozenAt: { type: Date },
     frozenReason: { type: String },

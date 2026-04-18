@@ -25,13 +25,13 @@ router.post('/staff-assisted',
     staffAssistedBooking
 );
 
-// POST /appointments - Create appointment with validation
+// POST /appointments - Create appointment (direct booking, no customer payment)
 router.post('/',
     auth,
+    role('CUSTOMER'),
     validate([
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
         body('appointmentDate').isISO8601().toDate().withMessage('Invalid appointment date'),
-        validators.positiveInt('queueNumber'),
     ]),
     createAppointment
 );

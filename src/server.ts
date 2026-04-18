@@ -4,18 +4,17 @@ import app from './app.js';
 import User from './models/User.js';
 import Appointment from './models/Appointment.js';
 import AppointmentSlot from './models/AppointmentSlot.js';
-import ProviderPayout from './models/ProviderPayout.js';
-import PlatformWithdrawal from './models/PlatformWithdrawal.js';
-import Payment from './models/Payment.js';
-import Dispute from './models/Dispute.js';
 import SecurityEvent from './models/SecurityEvent.js';
-import BookingFeeRequest from './models/BookingFeeRequest.js';
-import PenaltyRequest from './models/PenaltyRequest.js';
+import Subscription from './models/Subscription.js';
+import SubscriptionPayment from './models/SubscriptionPayment.js';
+import NoShowPolicy from './models/NoShowPolicy.js';
+import NoShowRecord from './models/NoShowRecord.js';
+import CustomerBlock from './models/CustomerBlock.js';
 import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob.js';
-import { startPaymentReservationJob } from './jobs/paymentReservationJob.js';
 import { startSmartSmsJob } from './jobs/smartSms.job.js';
 import { startAppointmentCleanupJob } from './jobs/appointmentCleanup.job.js';
 import { startTelegramReminderJob } from './jobs/telegramReminder.job.js';
+import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job.js';
 import { initRedis, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
 import { validateAndLogEnv } from './config/validateEnv.js';
@@ -23,34 +22,28 @@ import { connectDatabase } from './config/database.js';
 
 dotenv.config();
 
-// Validate environment variables on startup
 validateAndLogEnv();
 
-// Connect to MongoDB using centralized configuration (using async/await pattern)
 (async () => {
     try {
-        // Connect to MongoDB
         await connectDatabase(process.env.MONGO_URI!);
 
-        // Initialize Redis client
         try {
             await initRedis();
         } catch (error) {
             console.warn('[Redis] Failed to initialize, using in-memory fallback:', error);
         }
 
-        // Sync indexes in parallel for faster startup
         await Promise.all([
             User.syncIndexes(),
             Appointment.syncIndexes(),
             AppointmentSlot.syncIndexes(),
-            ProviderPayout.syncIndexes(),
-            PlatformWithdrawal.syncIndexes(),
-            Payment.syncIndexes(),
-            Dispute.syncIndexes(),
             SecurityEvent.syncIndexes(),
-            BookingFeeRequest.syncIndexes(),
-            PenaltyRequest.syncIndexes(),
+            Subscription.syncIndexes(),
+            SubscriptionPayment.syncIndexes(),
+            NoShowPolicy.syncIndexes(),
+            NoShowRecord.syncIndexes(),
+            CustomerBlock.syncIndexes(),
         ]);
 
         const PORT = process.env.PORT || 5000;
@@ -58,7 +51,6 @@ validateAndLogEnv();
             console.log(`Server running on port ${PORT}`);
             console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
-            // Log audit configuration
             const auditMode = getAuditMode();
             const modeDescriptions = {
                 'all': 'all events (verbose)',
@@ -67,12 +59,8 @@ validateAndLogEnv();
             };
             console.log(`[Audit] Mode: ${auditMode} - logging ${modeDescriptions[auditMode]}`);
 
-            // Start background jobs
             startAppointmentTimeoutJob();
             console.log('[Cron Job] Appointment timeout job started (runs every 15 minutes)');
-
-            startPaymentReservationJob();
-            console.log('[Cron Job] Payment reservation expiry job started (runs every 2 minutes)');
 
             startSmartSmsJob();
             console.log('[Cron Job] Smart SMS job started (runs every 10 minutes)');
@@ -82,9 +70,11 @@ validateAndLogEnv();
 
             startTelegramReminderJob();
             console.log('[Cron Job] Telegram reminder job started (runs daily at 08:00 / 2:00 AM Ethiopian day)');
+
+            startSubscriptionRenewalJob();
+            console.log('[Cron Job] Subscription renewal / expiry job started (runs hourly)');
         });
 
-        // Graceful shutdown
         const gracefulShutdown = async (signal: string) => {
             console.log(`\n${signal} received. Starting graceful shutdown...`);
             server.close(async () => {
@@ -101,7 +91,6 @@ validateAndLogEnv();
                 }
             });
 
-            // Force shutdown after 30 seconds
             setTimeout(() => {
                 console.error('Forced shutdown after timeout');
                 process.exit(1);
@@ -116,7 +105,6 @@ validateAndLogEnv();
     }
 })();
 
-// Handle unhandled rejections
 process.on('unhandledRejection', (reason, promise) => {
     console.error('Unhandled Rejection at:', promise, 'reason:', reason);
     process.exit(1);

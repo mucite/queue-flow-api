@@ -51,7 +51,6 @@ router.patch('/:id',
         ]).withMessage('Invalid category'),
         body('slotInterval').optional().isInt({ min: 5, max: 120 }).withMessage('slotInterval must be 5-120 minutes'),
         body('deskCount').optional().isInt({ min: 1, max: 50 }).withMessage('deskCount must be 1-50'),
-        body('bookingFee').optional().isFloat({ min: 0, max: 10000 }).withMessage('bookingFee must be 0-10000'),
     ]),
     updateService
 );

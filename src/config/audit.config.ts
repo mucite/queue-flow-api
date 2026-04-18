@@ -6,20 +6,11 @@ import { AuditAction } from '../models/AuditLog.js';
 
 // CRITICAL: Financial and legal compliance - ALWAYS LOG
 export const CRITICAL_AUDITS: AuditAction[] = [
-    // Financial Operations
-    'WALLET_TOPUP',
-    'WALLET_CHARGE',
-    'WALLET_REFUND',
-    'WALLET_RELEASE',
-    'WALLET_HOLD',
-    'PAYMENT_COMPLETE',
-    'PAYOUT_REQUEST',
-    'PAYOUT_COMPLETE',
-    'BOOKING_FEE_REQUEST',
-    'BOOKING_FEE_APPROVE',
-    'BOOKING_FEE_DECLINE',
-    'PENALTY_CHARGE',
-    'SUBSCRIPTION_PAYMENT_COMPLETE',
+    // Subscription payments
+    'SUBSCRIPTION_INIT',
+    'SUBSCRIPTION_ACTIVATE',
+    'SUBSCRIPTION_GRANT_TRIAL',
+    'SUBSCRIPTION_MANUAL_PAYMENT',
 
     // Security - Authentication
     'PASSWORD_CHANGE',
@@ -27,11 +18,12 @@ export const CRITICAL_AUDITS: AuditAction[] = [
     '2FA_RESET_BY_ADMIN',
 
     // Critical Business Events
-    'APPOINTMENT_CANCEL',  // Refund implications
-    'APPOINTMENT_MISS',    // Penalty implications
-    'DISPUTE_CREATE',
-    'DISPUTE_RESOLVE_REFUND',
-    'DISPUTE_REJECT',
+    'APPOINTMENT_CANCEL',
+    'APPOINTMENT_MISS',
+    'NO_SHOW_FORGIVE',
+    'CUSTOMER_BLOCK_LIFT',
+    'CUSTOMER_BLOCK_MANUAL',
+    'NO_SHOW_POLICY_UPDATE',
     'USER_DEACTIVATE',
     'PROVIDER_REGISTER',
 ];
@@ -45,8 +37,6 @@ export const IMPORTANT_AUDITS: AuditAction[] = [
     'SERVICE_CREATE',
     'SERVICE_UPDATE',
     'SERVICE_DELETE',
-    'SUBSCRIPTION_CREATE',
-    'PAYMENT_INITIALIZE',
     'PROVIDER_UPDATE',
     'USER_UPDATE',
 ];

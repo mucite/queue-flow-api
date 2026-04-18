@@ -1,0 +1,334 @@
+import { Request, Response } from 'express';
+import crypto from 'crypto';
+import { Types } from 'mongoose';
+import User from '../models/User.js';
+import Subscription from '../models/Subscription.js';
+import SubscriptionPayment from '../models/SubscriptionPayment.js';
+import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service.js';
+import {
+    activateOrExtend,
+    getActiveSubscription,
+    getTierForProvider,
+    getUsageSnapshot,
+    grantTrial,
+    cancelAtPeriodEnd as svcCancelAtPeriodEnd,
+    scheduleTierChange,
+    isSubscriptionActive,
+} from '../services/subscription.service.js';
+import { TIERS, TierKey, listTiers } from '../config/tiers.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
+
+interface AuthRequest extends Request {
+    user?: any;
+}
+
+export const listPublicTiers = async (_req: Request, res: Response) => {
+    res.json({ tiers: listTiers() });
+};
+
+export const getMySubscription = async (req: AuthRequest, res: Response) => {
+    try {
+        const [sub, usage] = await Promise.all([
+            getActiveSubscription(req.user.id),
+            getUsageSnapshot(req.user.id),
+        ]);
+        const tier = sub ? TIERS[sub.tier] : TIERS.STARTER;
+        res.json({
+            subscription: sub,
+            active: isSubscriptionActive(sub),
+            tier,
+            usage,
+        });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const initializeSubscriptionPayment = async (req: AuthRequest, res: Response) => {
+    try {
+        const { tier, months = 1 } = req.body as { tier: TierKey; months?: number };
+        if (!tier || !TIERS[tier]) {
+            return res.status(400).json({ message: 'Invalid tier' });
+        }
+        const m = Math.max(1, Math.min(12, Number(months) || 1));
+
+        const user = await User.findById(req.user.id).select('firstName fatherName email phone businessName').lean();
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        const tierDef = TIERS[tier];
+        const amount = tierDef.priceEtb * m;
+        const txRef = generateTxRef();
+
+        const payment = await SubscriptionPayment.create({
+            providerId: req.user.id,
+            tier,
+            months: m,
+            amount,
+            chapaReference: txRef,
+            status: 'PENDING',
+        });
+
+        let chapa;
+        try {
+            chapa = await initializePayment({
+                amount,
+                email: user.email || `${user.phone}@placeholder.com`,
+                txRef,
+                firstName: user.firstName,
+                lastName: user.fatherName,
+                phone: user.phone,
+                customization: {
+                    title: 'Subscription',
+                    description: sanitizeChapaDescription(`${tierDef.label} plan ${m} month`),
+                },
+            });
+        } catch (chapaErr: any) {
+            payment.status = 'FAILED';
+            await payment.save();
+            throw chapaErr;
+        }
+
+        payment.chapaCheckoutUrl = chapa.data.checkout_url;
+        await payment.save();
+
+        void logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'SUBSCRIPTION_INIT',
+            resource: 'SubscriptionPayment',
+            resourceId: payment._id,
+            details: { tier, months: m, amount },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent'],
+        });
+
+        res.json({
+            paymentId: payment._id,
+            amount,
+            tier,
+            months: m,
+            chapaCheckoutUrl: chapa.data.checkout_url,
+            txRef,
+        });
+    } catch (err: any) {
+        console.error('[Subscription] initialize error:', err);
+        res.status(500).json({ message: err.message || 'Failed to initialize subscription payment' });
+    }
+};
+
+export const chapaWebhook = async (req: Request, res: Response) => {
+    try {
+        const webhookSecret = process.env.CHAPA_WEBHOOK_SECRET;
+        if (webhookSecret) {
+            const signature = (req.headers['chapa-signature'] || req.headers['x-chapa-signature']) as string | undefined;
+            const rawBody = (req as any).rawBody as Buffer | undefined;
+            if (!signature || !rawBody) {
+                return res.status(401).json({ message: 'Missing webhook signature' });
+            }
+            const expected = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+            if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
+                return res.status(401).json({ message: 'Invalid webhook signature' });
+            }
+        }
+
+        const { trx_ref, tx_ref, status } = req.body;
+        const txRef = trx_ref || tx_ref;
+        if (!txRef) return res.status(400).json({ message: 'Transaction reference missing' });
+
+        const payment = await SubscriptionPayment.findOne({ chapaReference: txRef });
+        if (!payment) return res.status(404).json({ message: 'Payment not found' });
+        if (payment.status === 'COMPLETED') return res.json({ message: 'Already processed' });
+
+        const verification = await verifyPayment(txRef);
+        if (verification.data.status === 'success' && status === 'success') {
+            payment.chapaReference = verification.data.reference;
+            await payment.save();
+            await finalizeSubscriptionPayment(payment);
+            return res.json({ message: 'Subscription activated' });
+        }
+
+        payment.status = 'FAILED';
+        await payment.save();
+        return res.json({ message: 'Payment verification failed' });
+    } catch (err: any) {
+        console.error('[Subscription] webhook error:', err);
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const checkSubscriptionPaymentStatus = async (req: AuthRequest, res: Response) => {
+    try {
+        const { paymentId } = req.params;
+        const payment = await SubscriptionPayment.findById(paymentId);
+        if (!payment) return res.status(404).json({ message: 'Payment not found' });
+        if (String(payment.providerId) !== String(req.user.id)) {
+            return res.status(403).json({ message: 'Forbidden' });
+        }
+
+        if (payment.status === 'PENDING') {
+            try {
+                const verification = await verifyPayment(payment.chapaReference);
+                if (verification.data.status === 'success') {
+                    payment.chapaReference = verification.data.reference;
+                    await payment.save();
+                    await finalizeSubscriptionPayment(payment);
+                }
+            } catch (err: any) {
+                console.error('[Subscription] verify error:', err.message);
+            }
+        }
+
+        const fresh = await SubscriptionPayment.findById(paymentId).lean();
+        res.json({
+            status: fresh?.status,
+            tier: fresh?.tier,
+            months: fresh?.months,
+            amount: fresh?.amount,
+            paidAt: fresh?.paidAt,
+        });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+async function finalizeSubscriptionPayment(payment: any) {
+    const claimed = await SubscriptionPayment.findOneAndUpdate(
+        { _id: payment._id, status: 'PENDING' },
+        { $set: { status: 'PROCESSING' } }
+    );
+    if (!claimed) return;
+
+    const sub = await activateOrExtend(payment.providerId, payment.tier, payment.months, {
+        paymentId: payment._id,
+    });
+
+    payment.status = 'COMPLETED';
+    payment.paidAt = new Date();
+    payment.subscriptionId = sub._id as Types.ObjectId;
+    await payment.save();
+
+    void logAudit({
+        userId: payment.providerId,
+        userRole: 'PROVIDER',
+        action: 'SUBSCRIPTION_ACTIVATE',
+        resource: 'Subscription',
+        resourceId: sub._id,
+        details: { tier: payment.tier, months: payment.months, amount: payment.amount },
+        status: 'SUCCESS',
+    });
+}
+
+export const cancelMySubscriptionAtPeriodEnd = async (req: AuthRequest, res: Response) => {
+    try {
+        const sub = await svcCancelAtPeriodEnd(req.user.id);
+        if (!sub) return res.status(404).json({ message: 'No subscription found' });
+        res.json({ subscription: sub });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const scheduleMyTierChange = async (req: AuthRequest, res: Response) => {
+    try {
+        const { tier } = req.body as { tier: TierKey };
+        if (!tier || !TIERS[tier]) return res.status(400).json({ message: 'Invalid tier' });
+        const sub = await scheduleTierChange(req.user.id, tier);
+        if (!sub) return res.status(404).json({ message: 'No subscription found' });
+        res.json({ subscription: sub });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const adminListSubscriptions = async (_req: AuthRequest, res: Response) => {
+    try {
+        const subs = await Subscription.find({})
+            .populate('providerId', 'firstName fatherName businessName phone email')
+            .sort({ currentPeriodEnd: 1 })
+            .lean();
+        res.json({ items: subs });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const adminGrantTrial = async (req: AuthRequest, res: Response) => {
+    try {
+        const { providerId, tier, trialDays = 14 } = req.body as { providerId: string; tier: TierKey; trialDays?: number };
+        if (!providerId || !tier || !TIERS[tier]) return res.status(400).json({ message: 'Invalid input' });
+        const sub = await grantTrial(providerId, tier, Number(trialDays) || 14, req.user.id);
+        void logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'SUBSCRIPTION_GRANT_TRIAL',
+            resource: 'Subscription',
+            resourceId: sub._id,
+            details: { providerId, tier, trialDays },
+        });
+        res.json({ subscription: sub });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const adminRecordManualPayment = async (req: AuthRequest, res: Response) => {
+    try {
+        const { providerId, tier, months = 1, amount, notes } = req.body as { providerId: string; tier: TierKey; months?: number; amount?: number; notes?: string };
+        if (!providerId || !tier || !TIERS[tier]) return res.status(400).json({ message: 'Invalid input' });
+        const m = Math.max(1, Math.min(12, Number(months) || 1));
+        const finalAmount = Number(amount) > 0 ? Number(amount) : TIERS[tier].priceEtb * m;
+
+        const payment = await SubscriptionPayment.create({
+            providerId,
+            tier,
+            months: m,
+            amount: finalAmount,
+            chapaReference: `manual_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            status: 'COMPLETED',
+            paidAt: new Date(),
+            manualPayment: true,
+            manualNotes: notes,
+            recordedBy: req.user.id,
+        });
+
+        const sub = await activateOrExtend(providerId, tier, m, {
+            paymentId: payment._id,
+            grantedBy: req.user.id,
+            notes,
+        });
+        payment.subscriptionId = sub._id as Types.ObjectId;
+        await payment.save();
+
+        void logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'SUBSCRIPTION_MANUAL_PAYMENT',
+            resource: 'Subscription',
+            resourceId: sub._id,
+            details: { providerId, tier, months: m, amount: finalAmount, notes },
+        });
+
+        res.json({ subscription: sub, payment });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const adminGetProviderSubscription = async (req: AuthRequest, res: Response) => {
+    try {
+        const providerId = String(req.params.providerId);
+        const [sub, usage, tier] = await Promise.all([
+            getActiveSubscription(providerId),
+            getUsageSnapshot(providerId),
+            getTierForProvider(providerId),
+        ]);
+        res.json({
+            subscription: sub,
+            active: isSubscriptionActive(sub),
+            tier,
+            usage,
+        });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};

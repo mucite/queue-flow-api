@@ -1,5 +1,4 @@
 import { Schema, model, Document, Types } from 'mongoose';
-import { DEFAULT_BOOKING_FEE } from '../config/env.js';
 
 export type ServiceCategory =
     | 'PASSPORT_IMMIGRATION'
@@ -37,7 +36,6 @@ export interface IService extends Document {
     branch?: string; // e.g., "Bole Branch", "Megenagna Office"
 
     slotInterval?: number;
-    bookingFee?: number;
     deskCount?: number;
     dailyCapacity?: number; // Auto-calculated from deskCount + hours + slotInterval
     status?: 'PENDING' | 'ACTIVE' | 'DECLINED';
@@ -90,7 +88,6 @@ const ServiceSchema = new Schema<IService>({
     branch: { type: String },
 
     slotInterval: { type: Number, default: 30 },
-    bookingFee: { type: Number, default: DEFAULT_BOOKING_FEE },
     deskCount: { type: Number, default: 1 },
     dailyCapacity: { type: Number },
     status: { type: String, enum: ['PENDING', 'ACTIVE', 'DECLINED'], default: 'PENDING' },

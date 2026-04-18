@@ -111,7 +111,6 @@ export const getServices = async (req: Request, res: Response) => {
                                 subCity: '$subCity',
                                 woreda: '$woreda',
                                 address: '$address',
-                                bookingFee: '$bookingFee',
                                 deskCount: '$deskCount',
                                 dailyCapacity: '$dailyCapacity',
                                 slotInterval: '$slotInterval',
@@ -238,7 +237,7 @@ export const getMvpServices = async (req: Request, res: Response) => {
         if (woreda) query.woreda = woreda;
 
         const services = await Service.find(query)
-            .select('name branch category subCity woreda address bookingFee deskCount dailyCapacity slotInterval availableDays startTime endTime breakPeriods')
+            .select('name branch category subCity woreda address deskCount dailyCapacity slotInterval availableDays startTime endTime breakPeriods')
             .sort({ category: 1, name: 1 })
             .lean();
 
@@ -289,7 +288,6 @@ export const getServiceCategories = async (req: Request, res: Response) => {
                 $group: {
                     _id: '$category',
                     count: { $sum: 1 },
-                    avgBookingFee: { $avg: '$bookingFee' },
                     totalCapacity: { $sum: '$dailyCapacity' }
                 }
             },

@@ -2,7 +2,6 @@ import { Request, Response } from 'express';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
 import Appointment from '../models/Appointment.js';
-import WalletTransaction from '../models/WalletTransaction.js';
 import { Request as ExpressRequest } from 'express';
 import SecurityEvent from '../models/SecurityEvent.js';
 import { sendToUser } from '../utils/eventBus.js';
@@ -301,152 +300,57 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ message: 'Cannot delete admin account' });
         }
 
-        // For PROVIDER: comprehensive deletion with refunds
         if (user.role === 'PROVIDER') {
-            // Step 1: Get all services for this provider
             const services = await Service.find({ providerUserId: id, deletedAt: null });
             const serviceIds = services.map(s => s._id);
 
             if (services.length > 0) {
-                // Step 2: Check for future appointments
-                const now = new Date();
-                const today = now.toISOString().split('T')[0]; // Format: YYYY-MM-DD
+                const today = new Date().toISOString().split('T')[0];
                 const futureAppointments = await Appointment.find({
                     serviceId: { $in: serviceIds },
                     appointmentDate: { $gte: today },
                     status: { $in: ['WAITING', 'SERVING', 'SCHEDULED'] }
-                }).populate('userId', 'walletDebt').lean();
+                }).select('_id userId queueNumber').lean();
 
-                // Step 3: Freeze all services (prevent new bookings)
                 await Service.updateMany(
                     { _id: { $in: serviceIds } },
-                    { status: 'DECLINED' } // Use DECLINED to prevent bookings
+                    { status: 'DECLINED' }
                 );
 
-                // Step 4: Freeze provider account
-                user.isFrozen = true;
-                user.frozenAt = new Date();
-                user.frozenReason = 'Provider account deleted - services frozen and customers refunded';
-                await user.save();
+                await Appointment.updateMany(
+                    { _id: { $in: futureAppointments.map(a => a._id) } },
+                    { $set: { status: 'CANCELLED', cancelledByRole: 'ADMIN', cancelledAt: new Date() } }
+                );
 
-                // Step 5: Process refunds for all affected customers (optimized batch processing)
-                const refundSummary = [];
-                const appointmentUpdates: any[] = [];
-                const userUpdates = new Map<string, number>(); // userId -> debtReduction
-                const walletTransactions: any[] = [];
-                const notifications: any[] = [];
-
-                // First pass: Prepare all updates
-                for (const appt of futureAppointments) {
-                    const userId = String(appt.userId._id);
-                    const bookingFee = appt.bookingFee || 0;
-                    const userWalletDebt = (appt.userId as any).walletDebt || 0;
-
-                    // Prepare appointment cancellation
-                    appointmentUpdates.push({
-                        updateOne: {
-                            filter: { _id: appt._id },
-                            update: { $set: { status: 'CANCELLED', cancelledByRole: 'ADMIN', cancelledAt: new Date() } }
-                        }
-                    });
-
-                    if (bookingFee > 0 && userWalletDebt > 0) {
-                        const debtReduction = Math.min(userWalletDebt, bookingFee);
-
-                        // Aggregate debt reductions by user
-                        userUpdates.set(userId, (userUpdates.get(userId) || 0) + debtReduction);
-
-                        // Prepare wallet transaction
-                        walletTransactions.push({
-                            userId,
-                            appointmentId: appt._id,
-                            type: 'DEBT_PAYMENT',
-                            reason: 'PROVIDER_DELETED_REFUND',
-                            amount: debtReduction,
-                            debtAmount: -debtReduction
-                        });
-
-                        refundSummary.push({
-                            customerId: userId,
-                            appointmentId: appt._id,
-                            refundAmount: bookingFee
-                        });
-                    }
-
-                    // Prepare notification
-                    notifications.push({
-                        userId,
+                futureAppointments.forEach(appt => {
+                    sendToUser(String(appt.userId), 'appointment-cancelled', {
                         appointmentId: appt._id,
                         queueNumber: appt.queueNumber,
-                        refundAmount: bookingFee
-                    });
-                }
-
-                // Second pass: Execute all updates in parallel batches
-                const batchOperations = [];
-
-                // Batch 1: Update all appointments
-                if (appointmentUpdates.length > 0) {
-                    batchOperations.push(Appointment.bulkWrite(appointmentUpdates));
-                }
-
-                // Batch 2: Update all user wallet debts
-                if (userUpdates.size > 0) {
-                    const userBulkOps = Array.from(userUpdates.entries()).map(([userId, debtReduction]) => ({
-                        updateOne: {
-                            filter: { _id: userId },
-                            update: { $inc: { walletDebt: -debtReduction } }
-                        }
-                    }));
-                    batchOperations.push(User.bulkWrite(userBulkOps));
-                }
-
-                // Batch 3: Create all wallet transactions
-                if (walletTransactions.length > 0) {
-                    batchOperations.push(WalletTransaction.insertMany(walletTransactions));
-                }
-
-                // Execute all batches in parallel
-                await Promise.all(batchOperations);
-
-                // Send notifications (non-blocking)
-                notifications.forEach(notif => {
-                    sendToUser(notif.userId, 'appointment-cancelled-refund', {
-                        appointmentId: notif.appointmentId,
-                        queueNumber: notif.queueNumber,
-                        refundAmount: notif.refundAmount,
-                        reason: 'Service provider no longer available'
+                        reason: 'Service provider no longer available',
                     });
                 });
 
-                // Step 6: Soft delete provider (keep for audit trail)
                 await User.findByIdAndUpdate(
                     id,
-                    { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
+                    { isActive: false, isFrozen: true, frozenAt: new Date(), frozenReason: 'Provider deleted', deletedAt: new Date(), deletedBy: req.user.id }
                 );
 
-                // Notify provider
                 sendToUser(String(id), 'account-deleted', {
                     reason: 'Your account has been deleted by admin',
-                    refundedAppointments: refundSummary.length
+                    cancelledAppointments: futureAppointments.length,
                 });
 
-                // Invalidate provider service cache
                 await cacheService.del(`provider:services:${id}`);
 
                 res.json({
                     success: true,
-                    message: 'Provider deleted, services frozen, and customers refunded',
-                    refundedAppointments: refundSummary.length,
-                    frozenServices: services.length
+                    message: 'Provider deleted and services frozen',
+                    cancelledAppointments: futureAppointments.length,
+                    frozenServices: services.length,
                 });
             } else {
-                // No services - hard delete provider
                 await User.findByIdAndDelete(id);
-
-                // Invalidate provider service cache
                 await cacheService.del(`provider:services:${id}`);
-
                 res.json({ success: true, message: 'Provider deleted (no services found)' });
             }
         } else if (user.role === 'STAFF') {

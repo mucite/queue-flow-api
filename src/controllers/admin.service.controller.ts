@@ -282,7 +282,7 @@ export const getPendingActivation = async (req: AuthRequest, res: Response) => {
         }
 
         const services = await Service.find(query)
-            .select('name branch category priority subCity woreda address bookingFee deskCount dailyCapacity')
+            .select('name branch category priority subCity woreda address deskCount dailyCapacity')
             .sort({ priority: 1, createdAt: 1 })
             .lean();
 

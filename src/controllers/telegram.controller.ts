@@ -6,8 +6,7 @@ import OTP from '../models/OTP.js';
 import { verifyInitData } from '../services/telegram.service.js';
 import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
-import { initializeBookingPayment } from './payment.controller.js';
-import { CHAPA_RETURN_URL_TELEGRAM } from '../config/env.js';
+import { createAppointment } from './appointment.controller.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 
@@ -280,12 +279,10 @@ export const telegramLink = async (req: Request, res: Response) => {
 
 /**
  * POST /api/telegram/book
- * Wraps initializeBookingPayment with a Telegram-specific Chapa return URL
- * so Chapa redirects to /tg/payment-success instead of the web app's /payment-success.
+ * Direct booking from Telegram Mini App — no customer payment.
  */
 export const telegramBook = (req: Request, res: Response) => {
-    (req as any).body._telegramReturnUrl = CHAPA_RETURN_URL_TELEGRAM;
-    return initializeBookingPayment(req as any, res);
+    return createAppointment(req as any, res);
 };
 
 /**
