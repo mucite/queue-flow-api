@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import Subscription, { ISubscription, SubscriptionStatus } from '../models/Subscription.js';
+import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
 import Appointment from '../models/Appointment.js';
@@ -101,6 +102,64 @@ export const getRefundEligibility = (sub: ISubscription | null | undefined): { e
     if (!sub || !sub.firstPaidAt || sub.refundedAt) return { eligible: false };
     const eligibleUntil = new Date(sub.firstPaidAt.getTime() + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     return { eligible: eligibleUntil.getTime() > Date.now(), eligibleUntil };
+};
+
+/**
+ * Replay COMPLETED non-refunded payments through the activateOrExtend pro-rate logic
+ * to recover the correct currentPeriodEnd. Used to repair records bloated by the
+ * pre-pro-rate implementation that just stacked months on top of carried time.
+ */
+export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike): Promise<ISubscription | null> => {
+    const payments = await SubscriptionPayment.find({
+        providerId,
+        status: 'COMPLETED',
+    }).sort({ paidAt: 1, createdAt: 1 }).lean();
+
+    if (payments.length === 0) return null;
+
+    let endMs = 0;
+    let currentTier: TierKey = payments[0].tier as TierKey;
+    const firstPaidAtMs = new Date(payments[0].paidAt || payments[0].createdAt).getTime();
+
+    for (const p of payments) {
+        const paidAtMs = new Date(p.paidAt || p.createdAt).getTime();
+        const tier = p.tier as TierKey;
+        const newPrice = TIERS[tier]?.priceEtb ?? 0;
+
+        let carriedMs = 0;
+        if (endMs > paidAtMs) {
+            const remainingMs = endMs - paidAtMs;
+            if (currentTier === tier) {
+                carriedMs = remainingMs;
+            } else {
+                const oldPrice = TIERS[currentTier]?.priceEtb ?? 0;
+                if (oldPrice > 0 && newPrice > 0 && newPrice > oldPrice) {
+                    carriedMs = Math.floor(remainingMs * (oldPrice / newPrice));
+                } else {
+                    carriedMs = remainingMs;
+                }
+            }
+        }
+        endMs = paidAtMs + carriedMs + p.months * MS_PER_MONTH;
+        currentTier = tier;
+    }
+
+    const now = Date.now();
+    const status: SubscriptionStatus = endMs > now ? 'ACTIVE' : 'EXPIRED';
+
+    const sub = await Subscription.findOneAndUpdate(
+        { providerId },
+        {
+            tier: currentTier,
+            status,
+            currentPeriodEnd: new Date(endMs),
+            firstPaidAt: new Date(firstPaidAtMs),
+            $unset: { refundedAt: 1 },
+        },
+        { new: true }
+    );
+    if (sub) await cacheService.invalidateServiceList('services:list:*');
+    return sub;
 };
 
 export const scheduleTierChange = async (providerId: ObjectIdLike, tier: TierKey) => {

@@ -13,6 +13,7 @@ import {
     scheduleTierChange,
     isSubscriptionActive,
     getRefundEligibility,
+    recomputeSubscriptionFromPayments,
     REFUND_WINDOW_DAYS,
 } from '../services/subscription.service.js';
 import { TIERS, TierKey, listTiers } from '../config/tiers.js';
@@ -389,6 +390,32 @@ export const adminRecordManualPayment = async (req: AuthRequest, res: Response) 
         });
 
         res.json({ subscription: sub, payment });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+export const adminRecomputeSubscription = async (req: AuthRequest, res: Response) => {
+    try {
+        const providerId = String(req.params.providerId);
+        const sub = await recomputeSubscriptionFromPayments(providerId);
+        if (!sub) return res.status(404).json({ message: 'No completed payments to replay' });
+
+        void logAudit({
+            userId: req.user.id,
+            userRole: req.user.role,
+            action: 'SUBSCRIPTION_RECOMPUTE',
+            resource: 'Subscription',
+            resourceId: sub._id,
+            details: {
+                providerId,
+                tier: sub.tier,
+                status: sub.status,
+                currentPeriodEnd: sub.currentPeriodEnd,
+            },
+        });
+
+        res.json({ subscription: sub });
     } catch (err: any) {
         res.status(500).json({ message: err.message });
     }

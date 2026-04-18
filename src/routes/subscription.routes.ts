@@ -10,6 +10,7 @@ import {
     scheduleMyTierChange,
     adminListSubscriptions,
     adminRecordManualPayment,
+    adminRecomputeSubscription,
     adminGetProviderSubscription,
 } from '../controllers/subscription.controller.js';
 import auth from '../middleware/auth.js';
@@ -70,6 +71,13 @@ router.get('/admin/provider/:providerId',
     role('ADMIN'),
     validate([validators.mongoId('providerId')]),
     adminGetProviderSubscription
+);
+
+router.post('/admin/recompute/:providerId',
+    auth,
+    role('ADMIN'),
+    validate([validators.mongoId('providerId')]),
+    adminRecomputeSubscription
 );
 
 export default router;
