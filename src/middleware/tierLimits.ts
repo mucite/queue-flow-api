@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import { canAddStaff, canAddService, canAddBranch, canCreateAppointment } from '../services/subscription.service.js';
+import { canAddStaff, canAddService, canCreateAppointment, getTierForProvider } from '../services/subscription.service.js';
+import { isUnlimited } from '../config/tiers.js';
+import Service from '../models/Service.js';
 
 type AuthRequest = Request & { user?: any };
 
@@ -28,7 +30,40 @@ const enforce = (checker: LimitChecker, providerIdFromReq: (req: AuthRequest) =>
 
 export const enforceStaffLimit = enforce(canAddStaff, req => req.user?.id);
 export const enforceServiceLimit = enforce(canAddService, req => req.user?.id);
-export const enforceBranchLimit = enforce(canAddBranch, req => req.user?.id);
+
+/**
+ * Branch-aware: only blocks when the new service would introduce a branch
+ * that doesn't already exist for this provider.
+ */
+export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+        const providerId = req.user?.id;
+        if (!providerId) return next();
+
+        const tier = await getTierForProvider(providerId);
+        if (isUnlimited(tier.maxBranches)) return next();
+
+        const newBranch = (req.body?.branch && String(req.body.branch).trim()) || 'default';
+        const services = await Service.find({ providerUserId: providerId, deletedAt: null })
+            .select('branch').lean();
+        const existing = new Set(services.map(s => s.branch || 'default'));
+
+        if (existing.has(newBranch)) return next();
+
+        if (existing.size >= tier.maxBranches) {
+            return res.status(403).json({
+                error: 'TIER_LIMIT_REACHED',
+                message: `Branch limit reached (${existing.size}/${tier.maxBranches}). Upgrade your plan to add more branches.`,
+                current: existing.size,
+                limit: tier.maxBranches,
+            });
+        }
+        next();
+    } catch (err: any) {
+        console.error('[TierLimit] branch check failed:', err.message);
+        next();
+    }
+};
 
 export const enforceAppointmentLimitByService = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {

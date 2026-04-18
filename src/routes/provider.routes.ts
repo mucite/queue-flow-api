@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
+import { enforceServiceLimit, enforceStaffLimit } from '../middleware/tierLimits.js';
 import { registerProvider, getMyServices, getMyStaff, registerProviderStaff, createProviderService, updateProviderService, getMyProfile, updateMyProfile, deleteProviderService, deleteProviderStaff, updateProviderStaff, deleteProviderAccount } from '../controllers/provider.controller.js';
 
 const router = Router();
@@ -14,13 +15,13 @@ router.delete('/me', auth, role('PROVIDER'), deleteProviderAccount);
 
 // Service routes
 router.get('/me/services', auth, role('PROVIDER'), getMyServices);
-router.post('/me/services', auth, role('PROVIDER'), createProviderService);
+router.post('/me/services', auth, role('PROVIDER'), enforceServiceLimit, createProviderService);
 router.patch('/me/services/:id', auth, role('PROVIDER'), updateProviderService);
 router.delete('/me/services/:id', auth, role('PROVIDER'), deleteProviderService);
 
 // Staff routes
 router.get('/me/staff', auth, role('PROVIDER'), getMyStaff);
-router.post('/me/staff', auth, role('PROVIDER'), registerProviderStaff);
+router.post('/me/staff', auth, role('PROVIDER'), enforceStaffLimit, registerProviderStaff);
 router.patch('/me/staff/:id', auth, role('PROVIDER'), updateProviderStaff);
 router.delete('/me/staff/:id', auth, role('PROVIDER'), deleteProviderStaff);
 

@@ -103,7 +103,7 @@ export const getUsageSnapshot = async (providerId: ObjectIdLike): Promise<UsageS
 
     const branches = new Set(services.map(s => s.branch || 'default').filter(Boolean));
     const serviceCount = services.length;
-    const branchCount = branches.size || 1;
+    const branchCount = branches.size;
 
     const monthStart = new Date();
     monthStart.setUTCDate(1);
