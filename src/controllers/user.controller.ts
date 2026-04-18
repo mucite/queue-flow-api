@@ -10,10 +10,6 @@ import { sendSMS } from '../services/sms.service.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { cacheService } from '../services/cache.service.js';
-import { grantTrial, getActiveSubscription } from '../services/subscription.service.js';
-
-const DEFAULT_TRIAL_DAYS = 14;
-
 interface AuthRequest extends ExpressRequest {
     user?: any;
 }
@@ -134,7 +130,7 @@ export const approveProviderService = async (req: Request, res: Response) => {
 
         res.json(service);
 
-        // Fire-and-forget: activate provider account + grant trial + notify + invalidate cache
+        // Fire-and-forget: activate provider account + notify + invalidate cache
         if (service.providerUserId) {
             void (async () => {
                 try {
@@ -144,26 +140,17 @@ export const approveProviderService = async (req: Request, res: Response) => {
                         invalidateProviderStatus(String(service.providerUserId))
                     ]);
 
-                    const existingSub = await getActiveSubscription(String(service.providerUserId));
-                    if (!existingSub) {
-                        try {
-                            await grantTrial(String(service.providerUserId), 'STARTER', DEFAULT_TRIAL_DAYS);
-                        } catch (err: any) {
-                            console.error('[approveProviderService] Trial grant failed:', err.message);
-                        }
-                    }
-
                     if (provider) {
                         let notified = false;
                         if ((provider as any).telegramChatId) {
                             notified = await sendTelegramMessage(
                                 (provider as any).telegramChatId,
-                                `✅ <b>ተፈቅዷል!</b>\n\nመለያዎ አሁን ንቁ ነው። ${DEFAULT_TRIAL_DAYS} ቀን ነፃ ሙከራ ተጀምሯል። teraye.com ላይ ይግቡ።`,
+                                `✅ <b>ተፈቅዷል!</b>\n\nመለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ እና እቅድዎን ያንቁ።`,
                                 'HTML'
                             );
                         }
                         if (!notified) {
-                            await sendSMS((provider as any).phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። ${DEFAULT_TRIAL_DAYS} ቀን ነፃ ሙከራ ተጀምሯል። teraye.com ላይ ይግቡ።`);
+                            await sendSMS((provider as any).phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ እና እቅድዎን ያንቁ።`);
                         }
                     }
                 } catch (err: any) {

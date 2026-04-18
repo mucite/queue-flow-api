@@ -4,13 +4,12 @@ import { Types } from 'mongoose';
 import User from '../models/User.js';
 import Subscription from '../models/Subscription.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
-import { initializePayment, verifyPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service.js';
+import { initializePayment, verifyPayment, refundPayment, generateTxRef, sanitizeChapaDescription } from '../services/chapa.service.js';
 import {
     activateOrExtend,
     getActiveSubscription,
     getTierForProvider,
     getUsageSnapshot,
-    grantTrial,
     cancelAtPeriodEnd as svcCancelAtPeriodEnd,
     scheduleTierChange,
     isSubscriptionActive,
@@ -31,9 +30,10 @@ export const listPublicTiers = async (_req: Request, res: Response) => {
 
 export const getMySubscription = async (req: AuthRequest, res: Response) => {
     try {
-        const [sub, usage] = await Promise.all([
+        const [sub, usage, user] = await Promise.all([
             getActiveSubscription(req.user.id),
             getUsageSnapshot(req.user.id),
+            User.findById(req.user.id).select('preferredTier').lean(),
         ]);
         const tier = sub ? TIERS[sub.tier] : TIERS.STARTER;
         const refund = getRefundEligibility(sub);
@@ -42,6 +42,7 @@ export const getMySubscription = async (req: AuthRequest, res: Response) => {
             active: isSubscriptionActive(sub),
             tier,
             usage,
+            preferredTier: user?.preferredTier,
             refund: {
                 windowDays: REFUND_WINDOW_DAYS,
                 eligible: refund.eligible,
@@ -243,12 +244,31 @@ export const requestRefund = async (req: AuthRequest, res: Response) => {
         const payment = await SubscriptionPayment.findOne({
             providerId: req.user.id,
             status: 'COMPLETED',
+            manualPayment: { $ne: true },
         }).sort({ paidAt: -1 });
         if (!payment) return res.status(404).json({ message: 'No completed payment to refund' });
+
+        let chapaRefundId: string | undefined;
+        let chapaStatus: string | undefined;
+        try {
+            const chapaRes = await refundPayment(
+                payment.chapaReference,
+                payment.amount,
+                `14-day money-back guarantee — subscription ${sub.tier}`
+            );
+            chapaRefundId = chapaRes.data?.refund_id;
+            chapaStatus = chapaRes.data?.status;
+        } catch (chapaErr: any) {
+            console.error('[Subscription] Chapa refund failed:', chapaErr.message);
+            return res.status(502).json({
+                message: chapaErr.message || 'Payment gateway refund failed. Please try again shortly.',
+            });
+        }
 
         const refundedAt = new Date();
         payment.status = 'REFUNDED';
         payment.refundedAt = refundedAt;
+        if (chapaRefundId) payment.refundReference = chapaRefundId;
         await payment.save();
 
         sub.status = 'CANCELLED';
@@ -268,18 +288,23 @@ export const requestRefund = async (req: AuthRequest, res: Response) => {
                 amount: payment.amount,
                 paymentId: payment._id,
                 chapaReference: payment.chapaReference,
+                chapaRefundId,
+                chapaStatus,
             },
             ip: getClientIp(req),
             userAgent: req.headers['user-agent'],
         });
 
         res.json({
-            message: 'Refund requested. We will process it within 1-2 business days.',
+            message: chapaStatus === 'success'
+                ? 'Refund issued. It will land in your account within Chapa\'s standard timeline.'
+                : 'Refund submitted. Chapa will process it within 1-2 business days.',
             subscription: sub,
             payment: {
                 id: payment._id,
                 amount: payment.amount,
                 chapaReference: payment.chapaReference,
+                refundReference: chapaRefundId,
             },
         });
     } catch (err: any) {
@@ -317,25 +342,6 @@ export const adminListSubscriptions = async (_req: AuthRequest, res: Response) =
             .sort({ currentPeriodEnd: 1 })
             .lean();
         res.json({ items: subs });
-    } catch (err: any) {
-        res.status(500).json({ message: err.message });
-    }
-};
-
-export const adminGrantTrial = async (req: AuthRequest, res: Response) => {
-    try {
-        const { providerId, tier, trialDays = 14 } = req.body as { providerId: string; tier: TierKey; trialDays?: number };
-        if (!providerId || !tier || !TIERS[tier]) return res.status(400).json({ message: 'Invalid input' });
-        const sub = await grantTrial(providerId, tier, Number(trialDays) || 14, req.user.id);
-        void logAudit({
-            userId: req.user.id,
-            userRole: req.user.role,
-            action: 'SUBSCRIPTION_GRANT_TRIAL',
-            resource: 'Subscription',
-            resourceId: sub._id,
-            details: { providerId, tier, trialDays },
-        });
-        res.json({ subscription: sub });
     } catch (err: any) {
         res.status(500).json({ message: err.message });
     }

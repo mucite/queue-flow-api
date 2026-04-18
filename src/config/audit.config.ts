@@ -9,7 +9,6 @@ export const CRITICAL_AUDITS: AuditAction[] = [
     // Subscription payments
     'SUBSCRIPTION_INIT',
     'SUBSCRIPTION_ACTIVATE',
-    'SUBSCRIPTION_GRANT_TRIAL',
     'SUBSCRIPTION_MANUAL_PAYMENT',
 
     // Security - Authentication

@@ -43,6 +43,7 @@ export interface IUser extends Document {
     telegramChatId?: string;
     telegramLinkedAt?: Date;
     preferredLanguage?: 'am' | 'en';
+    preferredTier?: 'STARTER' | 'GROWTH' | 'PRO';
 }
 
 const UserSchema = new Schema<IUser>({
@@ -88,6 +89,7 @@ const UserSchema = new Schema<IUser>({
     telegramChatId: { type: String },
     telegramLinkedAt: { type: Date },
     preferredLanguage: { type: String, enum: ['am', 'en'], default: 'am' },
+    preferredTier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'] },
 }, { timestamps: true });
 
 UserSchema.index({ telegramId: 1 }, { sparse: true, unique: true });

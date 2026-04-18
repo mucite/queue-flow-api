@@ -1,7 +1,7 @@
 import { Schema, model, Document, Types } from 'mongoose';
 import type { TierKey } from '../config/tiers.js';
 
-export type SubscriptionStatus = 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'CANCELLED' | 'EXPIRED';
+export type SubscriptionStatus = 'ACTIVE' | 'PAST_DUE' | 'CANCELLED' | 'EXPIRED';
 
 export interface ISubscription extends Document {
     providerId: Types.ObjectId;
@@ -9,7 +9,6 @@ export interface ISubscription extends Document {
     status: SubscriptionStatus;
     currentPeriodStart: Date;
     currentPeriodEnd: Date;
-    trialEndsAt?: Date;
     firstPaidAt?: Date;
     refundedAt?: Date;
     autoRenew: boolean;
@@ -27,13 +26,12 @@ const SubscriptionSchema = new Schema<ISubscription>({
     tier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'], required: true },
     status: {
         type: String,
-        enum: ['TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELLED', 'EXPIRED'],
+        enum: ['ACTIVE', 'PAST_DUE', 'CANCELLED', 'EXPIRED'],
         required: true,
-        default: 'TRIALING'
+        default: 'ACTIVE'
     },
     currentPeriodStart: { type: Date, required: true },
     currentPeriodEnd: { type: Date, required: true },
-    trialEndsAt: { type: Date },
     firstPaidAt: { type: Date },
     refundedAt: { type: Date },
     autoRenew: { type: Boolean, default: true },

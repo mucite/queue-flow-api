@@ -64,36 +64,6 @@ export const getRefundEligibility = (sub: ISubscription | null | undefined): { e
     return { eligible: eligibleUntil.getTime() > Date.now(), eligibleUntil };
 };
 
-export const grantTrial = async (
-    providerId: ObjectIdLike,
-    tier: TierKey,
-    trialDays: number,
-    grantedBy?: ObjectIdLike
-): Promise<ISubscription> => {
-    const now = new Date();
-    const end = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000);
-    const existing = await Subscription.findOne({ providerId });
-    if (existing) {
-        existing.tier = tier;
-        existing.status = 'TRIALING';
-        existing.currentPeriodStart = now;
-        existing.currentPeriodEnd = end;
-        existing.trialEndsAt = end;
-        existing.grantedBy = grantedBy as any;
-        await existing.save();
-        return existing;
-    }
-    return Subscription.create({
-        providerId,
-        tier,
-        status: 'TRIALING',
-        currentPeriodStart: now,
-        currentPeriodEnd: end,
-        trialEndsAt: end,
-        grantedBy,
-    });
-};
-
 export const cancelAtPeriodEnd = async (providerId: ObjectIdLike) => {
     return Subscription.findOneAndUpdate(
         { providerId },
@@ -196,7 +166,7 @@ export const canCreateAppointment = async (providerId: ObjectIdLike): Promise<Li
 export const expireOverdueSubscriptions = async (): Promise<number> => {
     const now = new Date();
     const result = await Subscription.updateMany(
-        { status: { $in: ['ACTIVE', 'TRIALING'] }, currentPeriodEnd: { $lt: now } },
+        { status: 'ACTIVE', currentPeriodEnd: { $lt: now } },
         { $set: { status: 'EXPIRED' as SubscriptionStatus } }
     );
     return result.modifiedCount;

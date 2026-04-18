@@ -10,7 +10,6 @@ import {
     requestRefund,
     scheduleMyTierChange,
     adminListSubscriptions,
-    adminGrantTrial,
     adminRecordManualPayment,
     adminGetProviderSubscription,
 } from '../controllers/subscription.controller.js';
@@ -55,17 +54,6 @@ router.post('/schedule-tier-change',
 );
 
 router.get('/admin/all', auth, role('ADMIN'), adminListSubscriptions);
-
-router.post('/admin/grant-trial',
-    auth,
-    role('ADMIN'),
-    validate([
-        body('providerId').isMongoId(),
-        body('tier').isIn(['STARTER', 'GROWTH', 'PRO']),
-        body('trialDays').optional().isInt({ min: 1, max: 365 }),
-    ]),
-    adminGrantTrial
-);
 
 router.post('/admin/manual-payment',
     auth,

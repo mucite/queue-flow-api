@@ -149,8 +149,9 @@ export const registerProvider = async (req: Request, res: Response) => {
         const {
             firstName, fatherName, grandfatherName, phone, email, password,
             businessName, licenseNumber, category, address, buildingName,
-            subCity, woreda, serviceList, deskCount, slotInterval,
+            subCity, woreda, serviceList, deskCount, slotInterval, preferredTier,
         } = req.body;
+        const validTier = ['STARTER', 'GROWTH', 'PRO'].includes(preferredTier) ? preferredTier : undefined;
 
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
@@ -215,7 +216,8 @@ export const registerProvider = async (req: Request, res: Response) => {
             role: 'PROVIDER', businessName, licenseNumber,
             address, buildingName,
             providerSubCity: subCity, providerWoreda: woreda,
-            isActive: false
+            isActive: false,
+            ...(validTier && { preferredTier: validTier }),
         });
 
         // Create services
