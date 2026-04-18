@@ -401,18 +401,6 @@ export const logout = async (req: Request, res: Response) => {
         }
     }
 
-    if (user) {
-        void logAudit({
-            userId: user.id,
-            userRole: user.role,
-            action: 'LOGOUT',
-            resource: 'User',
-            resourceId: user.id,
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent']
-        });
-    }
-
     res.clearCookie('qf_token', {
         httpOnly: true,
         sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',

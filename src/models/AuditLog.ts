@@ -2,7 +2,7 @@ import { Schema, model, Document, Types } from 'mongoose';
 
 export type AuditAction =
     // Authentication
-    | 'LOGIN' | 'LOGOUT' | 'REGISTER' | 'QUICK_REGISTER' | 'PASSWORD_CHANGE' | 'OTP_REQUESTED' | 'PHONE_VERIFIED' | 'OTP_RETRIEVED'
+    | 'LOGIN' | 'REGISTER' | 'QUICK_REGISTER' | 'PASSWORD_CHANGE' | 'OTP_REQUESTED' | 'PHONE_VERIFIED' | 'OTP_RETRIEVED'
     // Two-Factor Authentication
     | 'BUSINESS_LOGIN_INITIATED' | '2FA_SETUP_INITIATED' | '2FA_ENABLED' | 'LOGIN_WITH_2FA' | 'LOGIN_WITH_BACKUP_CODE' | '2FA_RESET_BY_ADMIN'
     // Service Management
@@ -12,7 +12,7 @@ export type AuditAction =
     // Staff Management
     | 'STAFF_CREATE' | 'STAFF_UPDATE' | 'STAFF_DELETE'
     // User Management
-    | 'USER_UPDATE' | 'USER_DELETE' | 'USER_DEACTIVATE' | 'USER_REACTIVATE'
+    | 'USER_UPDATE' | 'USER_DEACTIVATE' | 'USER_REACTIVATE'
     // Provider Management
     | 'PROVIDER_REGISTER' | 'PROVIDER_UPDATE' | 'PROVIDER_DELETE'
     // Admin Actions
@@ -20,11 +20,7 @@ export type AuditAction =
     // No-Show Management (business-side)
     | 'NO_SHOW_POLICY_UPDATE' | 'NO_SHOW_FORGIVE' | 'CUSTOMER_BLOCK_LIFT' | 'CUSTOMER_BLOCK_MANUAL'
     // Subscription (B2B)
-    | 'SUBSCRIPTION_INIT' | 'SUBSCRIPTION_ACTIVATE' | 'SUBSCRIPTION_MANUAL_PAYMENT' | 'SUBSCRIPTION_REFUND_REQUESTED'
-    // Telegram Integration
-    | 'TELEGRAM_ACCOUNT_LINKED'
-    // Other
-    | 'SLOT_UPDATE';
+    | 'SUBSCRIPTION_INIT' | 'SUBSCRIPTION_ACTIVATE' | 'SUBSCRIPTION_MANUAL_PAYMENT' | 'SUBSCRIPTION_REFUND_REQUESTED';
 
 export type UserRole = 'CUSTOMER' | 'STAFF' | 'PROVIDER' | 'ADMIN' | 'SYSTEM';
 

@@ -42,9 +42,7 @@ export const IMPORTANT_AUDITS: AuditAction[] = [
 
 // LOW PRIORITY: Consider removing or sampling
 export const LOW_PRIORITY_AUDITS: AuditAction[] = [
-    'LOGOUT',              // Not useful
     'REGISTER',            // Redundant with User model
-    'SLOT_UPDATE',         // Too frequent, use model timestamps
     'STAFF_CREATE',        // Redundant with Staff model
     'STAFF_UPDATE',        // Redundant with Staff model
     'STAFF_DELETE',        // Redundant with Staff model
