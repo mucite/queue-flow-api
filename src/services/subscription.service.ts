@@ -50,14 +50,19 @@ export const activateOrExtend = async (
         if (existing.tier === tier) {
             carriedMs = remainingMs;
         } else {
-            // Tier change: convert remaining value at old-tier price to
-            // equivalent days at new-tier price, so a Starter→Growth upgrade
-            // doesn't grant Growth service for time paid at Starter rates.
             const oldPrice = TIERS[existing.tier as TierKey]?.priceEtb ?? 0;
             const newPrice = TIERS[tier]?.priceEtb ?? 0;
-            carriedMs = oldPrice > 0 && newPrice > 0
-                ? Math.floor(remainingMs * (oldPrice / newPrice))
-                : remainingMs;
+            if (oldPrice > 0 && newPrice > 0 && newPrice > oldPrice) {
+                // Upgrade: convert remaining value at old price to fewer days
+                // at the higher new price, so users can't pay Starter rates
+                // for Growth service during carried-over time.
+                carriedMs = Math.floor(remainingMs * (oldPrice / newPrice));
+            } else {
+                // Downgrade or custom-priced tier: carry time as-is. We never
+                // expand time on a downgrade — that would reward paying for
+                // a lower plan with more calendar days than the user bought.
+                carriedMs = remainingMs;
+            }
         }
     }
 

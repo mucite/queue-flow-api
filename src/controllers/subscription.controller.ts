@@ -66,6 +66,21 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
         if (!user) return res.status(404).json({ message: 'User not found' });
 
         const tierDef = TIERS[tier];
+
+        const existing = await getActiveSubscription(req.user.id);
+        if (existing && isSubscriptionActive(existing) && !existing.refundedAt) {
+            const currentPrice = TIERS[existing.tier as TierKey]?.priceEtb ?? 0;
+            if (currentPrice > 0 && tierDef.priceEtb > 0 && tierDef.priceEtb < currentPrice) {
+                return res.status(400).json({
+                    message: 'Your current plan is still active. To move to a cheaper plan, schedule the change — it will take effect when your current period ends.',
+                    code: 'DOWNGRADE_BLOCKED',
+                    scheduleEndpoint: '/subscriptions/schedule-tier-change',
+                    currentTier: existing.tier,
+                    currentPeriodEnd: existing.currentPeriodEnd,
+                });
+            }
+        }
+
         const amount = tierDef.priceEtb * m;
         const txRef = generateTxRef();
 
