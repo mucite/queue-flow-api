@@ -56,7 +56,7 @@ export const TIERS: Record<TierKey, Tier> = {
         target: 'Multi-branch, hospital, bank',
         maxStaff: UNLIMITED,
         maxServices: UNLIMITED,
-        maxBranches: UNLIMITED,
+        maxBranches: 5,
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
         priorityReminders: true,
