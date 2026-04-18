@@ -337,7 +337,7 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
 export const createProviderService = async (req: AuthRequest, res: Response) => {
     try {
         const {
-            name, category, subCity, woreda, deskCount, slotInterval,
+            name, category, subCity, woreda, branch, deskCount, slotInterval,
             maxWalkInsPerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes
@@ -389,14 +389,15 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
         const service = await Service.create({
             name,
             category: category || 'OTHER',
-            subCity: provider.providerSubCity,
-            woreda: provider.providerWoreda,
+            subCity: (typeof subCity === 'string' && subCity.trim()) || provider.providerSubCity,
+            woreda: (typeof woreda === 'string' && woreda.trim()) || provider.providerWoreda,
             providerName: provider.businessName,
             deskCount: Number(deskCount) || 1,
             slotInterval: Number(slotInterval) || 30,
             status: 'PENDING',
             providerUserId: req.user.id,
             address, publicSlug,
+            ...(typeof branch === 'string' && branch.trim() && { branch: branch.trim() }),
             ...(typeof area === 'string' && area.trim() && { area: area.trim() }),
             ...(typeof landmark === 'string' && landmark.trim() && { landmark: landmark.trim() }),
             ...(typeof mapUrl === 'string' && mapUrl.trim() && { mapUrl: mapUrl.trim() }),
@@ -436,7 +437,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
         }
 
         const {
-            name, subCity, woreda, deskCount, slotInterval,
+            name, subCity, woreda, branch, deskCount, slotInterval,
             maxWalkInsPerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes
@@ -447,16 +448,10 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
         if (area !== undefined) service.area = typeof area === 'string' ? area.trim() : area;
         if (landmark !== undefined) service.landmark = typeof landmark === 'string' ? landmark.trim() : landmark;
         if (mapUrl !== undefined) service.mapUrl = typeof mapUrl === 'string' ? mapUrl.trim() : mapUrl;
+        if (branch !== undefined) service.branch = typeof branch === 'string' ? branch.trim() || undefined : branch;
 
-        // Update location
-        const provider = await User.findById(req.user.id).select('providerSubCity providerWoreda');
-        if (provider?.providerSubCity && provider?.providerWoreda) {
-            service.subCity = provider.providerSubCity;
-            service.woreda = provider.providerWoreda;
-        } else {
-            if (subCity) service.subCity = subCity;
-            if (woreda) service.woreda = woreda;
-        }
+        if (typeof subCity === 'string' && subCity.trim()) service.subCity = subCity.trim();
+        if (typeof woreda === 'string' && woreda.trim()) service.woreda = woreda.trim();
 
         // Update desk count
         if (deskCount) {
