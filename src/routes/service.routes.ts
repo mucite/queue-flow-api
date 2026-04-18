@@ -19,6 +19,7 @@ router.get('/',
         query('showAll').optional().isBoolean().withMessage('showAll must be boolean'),
         query('category').optional().isString().withMessage('category must be string'),
         query('subCity').optional().isString().withMessage('subCity must be string'),
+        query('telegramOnly').optional().isBoolean().withMessage('telegramOnly must be boolean'),
     ]),
     getServices
 );

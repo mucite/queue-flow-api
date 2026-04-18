@@ -7,6 +7,8 @@ import { verifyInitData } from '../services/telegram.service.js';
 import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { createAppointment } from './appointment.controller.js';
+import Service from '../models/Service.js';
+import { canUseTelegramMiniApp } from '../services/subscription.service.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 
@@ -280,8 +282,25 @@ export const telegramLink = async (req: Request, res: Response) => {
 /**
  * POST /api/telegram/book
  * Direct booking from Telegram Mini App — no customer payment.
+ * Rejects if the service provider's tier does not include Telegram Mini App.
  */
-export const telegramBook = (req: Request, res: Response) => {
+export const telegramBook = async (req: Request, res: Response) => {
+    try {
+        const { serviceId } = req.body;
+        if (!serviceId) return res.status(400).json({ message: 'serviceId is required' });
+        const svc = await Service.findById(serviceId).select('providerUserId').lean();
+        if (!svc?.providerUserId) return res.status(404).json({ message: 'Service not found' });
+        const allowed = await canUseTelegramMiniApp(String(svc.providerUserId));
+        if (!allowed) {
+            return res.status(403).json({
+                error: 'TIER_FEATURE_UNAVAILABLE',
+                message: 'This business is on a plan that does not include Telegram booking. Please book via the web app.',
+            });
+        }
+    } catch (err: any) {
+        console.error('[telegramBook] tier check error:', err.message);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
     return createAppointment(req as any, res);
 };
 

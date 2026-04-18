@@ -3,6 +3,7 @@ import Service from '../models/Service.js';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
 import { QueryOptimizer, projections } from '../utils/queryOptimizer.js';
+import { getTelegramEligibleProviderIds } from '../services/subscription.service.js';
 
 export const getServices = async (req: Request, res: Response) => {
     try {
@@ -19,8 +20,14 @@ export const getServices = async (req: Request, res: Response) => {
         const subCity = req.query.subCity ? String(req.query.subCity) : undefined;
         const woreda = req.query.woreda ? String(req.query.woreda) : undefined;
         const groupByCategory = req.query.groupByCategory === 'true';
+        const telegramOnly = req.query.telegramOnly === 'true';
 
         let query: any = showAll ? { deletedAt: null } : { status: 'ACTIVE', deletedAt: null };
+
+        if (telegramOnly) {
+            const eligibleProviderIds = await getTelegramEligibleProviderIds();
+            query.providerUserId = { $in: eligibleProviderIds };
+        }
 
         // Filter by active status (customers should only see active services)
         if (onlyActive && !showAll) {

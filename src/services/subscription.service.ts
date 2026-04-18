@@ -173,6 +173,28 @@ export const canSendReminderSms = async (providerId: ObjectIdLike): Promise<bool
     return tier.priorityReminders === true;
 };
 
+/**
+ * Telegram Mini App is a paid feature — STARTER tier is excluded.
+ */
+export const canUseTelegramMiniApp = async (providerId: ObjectIdLike): Promise<boolean> => {
+    const tier = await getTierForProvider(providerId);
+    return tier.telegramMiniApp === true;
+};
+
+/**
+ * Returns provider IDs whose current tier allows Telegram Mini App access.
+ * Used to filter service listings shown inside the Telegram app.
+ */
+export const getTelegramEligibleProviderIds = async (): Promise<Types.ObjectId[]> => {
+    const eligibleTiers: TierKey[] = (Object.keys(TIERS) as TierKey[]).filter(k => TIERS[k].telegramMiniApp);
+    const subs = await Subscription.find({
+        tier: { $in: eligibleTiers },
+        status: 'ACTIVE',
+        currentPeriodEnd: { $gt: new Date() },
+    }).select('providerId').lean();
+    return subs.map(s => s.providerId);
+};
+
 export const expireOverdueSubscriptions = async (): Promise<number> => {
     const now = new Date();
     const result = await Subscription.updateMany(
