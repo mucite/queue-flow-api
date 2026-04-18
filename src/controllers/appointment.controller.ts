@@ -466,7 +466,10 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
         const matchStage: any = {};
         if (date) {
             const dateStr = String(date);
-            matchStage.appointmentDate = { $gte: `${dateStr}T00:00:00.000Z`, $lt: `${dateStr}T23:59:59.999Z` };
+            // Ethiopia is UTC+3. Day boundaries in UTC: [dateStr 00:00+03:00, dateStr+1 00:00+03:00)
+            const dayStart = new Date(`${dateStr}T00:00:00.000+03:00`).toISOString();
+            const dayEnd = new Date(`${dateStr}T23:59:59.999+03:00`).toISOString();
+            matchStage.appointmentDate = { $gte: dayStart, $lte: dayEnd };
         }
 
         if (req.user.role === 'CUSTOMER') {
