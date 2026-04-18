@@ -10,7 +10,6 @@ import {
     getActiveSubscription,
     getTierForProvider,
     getUsageSnapshot,
-    cancelAtPeriodEnd as svcCancelAtPeriodEnd,
     scheduleTierChange,
     isSubscriptionActive,
     getRefundEligibility,
@@ -287,7 +286,6 @@ export const requestRefund = async (req: AuthRequest, res: Response) => {
         await payment.save();
 
         sub.status = 'CANCELLED';
-        sub.cancelAtPeriodEnd = false;
         sub.refundedAt = refundedAt;
         await sub.save();
 
@@ -324,16 +322,6 @@ export const requestRefund = async (req: AuthRequest, res: Response) => {
     } catch (err: any) {
         console.error('[Subscription] refund error:', err);
         res.status(500).json({ message: err.message || 'Failed to request refund' });
-    }
-};
-
-export const cancelMySubscriptionAtPeriodEnd = async (req: AuthRequest, res: Response) => {
-    try {
-        const sub = await svcCancelAtPeriodEnd(req.user.id);
-        if (!sub) return res.status(404).json({ message: 'No subscription found' });
-        res.json({ subscription: sub });
-    } catch (err: any) {
-        res.status(500).json({ message: err.message });
     }
 };
 

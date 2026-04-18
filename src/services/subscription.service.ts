@@ -75,7 +75,6 @@ export const activateOrExtend = async (
         status: 'ACTIVE' as SubscriptionStatus,
         currentPeriodStart: !existing || tierChanged ? now : existing.currentPeriodStart,
         currentPeriodEnd: newEnd,
-        cancelAtPeriodEnd: false,
         scheduledTierChange: undefined,
         lastPaymentId: opts?.paymentId as any,
         grantedBy: opts?.grantedBy as any,
@@ -98,14 +97,6 @@ export const getRefundEligibility = (sub: ISubscription | null | undefined): { e
     if (!sub || !sub.firstPaidAt || sub.refundedAt) return { eligible: false };
     const eligibleUntil = new Date(sub.firstPaidAt.getTime() + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     return { eligible: eligibleUntil.getTime() > Date.now(), eligibleUntil };
-};
-
-export const cancelAtPeriodEnd = async (providerId: ObjectIdLike) => {
-    return Subscription.findOneAndUpdate(
-        { providerId },
-        { cancelAtPeriodEnd: true },
-        { new: true }
-    );
 };
 
 export const scheduleTierChange = async (providerId: ObjectIdLike, tier: TierKey) => {

@@ -6,7 +6,6 @@ import {
     initializeSubscriptionPayment,
     chapaWebhook,
     checkSubscriptionPaymentStatus,
-    cancelMySubscriptionAtPeriodEnd,
     requestRefund,
     scheduleMyTierChange,
     adminListSubscriptions,
@@ -41,8 +40,6 @@ router.get('/payment/:paymentId',
     validate([validators.mongoId('paymentId')]),
     checkSubscriptionPaymentStatus
 );
-
-router.post('/cancel-at-period-end', auth, role('PROVIDER'), cancelMySubscriptionAtPeriodEnd);
 
 router.post('/request-refund', auth, role('PROVIDER'), requestRefund);
 
