@@ -248,6 +248,13 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             appointmentId: appointment._id,
             queueNumber,
         });
+        if (providerUserId) {
+            sendToUser(String(providerUserId), 'provider-appointment-created', {
+                appointmentId: appointment._id,
+                serviceId: String(serviceId),
+                queueNumber,
+            });
+        }
 
         void (async () => {
             try {
@@ -700,6 +707,12 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
 
             if (service) await invalidateProviderCaches(String(service.providerUserId));
             sendQueueUpdate(String(appointment.serviceId));
+            if (service?.providerUserId) {
+                sendToUser(String(service.providerUserId), 'provider-appointment-updated', {
+                    appointmentId: appointment._id,
+                    status: 'CANCELLED',
+                });
+            }
 
             await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_CANCEL', 'Appointment', appointment._id);
 
@@ -976,6 +989,15 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         });
 
         await invalidateProviderCaches(validService._id.toString());
+
+        if (validService.providerUserId) {
+            sendToUser(String(validService.providerUserId), 'provider-appointment-created', {
+                appointmentId: appointment._id,
+                serviceId: String(validService._id),
+                queueNumber,
+                assistedByStaff: true,
+            });
+        }
 
         res.json({
             success: true,
