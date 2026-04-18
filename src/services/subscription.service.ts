@@ -24,6 +24,8 @@ export const getTierForProvider = async (providerId: ObjectIdLike): Promise<Tier
     return TIERS[tierKey];
 };
 
+const MS_PER_MONTH = 30 * 24 * 60 * 60 * 1000;
+
 export const activateOrExtend = async (
     providerId: ObjectIdLike,
     tier: TierKey,
@@ -32,16 +34,44 @@ export const activateOrExtend = async (
 ): Promise<ISubscription> => {
     const existing = await Subscription.findOne({ providerId });
     const now = new Date();
-    const baseStart = existing && existing.currentPeriodEnd > now ? existing.currentPeriodEnd : now;
-    const newEnd = new Date(baseStart.getTime() + months * 30 * 24 * 60 * 60 * 1000);
+
+    // Time already paid for that is still unused. We only carry it when the
+    // sub is genuinely live (not cancelled, not refunded). Refunded time was
+    // given back as money and must not also be credited as time.
+    const hasLiveRemaining = !!existing
+        && !existing.refundedAt
+        && existing.status !== 'CANCELLED'
+        && existing.status !== 'EXPIRED'
+        && existing.currentPeriodEnd.getTime() > now.getTime();
+
+    let carriedMs = 0;
+    if (hasLiveRemaining && existing) {
+        const remainingMs = existing.currentPeriodEnd.getTime() - now.getTime();
+        if (existing.tier === tier) {
+            carriedMs = remainingMs;
+        } else {
+            // Tier change: convert remaining value at old-tier price to
+            // equivalent days at new-tier price, so a Starter→Growth upgrade
+            // doesn't grant Growth service for time paid at Starter rates.
+            const oldPrice = TIERS[existing.tier as TierKey]?.priceEtb ?? 0;
+            const newPrice = TIERS[tier]?.priceEtb ?? 0;
+            carriedMs = oldPrice > 0 && newPrice > 0
+                ? Math.floor(remainingMs * (oldPrice / newPrice))
+                : remainingMs;
+        }
+    }
+
+    const newEnd = new Date(now.getTime() + carriedMs + months * MS_PER_MONTH);
     const isFirstRealPayment = !!opts?.paymentId && (!existing || !existing.firstPaidAt);
+    const tierChanged = !!existing && existing.tier !== tier;
 
     const update: Partial<ISubscription> = {
         tier,
         status: 'ACTIVE' as SubscriptionStatus,
-        currentPeriodStart: existing ? existing.currentPeriodStart : now,
+        currentPeriodStart: !existing || tierChanged ? now : existing.currentPeriodStart,
         currentPeriodEnd: newEnd,
         cancelAtPeriodEnd: false,
+        scheduledTierChange: undefined,
         lastPaymentId: opts?.paymentId as any,
         grantedBy: opts?.grantedBy as any,
         notes: opts?.notes,
