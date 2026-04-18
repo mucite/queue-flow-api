@@ -257,11 +257,45 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                     const ethiopianDate = formatEthiopianDateForSMS(appointment.appointmentDate);
                     const pad = (n: number) => String(n).padStart(3, '0');
                     const lang: 'am' | 'en' = user.preferredLanguage || 'am';
+
+                    const timeParts = new Intl.DateTimeFormat('en-CA', {
+                        timeZone: 'Africa/Addis_Ababa',
+                        hour: '2-digit', minute: '2-digit', hour12: false,
+                    }).formatToParts(new Date(appointment.appointmentDate));
+                    const hh = timeParts.find(p => p.type === 'hour')?.value ?? '00';
+                    const mm = timeParts.find(p => p.type === 'minute')?.value ?? '00';
+                    const ethiopianTime = formatEthiopianTimeForSMS(`${hh}:${mm}`);
+
+                    const woredaText = appointment.woreda || svc.woreda;
+                    const locationParts = [
+                        svc.area,
+                        svc.landmark,
+                        appointment.subCity || svc.subCity,
+                        woredaText ? (lang === 'am' ? `ወረዳ ${woredaText}` : `Woreda ${woredaText}`) : null,
+                    ].filter(Boolean);
+                    const locationText = locationParts.join(' · ');
+                    const address = svc.address ? `\n   <i>${svc.address}</i>` : '';
+                    const mapLine = svc.mapUrl ? `\n🗺️ <a href="${svc.mapUrl}">${lang === 'am' ? 'ካርታ ይክፈቱ' : 'Open in Maps'}</a>` : '';
+
                     let notified = false;
                     if (user.telegramChatId) {
-                        const msg = lang === 'am'
-                            ? `✅ <b>ቀጠሮዎ ተረጋግጧል!</b>\n\n📋 ${(service as any).name}\n🎫 ተራ: <b>#${pad(queueNumber)}</b>\n📅 ${ethiopianDate}`
-                            : `✅ <b>Appointment Confirmed!</b>\n\n📋 ${(service as any).name}\n🎫 Queue: <b>#${pad(queueNumber)}</b>\n📅 ${ethiopianDate}`;
+                        const header = lang === 'am' ? '✅ <b>ቀጠሮዎ ተረጋግጧል!</b>' : '✅ <b>Appointment Confirmed!</b>';
+                        const queueLabel = lang === 'am' ? 'ተራ' : 'Queue';
+                        const dateLabel = lang === 'am' ? 'ቀን' : 'Date';
+                        const timeLabel = lang === 'am' ? 'ሰዓት' : 'Time';
+                        const locLabel = lang === 'am' ? 'አካባቢ' : 'Location';
+                        const lines = [
+                            header,
+                            '',
+                            `📋 <b>${svc.name}</b>`,
+                            svc.providerName ? `🏢 ${svc.providerName}` : '',
+                            `🎫 ${queueLabel}: <b>#${pad(queueNumber)}</b>`,
+                            `📅 ${dateLabel}: ${ethiopianDate}`,
+                            `🕐 ${timeLabel}: ${ethiopianTime}`,
+                            locationText ? `📍 ${locLabel}: ${locationText}${address}` : '',
+                            mapLine ? mapLine.replace(/^\n/, '') : '',
+                        ].filter(Boolean);
+                        const msg = lines.join('\n');
                         const sent = await sendTelegramMessage(user.telegramChatId, msg, 'HTML');
                         if (sent) notified = true;
                     }
