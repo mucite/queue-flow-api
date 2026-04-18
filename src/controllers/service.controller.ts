@@ -3,7 +3,7 @@ import Service from '../models/Service.js';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
 import { QueryOptimizer, projections } from '../utils/queryOptimizer.js';
-import { getTelegramEligibleProviderIds } from '../services/subscription.service.js';
+import { getActiveSubscribedProviderIds, getTelegramEligibleProviderIds } from '../services/subscription.service.js';
 
 export const getServices = async (req: Request, res: Response) => {
     try {
@@ -27,6 +27,9 @@ export const getServices = async (req: Request, res: Response) => {
         if (telegramOnly) {
             const eligibleProviderIds = await getTelegramEligibleProviderIds();
             query.providerUserId = { $in: eligibleProviderIds };
+        } else if (!showAll) {
+            const subscribedProviderIds = await getActiveSubscribedProviderIds();
+            query.providerUserId = { $in: subscribedProviderIds };
         }
 
         // Filter by active status (customers should only see active services)
@@ -240,7 +243,8 @@ export const getMvpServices = async (req: Request, res: Response) => {
             priority: 1,
             isActive: true,
             status: 'ACTIVE',
-            deletedAt: null
+            deletedAt: null,
+            providerUserId: { $in: await getActiveSubscribedProviderIds() },
         };
 
         if (subCity) query.subCity = subCity;
@@ -283,7 +287,8 @@ export const getServiceCategories = async (req: Request, res: Response) => {
 
         const query: any = {
             status: 'ACTIVE',
-            deletedAt: null
+            deletedAt: null,
+            providerUserId: { $in: await getActiveSubscribedProviderIds() },
         };
 
         if (onlyActive) {

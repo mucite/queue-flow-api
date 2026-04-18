@@ -18,6 +18,7 @@ import {
 import { TIERS, TierKey, listTiers } from '../config/tiers.js';
 import { FRONTEND_URL } from '../config/env.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
+import { cacheService } from '../services/cache.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -288,6 +289,7 @@ export const requestRefund = async (req: AuthRequest, res: Response) => {
         sub.status = 'CANCELLED';
         sub.refundedAt = refundedAt;
         await sub.save();
+        await cacheService.invalidateServiceList('services:list:*');
 
         void logAudit({
             userId: req.user.id,

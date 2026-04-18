@@ -11,7 +11,7 @@ import { logAudit, getClientIp } from '../utils/audit.js';
 import { getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId } from '../utils/controllerHelpers.js';
 import { queueService } from '../services/queue.service.js';
 import { isCustomerBlockedForProvider } from '../services/noShow.service.js';
-import { canCreateAppointment } from '../services/subscription.service.js';
+import { canCreateAppointment, getActiveSubscription, isSubscriptionActive } from '../services/subscription.service.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
@@ -110,6 +110,11 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         if (!service) return res.status(404).json({ message: 'Service not found' });
         if ((service as any).deletedAt) return res.status(400).json({ message: 'Service is no longer available' });
         if ((service as any).status !== 'ACTIVE') return res.status(400).json({ message: 'Service is not active' });
+
+        const providerSub = await getActiveSubscription(String((service as any).providerUserId));
+        if (!isSubscriptionActive(providerSub)) {
+            return res.status(400).json({ message: 'This service is currently unavailable for booking.' });
+        }
         if (existing) {
             return res.status(400).json({
                 message: 'You already have an active appointment for this service. Please wait for it to complete or cancel it before booking again.',

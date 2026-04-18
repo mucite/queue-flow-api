@@ -4,6 +4,7 @@ import Service from '../models/Service.js';
 import User from '../models/User.js';
 import Appointment from '../models/Appointment.js';
 import { TIERS, TierKey, isUnlimited, Tier } from '../config/tiers.js';
+import { cacheService } from './cache.service.js';
 
 type ObjectIdLike = Types.ObjectId | string;
 
@@ -83,11 +84,14 @@ export const activateOrExtend = async (
     };
 
     if (!existing) {
-        return Subscription.create({ providerId, ...update });
+        const created = await Subscription.create({ providerId, ...update });
+        await cacheService.invalidateServiceList('services:list:*');
+        return created;
     }
 
     Object.assign(existing, update);
     await existing.save();
+    await cacheService.invalidateServiceList('services:list:*');
     return existing;
 };
 
@@ -209,6 +213,19 @@ export const canUseTelegramMiniApp = async (providerId: ObjectIdLike): Promise<b
 };
 
 /**
+ * Returns provider IDs that currently have an active paid subscription.
+ * Used to hide services from lapsed/unpaid providers in customer listings.
+ * PAST_DUE is included — the period hasn't ended, they're in grace.
+ */
+export const getActiveSubscribedProviderIds = async (): Promise<Types.ObjectId[]> => {
+    const subs = await Subscription.find({
+        status: { $in: ['ACTIVE', 'PAST_DUE'] },
+        currentPeriodEnd: { $gt: new Date() },
+    }).select('providerId').lean();
+    return subs.map(s => s.providerId);
+};
+
+/**
  * Returns provider IDs whose current tier allows Telegram Mini App access.
  * Used to filter service listings shown inside the Telegram app.
  */
@@ -228,5 +245,8 @@ export const expireOverdueSubscriptions = async (): Promise<number> => {
         { status: 'ACTIVE', currentPeriodEnd: { $lt: now } },
         { $set: { status: 'EXPIRED' as SubscriptionStatus } }
     );
+    if (result.modifiedCount > 0) {
+        await cacheService.invalidateServiceList('services:list:*');
+    }
     return result.modifiedCount;
 };
