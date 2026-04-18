@@ -180,8 +180,8 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         }
 
         const datePart = String(appointmentDate).split('T')[0];
-        const dayStart = `${datePart}T00:00:00.000Z`;
-        const dayEnd = `${datePart}T23:59:59.999Z`;
+        const dayStart = new Date(`${datePart}T00:00:00.000+03:00`).toISOString();
+        const dayEnd = new Date(`${datePart}T23:59:59.999+03:00`).toISOString();
         const capacity = (service as any).deskCount || 1;
         const requestedSlotInterval = slotInterval || (service as any).slotInterval || 30;
         const startTime = (service as any).startTime || '08:00';
@@ -349,11 +349,13 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         if (serviceId) query.serviceId = serviceId;
         if (date) {
             const dateStr = String(date);
-            query.appointmentDate = { $gte: `${dateStr}T00:00:00.000Z`, $lt: `${dateStr}T23:59:59.999Z` };
+            const dayStart = new Date(`${dateStr}T00:00:00.000+03:00`).toISOString();
+            const dayEnd = new Date(`${dateStr}T23:59:59.999+03:00`).toISOString();
+            query.appointmentDate = { $gte: dayStart, $lte: dayEnd };
         }
         if (startDate || endDate) {
-            const start = startDate ? `${startDate}T00:00:00.000Z` : undefined;
-            const end = endDate ? `${endDate}T23:59:59.999Z` : undefined;
+            const start = startDate ? new Date(`${startDate}T00:00:00.000+03:00`).toISOString() : undefined;
+            const end = endDate ? new Date(`${endDate}T23:59:59.999+03:00`).toISOString() : undefined;
             query.appointmentDate = { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) };
         }
         if (req.user.role === 'CUSTOMER') {
@@ -931,12 +933,12 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        const startOfDay = `${dateOnly}T00:00:00.000Z`;
-        const endOfDay = `${dateOnly}T23:59:59.999Z`;
+        const startOfDay = new Date(`${dateOnly}T00:00:00.000+03:00`).toISOString();
+        const endOfDay = new Date(`${dateOnly}T23:59:59.999+03:00`).toISOString();
 
         const existingAppointment = await Appointment.findOne({
             userId: citizen._id,
-            appointmentDate: { $gte: startOfDay, $lt: endOfDay },
+            appointmentDate: { $gte: startOfDay, $lte: endOfDay },
             status: { $in: UNCOMPLETED_STATUSES },
         }).lean();
 
