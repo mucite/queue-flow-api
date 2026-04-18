@@ -11,16 +11,17 @@ export const getActiveSubscription = async (providerId: ObjectIdLike): Promise<I
     return Subscription.findOne({ providerId });
 };
 
-export const getTierForProvider = async (providerId: ObjectIdLike): Promise<Tier> => {
-    const sub = await Subscription.findOne({ providerId }).lean();
-    const tierKey: TierKey = (sub?.tier as TierKey) || 'STARTER';
-    return TIERS[tierKey];
-};
-
 export const isSubscriptionActive = (sub: ISubscription | null | undefined): boolean => {
     if (!sub) return false;
     if (sub.status === 'CANCELLED' || sub.status === 'EXPIRED') return false;
     return sub.currentPeriodEnd.getTime() > Date.now();
+};
+
+export const getTierForProvider = async (providerId: ObjectIdLike): Promise<Tier> => {
+    const sub = await Subscription.findOne({ providerId }).lean();
+    const active = sub && sub.status === 'ACTIVE' && sub.currentPeriodEnd.getTime() > Date.now();
+    const tierKey: TierKey = active ? (sub.tier as TierKey) : 'STARTER';
+    return TIERS[tierKey];
 };
 
 export const activateOrExtend = async (
