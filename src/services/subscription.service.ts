@@ -163,6 +163,16 @@ export const canCreateAppointment = async (providerId: ObjectIdLike): Promise<Li
     return check(usage.appointmentsThisMonth, tier.monthlyAppointments, 'Monthly appointment');
 };
 
+/**
+ * Non-essential reminder SMS (e.g. "your turn is near") are a paid feature.
+ * Only tiers with `priorityReminders = true` may fall back to SMS when Telegram is unavailable.
+ * Essential messages (OTP, booking confirmation for customers without Telegram) are not gated.
+ */
+export const canSendReminderSms = async (providerId: ObjectIdLike): Promise<boolean> => {
+    const tier = await getTierForProvider(providerId);
+    return tier.priorityReminders === true;
+};
+
 export const expireOverdueSubscriptions = async (): Promise<number> => {
     const now = new Date();
     const result = await Subscription.updateMany(
