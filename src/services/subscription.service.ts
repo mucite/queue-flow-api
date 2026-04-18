@@ -110,19 +110,26 @@ export const getRefundEligibility = (sub: ISubscription | null | undefined): { e
  * pre-pro-rate implementation that just stacked months on top of carried time.
  */
 export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike): Promise<ISubscription | null> => {
-    const payments = await SubscriptionPayment.find({
+    const raw = await SubscriptionPayment.find({
         providerId,
         status: 'COMPLETED',
     }).sort({ paidAt: 1, createdAt: 1 }).lean();
 
-    if (payments.length === 0) return null;
+    const validPayments = raw
+        .map(p => {
+            const ts = p.paidAt ?? p.createdAt;
+            const ms = ts ? new Date(ts as any).getTime() : NaN;
+            return { p, ms };
+        })
+        .filter(({ ms, p }) => Number.isFinite(ms) && Number.isFinite(p.months) && p.months > 0);
+
+    if (validPayments.length === 0) return null;
 
     let endMs = 0;
-    let currentTier: TierKey = payments[0].tier as TierKey;
-    const firstPaidAtMs = new Date(payments[0].paidAt || payments[0].createdAt).getTime();
+    let currentTier: TierKey = validPayments[0].p.tier as TierKey;
+    const firstPaidAtMs = validPayments[0].ms;
 
-    for (const p of payments) {
-        const paidAtMs = new Date(p.paidAt || p.createdAt).getTime();
+    for (const { p, ms: paidAtMs } of validPayments) {
         const tier = p.tier as TierKey;
         const newPrice = TIERS[tier]?.priceEtb ?? 0;
 
@@ -144,16 +151,20 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
         currentTier = tier;
     }
 
+    if (!Number.isFinite(endMs) || !Number.isFinite(firstPaidAtMs)) return null;
+
     const now = Date.now();
     const status: SubscriptionStatus = endMs > now ? 'ACTIVE' : 'EXPIRED';
 
     const sub = await Subscription.findOneAndUpdate(
         { providerId },
         {
-            tier: currentTier,
-            status,
-            currentPeriodEnd: new Date(endMs),
-            firstPaidAt: new Date(firstPaidAtMs),
+            $set: {
+                tier: currentTier,
+                status,
+                currentPeriodEnd: new Date(endMs),
+                firstPaidAt: new Date(firstPaidAtMs),
+            },
             $unset: { refundedAt: 1 },
         },
         { new: true }
