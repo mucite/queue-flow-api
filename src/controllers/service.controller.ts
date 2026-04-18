@@ -111,6 +111,9 @@ export const getServices = async (req: Request, res: Response) => {
                                 subCity: '$subCity',
                                 woreda: '$woreda',
                                 address: '$address',
+                                area: '$area',
+                                landmark: '$landmark',
+                                mapUrl: '$mapUrl',
                                 deskCount: '$deskCount',
                                 dailyCapacity: '$dailyCapacity',
                                 slotInterval: '$slotInterval',
@@ -237,7 +240,7 @@ export const getMvpServices = async (req: Request, res: Response) => {
         if (woreda) query.woreda = woreda;
 
         const services = await Service.find(query)
-            .select('name branch category subCity woreda address deskCount dailyCapacity slotInterval availableDays startTime endTime breakPeriods')
+            .select('name branch category subCity woreda address area landmark mapUrl deskCount dailyCapacity slotInterval availableDays startTime endTime breakPeriods requireIdVerification acceptedIdTypes')
             .sort({ category: 1, name: 1 })
             .lean();
 

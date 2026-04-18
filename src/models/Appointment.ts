@@ -20,6 +20,11 @@ export interface IAppointment extends Document {
     assistedByStaff?: Types.ObjectId;
     noShowRecorded?: boolean;
 
+    // Scam prevention — ID binds the appointment to one person
+    idType?: 'FAYDA' | 'KEBELE' | 'PASSPORT' | 'DRIVER_LICENSE';
+    idNumber?: string;
+    idHolderName?: string;
+
     sms2HourReminderSent?: boolean;
     smartSmsSent?: boolean;
     estimatedTravelMinutes?: number;
@@ -45,6 +50,10 @@ const AppointmentSchema = new Schema<IAppointment>({
 
     assistedByStaff: { type: Schema.Types.ObjectId, ref: 'User' },
     noShowRecorded: { type: Boolean, default: false },
+
+    idType: { type: String, enum: ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'] },
+    idNumber: { type: String },
+    idHolderName: { type: String },
 
     sms2HourReminderSent: { type: Boolean, default: false },
     smartSmsSent: { type: Boolean, default: false },

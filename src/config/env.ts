@@ -18,4 +18,5 @@ export const CHAPA_SECRET_KEY = process.env.CHAPA_SECRET_KEY || '';
 export const CHAPA_PUBLIC_KEY = process.env.CHAPA_PUBLIC_KEY || '';
 export const CHAPA_WEBHOOK_SECRET = process.env.CHAPA_WEBHOOK_SECRET || '';
 export const CHAPA_CALLBACK_URL = process.env.CHAPA_CALLBACK_URL || 'http://localhost:5000/api/webhooks/chapa';
-export const CHAPA_RETURN_URL = process.env.CHAPA_RETURN_URL || 'http://localhost:3000/subscription-success';
+export const CHAPA_RETURN_URL = process.env.CHAPA_RETURN_URL || 'http://localhost:3000/payment-success';
+export const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:3000';

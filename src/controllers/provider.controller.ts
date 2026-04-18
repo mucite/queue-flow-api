@@ -336,7 +336,9 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
     try {
         const {
             name, category, subCity, woreda, deskCount, slotInterval,
-            maxWalkInsPerDay, address, availableDays, startTime, endTime, breakPeriods
+            maxWalkInsPerDay, address, area, landmark, mapUrl,
+            availableDays, startTime, endTime, breakPeriods,
+            requireIdVerification, acceptedIdTypes
         } = req.body;
 
         const provider = await User.findById(req.user.id).select('businessName providerSubCity providerWoreda').lean();
@@ -393,11 +395,18 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             status: 'PENDING',
             providerUserId: req.user.id,
             address, publicSlug,
+            ...(typeof area === 'string' && area.trim() && { area: area.trim() }),
+            ...(typeof landmark === 'string' && landmark.trim() && { landmark: landmark.trim() }),
+            ...(typeof mapUrl === 'string' && mapUrl.trim() && { mapUrl: mapUrl.trim() }),
             availableDays: finalDays,
             startTime: finalStartTime,
             endTime: finalEndTime,
             breakPeriods: Array.isArray(breakPeriods) ? breakPeriods : [],
-            ...(maxWalkInsPerDay != null && maxWalkInsPerDay !== '' && { maxWalkInsPerDay: Number(maxWalkInsPerDay) })
+            ...(maxWalkInsPerDay != null && maxWalkInsPerDay !== '' && { maxWalkInsPerDay: Number(maxWalkInsPerDay) }),
+            requireIdVerification: Boolean(requireIdVerification),
+            acceptedIdTypes: (requireIdVerification && Array.isArray(acceptedIdTypes))
+                ? acceptedIdTypes.filter((t: string) => ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'].includes(t))
+                : (requireIdVerification ? ['FAYDA', 'KEBELE'] : [])
         });
 
         sendServiceCreatedNotification([service]);
@@ -426,11 +435,16 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         const {
             name, subCity, woreda, deskCount, slotInterval,
-            maxWalkInsPerDay, address, availableDays, startTime, endTime, breakPeriods
+            maxWalkInsPerDay, address, area, landmark, mapUrl,
+            availableDays, startTime, endTime, breakPeriods,
+            requireIdVerification, acceptedIdTypes
         } = req.body;
 
         if (name) service.name = name;
         if (address !== undefined) service.address = address;
+        if (area !== undefined) service.area = typeof area === 'string' ? area.trim() : area;
+        if (landmark !== undefined) service.landmark = typeof landmark === 'string' ? landmark.trim() : landmark;
+        if (mapUrl !== undefined) service.mapUrl = typeof mapUrl === 'string' ? mapUrl.trim() : mapUrl;
 
         // Update location
         const provider = await User.findById(req.user.id).select('providerSubCity providerWoreda');
@@ -492,6 +506,19 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
             } else {
                 const cap = Number(maxWalkInsPerDay);
                 if (Number.isFinite(cap) && cap >= 0) service.maxWalkInsPerDay = cap;
+            }
+        }
+
+        // Update ID verification settings
+        if (requireIdVerification !== undefined) {
+            service.requireIdVerification = Boolean(requireIdVerification);
+            if (!service.requireIdVerification) {
+                service.acceptedIdTypes = [];
+            } else if (Array.isArray(acceptedIdTypes)) {
+                const valid = acceptedIdTypes.filter((t: string) => ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'].includes(t));
+                service.acceptedIdTypes = (valid.length > 0 ? valid : ['FAYDA', 'KEBELE']) as any;
+            } else if (!service.acceptedIdTypes || service.acceptedIdTypes.length === 0) {
+                service.acceptedIdTypes = ['FAYDA', 'KEBELE'] as any;
             }
         }
 

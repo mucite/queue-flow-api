@@ -16,6 +16,7 @@ import {
     isSubscriptionActive,
 } from '../services/subscription.service.js';
 import { TIERS, TierKey, listTiers } from '../config/tiers.js';
+import { FRONTEND_URL } from '../config/env.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 
 interface AuthRequest extends Request {
@@ -77,6 +78,7 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
                 firstName: user.firstName,
                 lastName: user.fatherName,
                 phone: user.phone,
+                returnUrl: `${FRONTEND_URL}/payment-success?paymentId=${payment._id}`,
                 customization: {
                     title: 'Subscription',
                     description: sanitizeChapaDescription(`${tierDef.label} plan ${m} month`),

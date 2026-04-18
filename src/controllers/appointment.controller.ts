@@ -22,6 +22,10 @@ import { sendBookingConfirmation } from '../services/sms.service.js';
 interface AuthRequest extends Request { user?: any }
 
 const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'];
+const GLOBAL_ACTIVE_BOOKING_LIMIT = 5;
+
+const normalizeIdNumber = (raw?: string) =>
+    typeof raw === 'string' ? raw.trim().toUpperCase().replace(/\s+/g, '') : '';
 
 const loadProviderScope = async (userId: string) => {
     const user = await User.findById(userId).select('assignedServiceId assignedServiceIds').lean();
@@ -88,15 +92,19 @@ const validateAndFetchAppointment = async (
  */
 export const createAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes } = req.body;
+        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes, idType, idNumber, idHolderName } = req.body;
 
-        const [service, existing] = await Promise.all([
+        const [service, existing, activeCount] = await Promise.all([
             Service.findById(serviceId).lean(),
             Appointment.findOne({
                 userId: req.user.id,
                 serviceId,
                 status: { $in: UNCOMPLETED_STATUSES },
             }).lean(),
+            Appointment.countDocuments({
+                userId: req.user.id,
+                status: { $in: UNCOMPLETED_STATUSES },
+            }),
         ]);
 
         if (!service) return res.status(404).json({ message: 'Service not found' });
@@ -108,7 +116,44 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        const providerUserId = (service as any).providerUserId;
+        if (activeCount >= GLOBAL_ACTIVE_BOOKING_LIMIT) {
+            return res.status(429).json({
+                error: 'BOOKING_LIMIT_REACHED',
+                message: `You already have ${activeCount} active appointments. Complete or cancel one before booking another.`,
+                limit: GLOBAL_ACTIVE_BOOKING_LIMIT,
+            });
+        }
+
+        const svc = service as any;
+        let normalizedIdType: 'FAYDA' | 'KEBELE' | 'PASSPORT' | 'DRIVER_LICENSE' | undefined;
+        let normalizedIdNumber: string | undefined;
+        let normalizedIdHolderName: string | undefined;
+
+        if (svc.requireIdVerification) {
+            const accepted: string[] = Array.isArray(svc.acceptedIdTypes) && svc.acceptedIdTypes.length > 0
+                ? svc.acceptedIdTypes
+                : ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'];
+            if (!idType || !accepted.includes(String(idType))) {
+                return res.status(400).json({
+                    error: 'ID_REQUIRED',
+                    message: `This service requires an ID. Accepted: ${accepted.join(', ')}.`,
+                    acceptedIdTypes: accepted,
+                });
+            }
+            const cleanNumber = normalizeIdNumber(idNumber);
+            if (cleanNumber.length < 4 || cleanNumber.length > 32) {
+                return res.status(400).json({ error: 'ID_INVALID', message: 'ID number looks invalid.' });
+            }
+            const holder = typeof idHolderName === 'string' ? idHolderName.trim() : '';
+            if (holder.length < 2) {
+                return res.status(400).json({ error: 'ID_HOLDER_REQUIRED', message: 'Name on the ID is required.' });
+            }
+            normalizedIdType = idType;
+            normalizedIdNumber = cleanNumber;
+            normalizedIdHolderName = holder;
+        }
+
+        const providerUserId = svc.providerUserId;
         if (providerUserId) {
             const blocked = await isCustomerBlockedForProvider(String(providerUserId), req.user.id);
             if (blocked) {
@@ -182,12 +227,15 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             serviceId,
             appointmentDate,
             queueNumber,
-            providerName: providerName || (service as any).providerName,
-            subCity: subCity || (service as any).subCity,
-            woreda: woreda || (service as any).woreda,
+            providerName: providerName || svc.providerName,
+            subCity: subCity || svc.subCity,
+            woreda: woreda || svc.woreda,
             slotInterval: requestedSlotInterval,
             estimatedTravelMinutes: estimatedTravelMinutes ?? 15,
             status: 'SCHEDULED',
+            idType: normalizedIdType,
+            idNumber: normalizedIdNumber,
+            idHolderName: normalizedIdHolderName,
         });
 
         await Promise.all([
@@ -646,6 +694,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             appointmentTime,
             notes,
             forceBook,
+            idType,
+            idNumber,
+            idHolderName,
         } = req.body;
 
         const appointmentDate = String(rawAppointmentDate || '');
@@ -704,6 +755,33 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     limit: tierCheck.limit,
                 });
             }
+        }
+
+        let assistedIdType: 'FAYDA' | 'KEBELE' | 'PASSPORT' | 'DRIVER_LICENSE' | undefined;
+        let assistedIdNumber: string | undefined;
+        let assistedIdHolderName: string | undefined;
+        if ((validService as any).requireIdVerification) {
+            const accepted: string[] = Array.isArray((validService as any).acceptedIdTypes) && (validService as any).acceptedIdTypes.length > 0
+                ? (validService as any).acceptedIdTypes
+                : ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'];
+            if (!idType || !accepted.includes(String(idType))) {
+                return res.status(400).json({
+                    error: 'ID_REQUIRED',
+                    message: `This service requires an ID. Accepted: ${accepted.join(', ')}.`,
+                    acceptedIdTypes: accepted,
+                });
+            }
+            const cleanNumber = normalizeIdNumber(idNumber);
+            if (cleanNumber.length < 4 || cleanNumber.length > 32) {
+                return res.status(400).json({ error: 'ID_INVALID', message: 'ID number looks invalid.' });
+            }
+            const holder = typeof idHolderName === 'string' ? idHolderName.trim() : `${citizenFirstName || ''} ${citizenFatherName || ''}`.trim();
+            if (holder.length < 2) {
+                return res.status(400).json({ error: 'ID_HOLDER_REQUIRED', message: 'Name on the ID is required.' });
+            }
+            assistedIdType = idType;
+            assistedIdNumber = cleanNumber;
+            assistedIdHolderName = holder;
         }
 
         let citizen = await User.findOne({ phone: normalizedPhone });
@@ -837,6 +915,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             woreda: validService.woreda,
             slotInterval: validService.slotInterval || 30,
             estimatedTravelMinutes: 15,
+            idType: assistedIdType,
+            idNumber: assistedIdNumber,
+            idHolderName: assistedIdHolderName,
         });
 
         await logAudit({

@@ -42,6 +42,9 @@ export interface IService extends Document {
     providerUserId?: Types.ObjectId;
     address?: string;
     buildingName?: string;
+    area?: string;
+    landmark?: string;
+    mapUrl?: string;
     publicSlug?: string;
     availableDays?: number[];
     startTime?: string;
@@ -49,6 +52,10 @@ export interface IService extends Document {
     breakPeriods?: IBreakPeriod[];
 
     maxWalkInsPerDay?: number; // 0 = unlimited, N = cap daily walk-in assisted bookings
+
+    // Scam / fraud prevention — per-service opt-in ID binding
+    requireIdVerification?: boolean;
+    acceptedIdTypes?: ('FAYDA' | 'KEBELE' | 'PASSPORT' | 'DRIVER_LICENSE')[];
 
     // Analytics
     totalBookings?: number;
@@ -94,6 +101,9 @@ const ServiceSchema = new Schema<IService>({
     providerUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     address: { type: String },
     buildingName: { type: String },
+    area: { type: String },
+    landmark: { type: String },
+    mapUrl: { type: String },
     publicSlug: { type: String, unique: true, sparse: true },
     availableDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
     startTime: { type: String, default: '08:00' },
@@ -111,6 +121,12 @@ const ServiceSchema = new Schema<IService>({
     }],
 
     maxWalkInsPerDay: { type: Number, min: 0 },
+
+    requireIdVerification: { type: Boolean, default: false },
+    acceptedIdTypes: {
+        type: [{ type: String, enum: ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'] }],
+        default: ['FAYDA', 'KEBELE']
+    },
 
     // Analytics
     totalBookings: { type: Number, default: 0 },
@@ -135,6 +151,8 @@ ServiceSchema.index(
         providerName: 'text',
         subCity: 'text',
         woreda: 'text',
+        area: 'text',
+        landmark: 'text',
         address: 'text',
         buildingName: 'text'
     },
@@ -142,6 +160,8 @@ ServiceSchema.index(
         weights: {
             name: 10,           // Service name most important
             providerName: 7,    // Provider name second priority
+            area: 5,            // Neighborhood — what users actually search
+            landmark: 4,        // "behind Friendship Building"
             subCity: 3,         // Location fields moderate importance
             woreda: 2,
             address: 2,
