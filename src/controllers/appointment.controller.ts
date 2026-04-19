@@ -70,6 +70,22 @@ const validateStaffAppointmentAccess = async (
     return { valid: true, appointmentId };
 };
 
+const ETHIOPIAN_TZ = 'Africa/Addis_Ababa';
+
+const ethiopianDateOf = (input: Date | string): string =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: ETHIOPIAN_TZ }).format(new Date(input));
+
+// Staff may navigate the calendar to other dates (view-only), but actions that
+// change queue state — serve/miss/release — must only run against today.
+const assertAppointmentIsToday = (isoDate: string): { ok: true } | { ok: false; status: number; message: string } => {
+    const apptDay = ethiopianDateOf(isoDate);
+    const today = ethiopianDateOf(new Date());
+    if (apptDay !== today) {
+        return { ok: false, status: 400, message: `This action is only allowed for today's appointments (${today}), not ${apptDay}` };
+    }
+    return { ok: true };
+};
+
 const validateAndFetchAppointment = async (
     paramId: any
 ): Promise<{ valid: boolean; appointment?: any; errorResponse?: { status: number; json: any } }> => {
@@ -577,6 +593,10 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
         const appointmentId = validation.appointmentId!;
+        const appt = await Appointment.findById(appointmentId).select('appointmentDate').lean();
+        if (!appt) return res.status(404).json({ message: 'Appointment not found' });
+        const dayCheck = assertAppointmentIsToday(appt.appointmentDate);
+        if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
         const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
         const updated = await queueService.serveAppointment(appointmentId, req.user.id, staff?.assignedDeskNumber);
 
@@ -631,6 +651,10 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
         if (!validation.valid) {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
+        const appt = await Appointment.findById(validation.appointmentId!).select('appointmentDate').lean();
+        if (!appt) return res.status(404).json({ message: 'Appointment not found' });
+        const dayCheck = assertAppointmentIsToday(appt.appointmentDate);
+        if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
         const updated = await queueService.missAppointment(validation.appointmentId!);
 
         const [service] = await Promise.all([
@@ -675,6 +699,9 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
         return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
     }
     const appointment = validation.appointment!;
+
+    const dayCheck = assertAppointmentIsToday(appointment.appointmentDate);
+    if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
 
     appointment.status = 'CANCELLED';
     appointment.cancelledByRole = 'STAFF';
