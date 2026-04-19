@@ -18,7 +18,7 @@ router.post('/staff-assisted',
         body('citizenFirstName').optional().isString().trim(),
         body('citizenFatherName').optional().isString().trim(),
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
-        body('appointmentDate').isISO8601().toDate().withMessage('Invalid appointment date'),
+        body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
         body('appointmentTime').matches(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/).withMessage('Time must be in HH:MM format'),
         body('notes').optional().isString().trim(),
     ]),
@@ -31,7 +31,7 @@ router.post('/',
     role('CUSTOMER'),
     validate([
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
-        body('appointmentDate').isISO8601().toDate().withMessage('Invalid appointment date'),
+        body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
     ]),
     createAppointment
 );

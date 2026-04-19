@@ -19,6 +19,7 @@ import { initRedis, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
 import { validateAndLogEnv } from './config/validateEnv.js';
 import { connectDatabase } from './config/database.js';
+import { fixBadAppointmentDates } from './utils/fixBadAppointmentDates.js';
 
 dotenv.config();
 
@@ -45,6 +46,12 @@ validateAndLogEnv();
             NoShowRecord.syncIndexes(),
             CustomerBlock.syncIndexes(),
         ]);
+
+        try {
+            await fixBadAppointmentDates();
+        } catch (err) {
+            console.warn('[fixBadAppointmentDates] migration failed', err);
+        }
 
         const PORT = process.env.PORT || 5000;
         const server = app.listen(PORT, () => {

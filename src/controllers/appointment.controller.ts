@@ -92,7 +92,13 @@ const validateAndFetchAppointment = async (
  */
 export const createAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const { serviceId, appointmentDate, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes, idType, idNumber, idHolderName } = req.body;
+        const { serviceId, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes, idType, idNumber, idHolderName } = req.body;
+        // Normalize to ISO string regardless of whether upstream passed a Date or a string,
+        // so Mongoose's String schema never falls back to Date.prototype.toString().
+        const rawDate = req.body.appointmentDate;
+        const appointmentDate = rawDate instanceof Date
+            ? rawDate.toISOString()
+            : String(rawDate);
 
         const [service, existing, activeCount] = await Promise.all([
             Service.findById(serviceId).lean(),
@@ -352,7 +358,6 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
             const dayStart = new Date(`${dateStr}T00:00:00.000+03:00`).toISOString();
             const dayEnd = new Date(`${dateStr}T23:59:59.999+03:00`).toISOString();
             query.appointmentDate = { $gte: dayStart, $lte: dayEnd };
-            console.log('[getAllAppointments] date filter', { dateStr, dayStart, dayEnd, role: req.user.role });
         }
         if (startDate || endDate) {
             const start = startDate ? new Date(`${startDate}T00:00:00.000+03:00`).toISOString() : undefined;
@@ -449,32 +454,6 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                 ]),
                 Appointment.countDocuments(query),
             ]);
-            if (date) {
-                console.log('[getAllAppointments] result', {
-                    date: String(date),
-                    items: items.length,
-                    total,
-                    sampleDates: items.slice(0, 3).map((i: any) => i.appointmentDate),
-                });
-                if (total === 0) {
-                    const sampleAll = await Appointment.find({
-                        ...(query.serviceId ? { serviceId: query.serviceId } : {}),
-                        ...(query.userId ? { userId: query.userId } : {}),
-                    })
-                        .sort({ appointmentDate: -1 })
-                        .limit(5)
-                        .select('appointmentDate status serviceId')
-                        .lean();
-                    console.log('[getAllAppointments] recent-in-scope (no date filter)',
-                        sampleAll.map((a: any) => ({
-                            appointmentDate: a.appointmentDate,
-                            type: typeof a.appointmentDate,
-                            isDate: a.appointmentDate instanceof Date,
-                            status: a.status,
-                        }))
-                    );
-                }
-            }
             return res.json({ items, total, page: normalizedPage, limit: normalizedLimit });
         }
 
