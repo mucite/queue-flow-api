@@ -43,11 +43,11 @@ export const validators = {
         .normalizeEmail()
         .withMessage('Invalid email address'),
 
-    // ISO 8601 date validation
+    // ISO 8601 date validation — do NOT coerce to Date; String-typed Mongoose
+    // fields would then fall back to Date.prototype.toString() on save.
     isoDate: (field: string) =>
         body(field)
             .isISO8601()
-            .toDate()
             .withMessage(`${field} must be a valid ISO 8601 date`),
 
     // Positive integer
@@ -128,7 +128,7 @@ export const validators = {
 export const appointmentValidators = {
     create: [
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
-        body('appointmentDate').isISO8601().toDate().withMessage('Invalid appointment date'),
+        body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
         body('userId').isMongoId().withMessage('Invalid user ID'),
         validators.positiveInt('queueNumber'),
     ],
