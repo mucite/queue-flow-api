@@ -1,9 +1,11 @@
 import Appointment from '../models/Appointment.js';
 import User from '../models/User.js';
+import NoShowRecord from '../models/NoShowRecord.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { sendTelegramMessage } from './telegram.service.js';
 import { recordNoShow } from './noShow.service.js';
+import { NO_SHOW_GRACE_MINUTES } from '../config/env.js';
 
 export class QueueService {
     async serveAppointment(
@@ -11,19 +13,11 @@ export class QueueService {
         _staffUserId: string,
         deskNumber?: number
     ): Promise<any> {
-        const appt = await Appointment.findById(appointmentId);
-        if (!appt) throw new Error('Appointment not found');
-
-        const appointmentTime = new Date(appt.appointmentDate).getTime();
-        if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
-            throw new Error('Cannot serve before scheduled time');
-        }
-
         const updateData: any = { status: 'SERVING' };
         if (deskNumber) updateData.assignedDeskNumber = deskNumber;
 
         const appointment = await Appointment.findOneAndUpdate(
-            { _id: appointmentId, status: 'WAITING' },
+            { _id: appointmentId, status: { $in: ['WAITING', 'SCHEDULED'] } },
             updateData,
             { returnDocument: 'after', runValidators: true }
         );
@@ -73,12 +67,13 @@ export class QueueService {
         if (!appt) throw new Error('Appointment not found');
 
         const appointmentTime = new Date(appt.appointmentDate).getTime();
-        if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime) {
-            throw new Error('Cannot mark as missed before appointment time');
+        const graceMs = NO_SHOW_GRACE_MINUTES * 60 * 1000;
+        if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime + graceMs) {
+            throw new Error(`Cannot mark as missed until ${NO_SHOW_GRACE_MINUTES} minutes after the appointment time`);
         }
 
         const appointment = await Appointment.findOneAndUpdate(
-            { _id: appointmentId, status: { $in: ['WAITING', 'SERVING'] } },
+            { _id: appointmentId, status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] } },
             { status: 'MISSED', noShowRecorded: true },
             { returnDocument: 'after', runValidators: true }
         );
@@ -116,6 +111,46 @@ export class QueueService {
         }
 
         sendQueueUpdate(String(appointment.serviceId));
+        return appointment;
+    }
+
+    async reactivateAppointment(appointmentId: string, staffUserId: string, reason?: string): Promise<any> {
+        const appointment = await Appointment.findOneAndUpdate(
+            { _id: appointmentId, status: { $in: ['MISSED', 'MISSED_TIMEOUT', 'MISSED_EXPIRED'] } },
+            {
+                status: 'WAITING',
+                noShowRecorded: false,
+                $unset: { cancelledByRole: 1, cancelledAt: 1, assignedDeskNumber: 1 },
+            },
+            { returnDocument: 'after', runValidators: true }
+        );
+
+        if (!appointment) {
+            const existing = await Appointment.findById(appointmentId);
+            if (!existing) throw new Error('Appointment not found');
+            throw new Error(`Cannot reactivate appointment with status: ${existing.status}`);
+        }
+
+        const record = await NoShowRecord.findOneAndUpdate(
+            { appointmentId: appointment._id, forgiven: false },
+            {
+                forgiven: true,
+                forgivenAt: new Date(),
+                forgivenBy: staffUserId,
+                forgivenReason: reason || 'Appointment reactivated',
+            },
+            { new: true }
+        );
+
+        if (record) {
+            await User.findByIdAndUpdate(appointment.userId, { $inc: { missedAppointments: -1 } });
+        }
+
+        sendToUser(String(appointment.userId), 'appointment-reactivated', {
+            appointmentId: appointment._id,
+        });
+        sendQueueUpdate(String(appointment.serviceId));
+
         return appointment;
     }
 

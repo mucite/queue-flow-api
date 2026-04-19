@@ -633,6 +633,30 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
     }
 };
 
+export const reactivateAppointment = async (req: AuthRequest, res: Response) => {
+    try {
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
+        }
+        const updated = await queueService.reactivateAppointment(
+            validation.appointmentId!,
+            req.user.id,
+            req.body?.reason
+        );
+
+        const [service] = await Promise.all([
+            Service.findById(updated.serviceId).select('providerUserId').lean(),
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_REACTIVATE', 'Appointment', updated._id, { reason: req.body?.reason }),
+        ]);
+        if (service) invalidateProviderCaches(String(service.providerUserId));
+
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
+    }
+};
+
 export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     const validation = await validateAndFetchAppointment(req.params.id);
     if (!validation.valid) {

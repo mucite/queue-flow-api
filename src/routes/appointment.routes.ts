@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking } from '../controllers/appointment.controller.js';
+import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking } from '../controllers/appointment.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
@@ -110,6 +110,17 @@ router.patch('/:id/miss',
     role('STAFF'),
     validate([validators.mongoId('id')]),
     missAppointment
+);
+
+// PATCH /appointments/:id/reactivate - Undo no-show / bring back MISSED or MISSED_TIMEOUT to WAITING
+router.patch('/:id/reactivate',
+    auth,
+    role('STAFF'),
+    validate([
+        validators.mongoId('id'),
+        body('reason').optional().isString().trim(),
+    ]),
+    reactivateAppointment
 );
 
 // PATCH /appointments/:id/release - Release appointment
