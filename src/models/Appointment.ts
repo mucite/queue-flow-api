@@ -18,6 +18,7 @@ export interface IAppointment extends Document {
     cancelledAt?: Date;
 
     assistedByStaff?: Types.ObjectId;
+    needsAssistance?: boolean;
     noShowRecorded?: boolean;
 
     // Scam prevention — ID binds the appointment to one person
@@ -49,6 +50,7 @@ const AppointmentSchema = new Schema<IAppointment>({
     cancelledAt: { type: Date },
 
     assistedByStaff: { type: Schema.Types.ObjectId, ref: 'User' },
+    needsAssistance: { type: Boolean, default: false },
     noShowRecorded: { type: Boolean, default: false },
 
     idType: { type: String, enum: ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'] },

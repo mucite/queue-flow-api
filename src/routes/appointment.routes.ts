@@ -21,6 +21,7 @@ router.post('/staff-assisted',
         body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
         body('appointmentTime').matches(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/).withMessage('Time must be in HH:MM format'),
         body('notes').optional().isString().trim(),
+        body('needsAssistance').optional().isBoolean(),
     ]),
     staffAssistedBooking
 );

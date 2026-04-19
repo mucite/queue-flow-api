@@ -23,6 +23,7 @@ interface AuthRequest extends Request { user?: any }
 
 const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'];
 const GLOBAL_ACTIVE_BOOKING_LIMIT = 5;
+const WALK_IN_DAILY_CAP_PER_STAFF = 20;
 
 const normalizeIdNumber = (raw?: string) =>
     typeof raw === 'string' ? raw.trim().toUpperCase().replace(/\s+/g, '') : '';
@@ -821,6 +822,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             idType,
             idNumber,
             idHolderName,
+            needsAssistance,
         } = req.body;
 
         const appointmentDate = String(rawAppointmentDate || '');
@@ -840,6 +842,26 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
 
         if (!req.user || !['STAFF', 'ADMIN', 'PROVIDER'].includes(req.user.role)) {
             return res.status(403).json({ error: 'Only staff can use this endpoint' });
+        }
+
+        // Cap staff walk-ins per day to discourage routing normal bookings through
+        // the free path. Admins bypass; providers count since they can self-book too.
+        if (req.user.role === 'STAFF' || req.user.role === 'PROVIDER') {
+            const todayDay = ethiopianDateOf(new Date());
+            const todayStart = new Date(`${todayDay}T00:00:00.000+03:00`).toISOString();
+            const todayEnd = new Date(`${todayDay}T23:59:59.999+03:00`).toISOString();
+            const walkInsToday = await Appointment.countDocuments({
+                assistedByStaff: req.user.id,
+                createdAt: { $gte: new Date(todayStart), $lte: new Date(todayEnd) },
+            });
+            if (walkInsToday >= WALK_IN_DAILY_CAP_PER_STAFF) {
+                return res.status(429).json({
+                    error: 'WALK_IN_CAP_REACHED',
+                    message: `Daily walk-in limit reached (${WALK_IN_DAILY_CAP_PER_STAFF}). Ask the citizen to book online.`,
+                    limit: WALK_IN_DAILY_CAP_PER_STAFF,
+                    current: walkInsToday,
+                });
+            }
         }
 
         const service = await Service.findById(serviceId).lean();
@@ -1034,6 +1056,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             status: 'SCHEDULED',
             bookingType: 'APPOINTMENT',
             assistedByStaff: req.user.id,
+            needsAssistance: Boolean(needsAssistance),
             providerName: validService.providerName,
             subCity: validService.subCity,
             woreda: validService.woreda,
@@ -1056,6 +1079,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 appointmentDate,
                 appointmentTime,
                 staffNotes: notes,
+                needsAssistance: Boolean(needsAssistance),
             },
             ip: getClientIp(req),
             userAgent: req.headers['user-agent'],
