@@ -507,6 +507,12 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
             }
         }
 
+        if (matchStage.serviceId?.$in) {
+            matchStage.serviceId.$in = matchStage.serviceId.$in.map((id: any) =>
+                typeof id === 'string' ? new mongoose.Types.ObjectId(id) : id
+            );
+        }
+
         const list = await Appointment.aggregate([
             { $match: matchStage },
             { $lookup: { from: 'services', localField: 'serviceId', foreignField: '_id', as: 'serviceData' } },
