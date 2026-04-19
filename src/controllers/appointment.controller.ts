@@ -844,32 +844,46 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             return res.status(403).json({ error: 'Only staff can use this endpoint' });
         }
 
-        // Cap staff walk-ins per day to discourage routing normal bookings through
-        // the free path. Admins bypass; providers count since they can self-book too.
-        if (req.user.role === 'STAFF' || req.user.role === 'PROVIDER') {
-            const todayDay = ethiopianDateOf(new Date());
-            const todayStart = new Date(`${todayDay}T00:00:00.000+03:00`).toISOString();
-            const todayEnd = new Date(`${todayDay}T23:59:59.999+03:00`).toISOString();
-            const walkInsToday = await Appointment.countDocuments({
-                assistedByStaff: req.user.id,
-                createdAt: { $gte: new Date(todayStart), $lte: new Date(todayEnd) },
-            });
-            if (walkInsToday >= WALK_IN_DAILY_CAP_PER_STAFF) {
-                return res.status(429).json({
-                    error: 'WALK_IN_CAP_REACHED',
-                    message: `Daily walk-in limit reached (${WALK_IN_DAILY_CAP_PER_STAFF}). Ask the citizen to book online.`,
-                    limit: WALK_IN_DAILY_CAP_PER_STAFF,
-                    current: walkInsToday,
-                });
-            }
-        }
-
         const service = await Service.findById(serviceId).lean();
         const serviceValidation = validateServiceAvailability(service, 'error');
         if (!serviceValidation.valid) {
             return res.status(serviceValidation.errorResponse!.status).json(serviceValidation.errorResponse!.json);
         }
         const validService = service!;
+
+        // Provider-level walk-in controls. Admins bypass; providers/staff are gated.
+        if (req.user.role === 'STAFF' || req.user.role === 'PROVIDER') {
+            if ((validService as any).walkInBookingEnabled === false) {
+                return res.status(403).json({
+                    error: 'WALK_IN_DISABLED',
+                    message: 'Walk-in booking is disabled for this service. Ask the citizen to book online.',
+                });
+            }
+
+            const configuredCap = (validService as any).maxWalkInsPerDay;
+            const cap = typeof configuredCap === 'number' && Number.isFinite(configuredCap)
+                ? configuredCap
+                : WALK_IN_DAILY_CAP_PER_STAFF;
+
+            if (cap > 0) {
+                const todayDay = ethiopianDateOf(new Date());
+                const todayStart = new Date(`${todayDay}T00:00:00.000+03:00`).toISOString();
+                const todayEnd = new Date(`${todayDay}T23:59:59.999+03:00`).toISOString();
+                const walkInsToday = await Appointment.countDocuments({
+                    assistedByStaff: req.user.id,
+                    serviceId: validService._id,
+                    createdAt: { $gte: new Date(todayStart), $lte: new Date(todayEnd) },
+                });
+                if (walkInsToday >= cap) {
+                    return res.status(429).json({
+                        error: 'WALK_IN_CAP_REACHED',
+                        message: `Daily walk-in limit reached (${cap}). Ask the citizen to book online.`,
+                        limit: cap,
+                        current: walkInsToday,
+                    });
+                }
+            }
+        }
 
         let parsedDate: Date;
         try {

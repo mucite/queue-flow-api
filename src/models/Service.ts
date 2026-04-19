@@ -51,7 +51,8 @@ export interface IService extends Document {
     endTime?: string;
     breakPeriods?: IBreakPeriod[];
 
-    maxWalkInsPerDay?: number; // 0 = unlimited, N = cap daily walk-in assisted bookings
+    walkInBookingEnabled?: boolean; // when false, staff cannot create walk-in assisted bookings
+    maxWalkInsPerDay?: number; // 0 = unlimited, N = cap daily walk-in assisted bookings per staff
 
     // Scam / fraud prevention — per-service opt-in ID binding
     requireIdVerification?: boolean;
@@ -120,6 +121,7 @@ const ServiceSchema = new Schema<IService>({
         daysOfWeek: [{ type: Number, min: 0, max: 6 }]
     }],
 
+    walkInBookingEnabled: { type: Boolean, default: true },
     maxWalkInsPerDay: { type: Number, min: 0 },
 
     requireIdVerification: { type: Boolean, default: false },

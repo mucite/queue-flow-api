@@ -338,7 +338,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
     try {
         const {
             name, category, subCity, woreda, branch, deskCount, slotInterval,
-            maxWalkInsPerDay, address, area, landmark, mapUrl,
+            walkInBookingEnabled, maxWalkInsPerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes
         } = req.body;
@@ -405,6 +405,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             startTime: finalStartTime,
             endTime: finalEndTime,
             breakPeriods: Array.isArray(breakPeriods) ? breakPeriods : [],
+            walkInBookingEnabled: walkInBookingEnabled === undefined ? true : Boolean(walkInBookingEnabled),
             ...(maxWalkInsPerDay != null && maxWalkInsPerDay !== '' && { maxWalkInsPerDay: Number(maxWalkInsPerDay) }),
             requireIdVerification: Boolean(requireIdVerification),
             acceptedIdTypes: (requireIdVerification && Array.isArray(acceptedIdTypes))
@@ -438,7 +439,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         const {
             name, subCity, woreda, branch, deskCount, slotInterval,
-            maxWalkInsPerDay, address, area, landmark, mapUrl,
+            walkInBookingEnabled, maxWalkInsPerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes
         } = req.body;
@@ -494,6 +495,10 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
         // Update break periods
         if (Array.isArray(breakPeriods)) {
             service.breakPeriods = breakPeriods;
+        }
+
+        if (walkInBookingEnabled !== undefined) {
+            service.walkInBookingEnabled = Boolean(walkInBookingEnabled);
         }
 
         // Update walk-in daily cap (empty string or null = remove cap)
