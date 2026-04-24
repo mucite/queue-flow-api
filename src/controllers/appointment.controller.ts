@@ -5,7 +5,7 @@ import User from '../models/User.js';
 import AppointmentSlot from '../models/AppointmentSlot.js';
 import mongoose from 'mongoose';
 import { DEFAULT_PAGE_LIMIT } from '../config/env.js';
-import { sendToUser } from '../utils/eventBus.js';
+import { sendToUser, sendToRole } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId } from '../utils/controllerHelpers.js';
@@ -301,6 +301,11 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                 queueNumber,
             });
         }
+        sendToRole('STAFF', 'provider-appointment-created', {
+            appointmentId: appointment._id,
+            serviceId: String(serviceId),
+            queueNumber,
+        });
 
         void (async () => {
             try {
@@ -1126,6 +1131,12 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 assistedByStaff: true,
             });
         }
+        sendToRole('STAFF', 'provider-appointment-created', {
+            appointmentId: appointment._id,
+            serviceId: String(validService._id),
+            queueNumber,
+            assistedByStaff: true,
+        });
 
         res.json({
             success: true,
