@@ -30,7 +30,8 @@ const normalizeIdNumber = (raw?: string) =>
 
 const validateIdFormat = (idType: string, cleanNumber: string): string | null => {
     if (idType === 'FAYDA') {
-        if (!/^\d{12}$/.test(cleanNumber)) return 'Fayda ID (FAN) must be exactly 12 digits.';
+        const digits = cleanNumber.replace(/[^0-9]/g, '');
+        if (digits.length !== 12) return `Fayda ID (FAN) must be exactly 12 digits (got ${digits.length}).`;
     } else if (idType === 'PASSPORT') {
         if (!/^[A-Z0-9]{6,12}$/.test(cleanNumber)) return 'Passport number must be 6–12 letters or numbers.';
     } else {
