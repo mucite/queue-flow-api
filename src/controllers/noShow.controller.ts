@@ -86,6 +86,7 @@ export const listMyNoShowRecords = async (req: AuthRequest, res: Response) => {
             NoShowRecord.find(query)
                 .populate('customerId', 'firstName fatherName phone')
                 .populate('serviceId', 'name')
+                .populate('appointmentId', 'appointmentDate')
                 .sort({ recordedAt: -1 })
                 .skip((pageNum - 1) * limitNum)
                 .limit(limitNum)
