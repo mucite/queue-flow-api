@@ -26,7 +26,18 @@ const GLOBAL_ACTIVE_BOOKING_LIMIT = 5;
 const WALK_IN_DAILY_CAP_PER_STAFF = 20;
 
 const normalizeIdNumber = (raw?: string) =>
-    typeof raw === 'string' ? raw.trim().toUpperCase().replace(/\s+/g, '') : '';
+    typeof raw === 'string' ? raw.trim().toUpperCase().replace(/[\s\-\/\.]/g, '') : '';
+
+const validateIdFormat = (idType: string, cleanNumber: string): string | null => {
+    if (idType === 'FAYDA') {
+        if (!/^\d{12}$/.test(cleanNumber)) return 'Fayda ID (FAN) must be exactly 12 digits.';
+    } else if (idType === 'PASSPORT') {
+        if (!/^[A-Z0-9]{6,12}$/.test(cleanNumber)) return 'Passport number must be 6–12 letters or numbers.';
+    } else {
+        if (!/^[A-Z0-9]{4,20}$/.test(cleanNumber)) return 'ID number must be 4–20 letters or numbers.';
+    }
+    return null;
+};
 
 const loadProviderScope = async (userId: string) => {
     const user = await User.findById(userId).select('assignedServiceId assignedServiceIds').lean();
@@ -169,8 +180,9 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                 });
             }
             const cleanNumber = normalizeIdNumber(idNumber);
-            if (cleanNumber.length < 4 || cleanNumber.length > 32) {
-                return res.status(400).json({ error: 'ID_INVALID', message: 'ID number looks invalid.' });
+            const idFormatError = validateIdFormat(String(idType), cleanNumber);
+            if (idFormatError) {
+                return res.status(400).json({ error: 'ID_INVALID', message: idFormatError });
             }
             const holder = typeof idHolderName === 'string' ? idHolderName.trim() : '';
             if (holder.length < 2) {
@@ -932,8 +944,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 });
             }
             const cleanNumber = normalizeIdNumber(idNumber);
-            if (cleanNumber.length < 4 || cleanNumber.length > 32) {
-                return res.status(400).json({ error: 'ID_INVALID', message: 'ID number looks invalid.' });
+            const idFormatError = validateIdFormat(String(idType), cleanNumber);
+            if (idFormatError) {
+                return res.status(400).json({ error: 'ID_INVALID', message: idFormatError });
             }
             const holder = typeof idHolderName === 'string' ? idHolderName.trim() : `${citizenFirstName || ''} ${citizenFatherName || ''}`.trim();
             if (holder.length < 2) {
