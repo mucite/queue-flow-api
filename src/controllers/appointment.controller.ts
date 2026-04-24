@@ -26,7 +26,7 @@ const GLOBAL_ACTIVE_BOOKING_LIMIT = 5;
 const WALK_IN_DAILY_CAP_PER_STAFF = 20;
 
 const normalizeIdNumber = (raw?: string) =>
-    typeof raw === 'string' ? raw.trim().toUpperCase().replace(/[\s\-\/\.]/g, '') : '';
+    typeof raw === 'string' ? raw.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
 
 const validateIdFormat = (idType: string, cleanNumber: string): string | null => {
     if (idType === 'FAYDA') {
