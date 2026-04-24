@@ -88,6 +88,10 @@ const ETHIOPIAN_TZ = 'Africa/Addis_Ababa';
 const ethiopianDateOf = (input: Date | string): string =>
     new Intl.DateTimeFormat('en-CA', { timeZone: ETHIOPIAN_TZ }).format(new Date(input));
 
+// Day-level slot key in Ethiopian timezone — all bookings on the same calendar day share one counter.
+const slotDayKey = (date: Date | string): string =>
+    new Date(`${ethiopianDateOf(date)}T00:00:00.000+03:00`).toISOString();
+
 // Staff may navigate the calendar to other dates (view-only), but actions that
 // change queue state — serve/miss/release — must only run against today.
 const assertAppointmentIsToday = (isoDate: string): { ok: true } | { ok: false; status: number; message: string } => {
@@ -236,28 +240,29 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ message: 'This day is fully booked. Please select another date.' });
         }
 
+        const daySlotKey = slotDayKey(appointmentDate);
         const slot = await AppointmentSlot.findOneAndUpdate(
-            { serviceId, appointmentDate },
+            { serviceId, appointmentDate: daySlotKey },
             {
                 $inc: { bookedCount: 1, lastQueueNumber: 1 },
-                $set: { capacity },
+                $set: { capacity: maxDayCapacity },
                 $setOnInsert: { createdAt: new Date() },
             },
             { upsert: true, returnDocument: 'after' }
         );
 
-        if (slot.bookedCount > capacity) {
+        if (slot.bookedCount > maxDayCapacity) {
             const actualBooked = await Appointment.countDocuments({
                 serviceId,
-                appointmentDate,
+                appointmentDate: { $gte: dayStart, $lt: dayEnd },
                 status: { $in: UNCOMPLETED_STATUSES },
             });
-            if (actualBooked >= capacity) {
+            if (actualBooked >= maxDayCapacity) {
                 await AppointmentSlot.findOneAndUpdate(
-                    { serviceId, appointmentDate },
-                    { $inc: { bookedCount: -1, lastQueueNumber: -1 } }
+                    { serviceId, appointmentDate: daySlotKey },
+                    { $inc: { bookedCount: -1 } }
                 );
-                return res.status(400).json({ message: 'This time slot is already booked. Please select another time.' });
+                return res.status(400).json({ message: 'This day is fully booked. Please select another date.' });
             }
         }
 
@@ -724,7 +729,7 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     await appointment.save();
 
     await AppointmentSlot.findOneAndUpdate(
-        { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
+        { serviceId: appointment.serviceId, appointmentDate: slotDayKey(appointment.appointmentDate), bookedCount: { $gt: 0 } },
         { $inc: { bookedCount: -1 } }
     );
 
@@ -785,7 +790,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
             const [service] = await Promise.all([
                 Service.findById(appointment.serviceId).select('providerUserId name').lean(),
                 AppointmentSlot.findOneAndUpdate(
-                    { serviceId: appointment.serviceId, appointmentDate: appointment.appointmentDate, bookedCount: { $gt: 0 } },
+                    { serviceId: appointment.serviceId, appointmentDate: slotDayKey(appointment.appointmentDate), bookedCount: { $gt: 0 } },
                     { $inc: { bookedCount: -1 } }
                 ),
                 cacheService.resetCapacity(appointment.serviceId.toString(), dateString),
@@ -1066,10 +1071,8 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        const dayStart = new Date(appointmentDateTime);
-        dayStart.setHours(0, 0, 0, 0);
         const slotDoc = await AppointmentSlot.findOneAndUpdate(
-            { serviceId: validService._id, appointmentDate: dayStart.toISOString() },
+            { serviceId: validService._id, appointmentDate: slotDayKey(appointmentDateTime) },
             { $inc: { lastQueueNumber: 1 } },
             { upsert: true, new: true }
         );
