@@ -187,6 +187,18 @@ export const chapaWebhook = async (req: Request, res: Response) => {
     }
 };
 
+export const getMyPaymentHistory = async (req: AuthRequest, res: Response) => {
+    try {
+        const payments = await SubscriptionPayment.find({
+            providerId: req.user.id,
+            status: { $in: ['COMPLETED', 'REFUNDED'] },
+        }).sort({ paidAt: -1 }).lean();
+        res.json({ payments });
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
 export const checkSubscriptionPaymentStatus = async (req: AuthRequest, res: Response) => {
     try {
         const { paymentId } = req.params;

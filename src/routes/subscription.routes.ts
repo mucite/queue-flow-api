@@ -3,6 +3,7 @@ import { body } from 'express-validator';
 import {
     listPublicTiers,
     getMySubscription,
+    getMyPaymentHistory,
     initializeSubscriptionPayment,
     chapaWebhook,
     checkSubscriptionPaymentStatus,
@@ -24,6 +25,7 @@ router.get('/tiers', listPublicTiers);
 router.post('/webhooks/chapa', chapaWebhook);
 
 router.get('/me', auth, role('PROVIDER', 'ADMIN'), getMySubscription);
+router.get('/me/payments', auth, role('PROVIDER'), getMyPaymentHistory);
 
 router.post('/initialize',
     auth,

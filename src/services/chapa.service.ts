@@ -178,7 +178,8 @@ export const initializePayment = async (params: InitializePaymentParams): Promis
                     return_url: params.returnUrl || CHAPA_RETURN_URL,
                     customization: {
                         title: params.customization?.title || 'Appointment',
-                        description: params.customization?.description || 'Pay for appointment booking'
+                        description: params.customization?.description || 'Pay for appointment booking',
+                        hide_receipt: true
                     }
                 },
                 {
