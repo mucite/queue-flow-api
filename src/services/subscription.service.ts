@@ -240,20 +240,34 @@ const check = (current: number, limit: number, label: string): LimitCheck => {
     };
 };
 
+const NO_SUBSCRIPTION: LimitCheck = {
+    allowed: false,
+    reason: 'No active subscription. Subscribe to manage staff and services.',
+    current: 0,
+    limit: 0,
+    unlimited: false,
+};
+
 export const canAddStaff = async (providerId: ObjectIdLike): Promise<LimitCheck> => {
-    const tier = await getTierForProvider(providerId);
+    const sub = await getActiveSubscription(providerId);
+    if (!isSubscriptionActive(sub)) return NO_SUBSCRIPTION;
+    const tier = TIERS[sub!.tier as TierKey];
     const usage = await getUsageSnapshot(providerId);
     return check(usage.staffCount, tier.maxStaff, 'Staff');
 };
 
 export const canAddService = async (providerId: ObjectIdLike): Promise<LimitCheck> => {
-    const tier = await getTierForProvider(providerId);
+    const sub = await getActiveSubscription(providerId);
+    if (!isSubscriptionActive(sub)) return NO_SUBSCRIPTION;
+    const tier = TIERS[sub!.tier as TierKey];
     const usage = await getUsageSnapshot(providerId);
     return check(usage.serviceCount, tier.maxServices, 'Service');
 };
 
 export const canAddBranch = async (providerId: ObjectIdLike): Promise<LimitCheck> => {
-    const tier = await getTierForProvider(providerId);
+    const sub = await getActiveSubscription(providerId);
+    if (!isSubscriptionActive(sub)) return NO_SUBSCRIPTION;
+    const tier = TIERS[sub!.tier as TierKey];
     const usage = await getUsageSnapshot(providerId);
     return check(usage.branchCount, tier.maxBranches, 'Branch');
 };
