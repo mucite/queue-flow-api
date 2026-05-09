@@ -16,7 +16,7 @@ import {
     recomputeSubscriptionFromPayments,
     REFUND_WINDOW_DAYS,
 } from '../services/subscription.service.js';
-import { TIERS, TierKey, listTiers } from '../config/tiers.js';
+import { TIERS, TierKey, listTiers, computeBillingAmount } from '../config/tiers.js';
 import { FRONTEND_URL } from '../config/env.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { cacheService } from '../services/cache.service.js';
@@ -57,11 +57,15 @@ export const getMySubscription = async (req: AuthRequest, res: Response) => {
 
 export const initializeSubscriptionPayment = async (req: AuthRequest, res: Response) => {
     try {
-        const { tier, months = 1 } = req.body as { tier: TierKey; months?: number };
+        const { tier, months } = req.body as { tier: TierKey; months?: number };
         if (!tier || !TIERS[tier]) {
             return res.status(400).json({ message: 'Invalid tier' });
         }
-        const m = Math.max(1, Math.min(12, Number(months) || 1));
+        const VALID_MONTHS = [3, 6, 12] as const;
+        const m = Number(months);
+        if (!VALID_MONTHS.includes(m as 3 | 6 | 12)) {
+            return res.status(400).json({ message: 'months must be 3, 6, or 12' });
+        }
 
         const user = await User.findById(req.user.id).select('firstName fatherName email phone businessName').lean();
         if (!user) return res.status(404).json({ message: 'User not found' });
@@ -82,7 +86,7 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
             }
         }
 
-        const amount = tierDef.priceEtb * m;
+        const amount = computeBillingAmount(tierDef.priceEtb, m);
         const txRef = generateTxRef();
 
         const payment = await SubscriptionPayment.create({
@@ -357,7 +361,7 @@ export const adminRecordManualPayment = async (req: AuthRequest, res: Response) 
         const { providerId, tier, months = 1, amount, notes } = req.body as { providerId: string; tier: TierKey; months?: number; amount?: number; notes?: string };
         if (!providerId || !tier || !TIERS[tier]) return res.status(400).json({ message: 'Invalid input' });
         const m = Math.max(1, Math.min(12, Number(months) || 1));
-        const finalAmount = Number(amount) > 0 ? Number(amount) : TIERS[tier].priceEtb * m;
+        const finalAmount = Number(amount) > 0 ? Number(amount) : computeBillingAmount(TIERS[tier].priceEtb, m);
 
         const payment = await SubscriptionPayment.create({
             providerId,

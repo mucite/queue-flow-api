@@ -20,12 +20,25 @@ export interface Tier extends TierLimits {
 
 export const UNLIMITED = -1;
 
+/** Prepay discount by number of months (1 = no discount) */
+export const BILLING_DISCOUNTS: Record<number, number> = {
+    3:  0,
+    6:  0.15,
+    12: 0.20,
+};
+
+/** Returns the total charged amount after prepay discount. */
+export const computeBillingAmount = (monthlyPrice: number, months: number): number => {
+    const discount = BILLING_DISCOUNTS[months] ?? 0;
+    return Math.round(monthlyPrice * months * (1 - discount));
+};
+
 export const TIERS: Record<TierKey, Tier> = {
     STARTER: {
         key: 'STARTER',
-        label: 'Starter',
-        priceEtb: 2500,
-        target: 'Solo clinic, small salon',
+        label: 'Single Location',
+        priceEtb: 1500,
+        target: 'Solo clinic · Single-instructor driving school',
         maxStaff: 2,
         maxServices: 2,
         maxBranches: 1,
@@ -37,9 +50,9 @@ export const TIERS: Record<TierKey, Tier> = {
     },
     GROWTH: {
         key: 'GROWTH',
-        label: 'Growth',
+        label: 'Multi-Staff',
         priceEtb: 5500,
-        target: 'Mid clinic, spa, driving school',
+        target: 'Mid clinic · Salon · Spa · Driving school',
         maxStaff: 6,
         maxServices: 8,
         maxBranches: 1,
@@ -51,9 +64,9 @@ export const TIERS: Record<TierKey, Tier> = {
     },
     PRO: {
         key: 'PRO',
-        label: 'Pro',
+        label: 'Multi-Branch',
         priceEtb: 12000,
-        target: 'Multi-branch, hospital, bank',
+        target: 'Multi-branch clinic · Driving school chain',
         maxStaff: UNLIMITED,
         maxServices: UNLIMITED,
         maxBranches: 5,
@@ -67,7 +80,7 @@ export const TIERS: Record<TierKey, Tier> = {
         key: 'ENTERPRISE',
         label: 'Enterprise',
         priceEtb: 0,
-        target: 'Multi-branch banks, hospitals, chains',
+        target: 'Hospitals · Banks · Enterprise chains',
         maxStaff: UNLIMITED,
         maxServices: UNLIMITED,
         maxBranches: UNLIMITED,
