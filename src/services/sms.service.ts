@@ -108,28 +108,16 @@ export const sendSmartQueueSMS = async (
         : "You're next!";
 
     const messages = {
-        am: `ተራ - ተርዎ እየቀረበ ነው! 🎯
-
-⏰ የሚጠበቀው ጊዜ: ~${estimatedWaitMin} ደቂቃ
-📅 አገልግሎት: ${serviceName}
-📍 አካባቢ: ${woreda}
-🎫 ተራ ቁጥርዎ: ${queueNumber}
-
-📊 ${aheadAm}
-${queueSpeed}
-
-ቶሎ ይምጡ። መታወቂያዎን ይዘው ይምጡ!`,
-        en: `Tera Queue - Your turn is near! 🎯
-
-⏰ Estimated wait: ~${estimatedWaitMin} min
-📅 Service: ${serviceName}
-📍 Location: ${woreda}
-🎫 Your queue number: ${queueNumber}
-
-📊 ${aheadEn}
-${queueSpeed}
-
-Please come now. Bring your ID.`,
+        // Same encoding trap as the confirmation, and this one ran to three
+        // segments. Location and queue-speed are dropped: the customer chose the
+        // branch and can see the pace when they arrive, so neither justified a
+        // segment of its own.
+        am: `ተራ: ተርዎ ቀርቧል
+${serviceName}
+ተራ #${queueNumber} · ~${estimatedWaitMin}ደቂቃ · ${aheadAm}`,
+        en: `Tera Queue: your turn is near
+${serviceName}
+Queue #${queueNumber} - approx ${estimatedWaitMin}min - ${aheadEn}`,
     };
 
     return sendSMS(phone, messages[lang], 'smart-queue');
@@ -175,20 +163,17 @@ export const sendBookingConfirmation = async (
     lang: 'am' | 'en' = 'am'
 ): Promise<boolean> => {
     const messages = {
-        am: `✅ ቀጠሮዎ ተረጋግጧል!
-
-📅 አገልግሎት: ${serviceName}
-📆 ቀን: ${date}
-🎫 ተራ ቁጥር: #${queueNumber}
-
-ተራ - ብልህ የተራ አስተዳደር`,
-        en: `✅ Appointment Confirmed!
-
-📅 Service: ${serviceName}
-📆 Date: ${date}
-🎫 Queue Number: #${queueNumber}
-
-Tera Queue - Smart Queue Management`,
+        // Kept short and emoji-free. A single emoji forces the whole message
+        // out of GSM-7 and into UCS-2, which cuts the per-segment allowance from
+        // 160 characters to 70 — so one decorative character doubled the cost of
+        // every English message. Amharic is UCS-2 regardless of script, so the
+        // saving there comes from staying under 70 characters.
+        am: `ተራ: ቀጠሮ ተረጋግጧል
+${serviceName}
+${date} · ተራ ቁጥር #${queueNumber}`,
+        en: `Tera Queue: booking confirmed
+${serviceName}
+${date} - Queue #${queueNumber}`,
     };
 
     return sendSMS(phone, messages[lang], 'booking-confirm');
