@@ -285,15 +285,27 @@ export const canCreateAppointment = async (providerId: ObjectIdLike): Promise<Li
  * Essential messages (OTP, booking confirmation for customers without Telegram) are not gated.
  */
 /**
- * Whether this provider's tier includes sending SMS to their customers.
+ * Whether this provider's tier includes proactive queue reminders by SMS.
  *
- * Covers both the queue reminder and the booking confirmation. Telegram is
- * unmetered and always used first, so this only decides whether an unlinked
- * customer gets an SMS fallback or nothing.
+ * These are the high-volume ones — potentially several per customer as the
+ * queue moves — which is why they are limited to the upper tiers.
  */
-export const canSendProviderSms = async (providerId: ObjectIdLike): Promise<boolean> => {
+export const canSendReminderSms = async (providerId: ObjectIdLike): Promise<boolean> => {
     const tier = await getTierForProvider(providerId);
     return tier.priorityReminders === true;
+};
+
+/**
+ * Whether this provider's tier includes the booking confirmation by SMS.
+ *
+ * Separate from reminders because it is the customer's only receipt and there
+ * is exactly one per booking, so it is affordable on every tier where the
+ * reminders are not. Telegram is unmetered and tried first regardless, so this
+ * only governs the fallback for an unlinked customer.
+ */
+export const canSendConfirmationSms = async (providerId: ObjectIdLike): Promise<boolean> => {
+    const tier = await getTierForProvider(providerId);
+    return tier.confirmationSms === true;
 };
 
 /**
