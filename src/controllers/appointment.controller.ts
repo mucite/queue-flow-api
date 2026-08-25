@@ -149,12 +149,12 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         ]);
 
         if (!service) return res.status(404).json({ message: 'Service not found' });
-        if ((service as any).deletedAt) return res.status(400).json({ message: 'Service is no longer available' });
-        if ((service as any).status !== 'ACTIVE') return res.status(400).json({ message: 'Service is not active' });
+        if ((service as any).deletedAt) return res.status(400).json({ message: 'Service is no longer available', messageAm: 'ይህ አገልግሎት ከእንግዲህ አይገኝም።' });
+        if ((service as any).status !== 'ACTIVE') return res.status(400).json({ message: 'Service is not active', messageAm: 'ይህ አገልግሎት አሁን ገቢር አይደለም።' });
 
         const providerSub = await getActiveSubscription(String((service as any).providerUserId));
         if (!isSubscriptionActive(providerSub)) {
-            return res.status(400).json({ message: 'This service is currently unavailable for booking.' });
+            return res.status(400).json({ message: 'This service is currently unavailable for booking.', messageAm: 'ይህ አገልግሎት አሁን ለቀጠሮ አይገኝም።' });
         }
         if (existing) {
             return res.status(400).json({
@@ -239,7 +239,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             status: { $in: UNCOMPLETED_STATUSES },
         });
         if (existingBookings >= maxDayCapacity) {
-            return res.status(400).json({ message: 'This day is fully booked. Please select another date.' });
+            return res.status(400).json({ message: 'This day is fully booked. Please select another date.', messageAm: 'ይህ ቀን ተሞልቷል። ሌላ ቀን ይምረጡ።' });
         }
 
         const daySlotKey = slotDayKey(appointmentDate);
@@ -264,7 +264,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                     { serviceId, appointmentDate: daySlotKey },
                     { $inc: { bookedCount: -1 } }
                 );
-                return res.status(400).json({ message: 'This day is fully booked. Please select another date.' });
+                return res.status(400).json({ message: 'This day is fully booked. Please select another date.', messageAm: 'ይህ ቀን ተሞልቷል። ሌላ ቀን ይምረጡ።' });
             }
         }
 
@@ -775,7 +775,7 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
         return res.status(403).json({ message: 'Forbidden' });
     }
     if (!UNCOMPLETED_STATUSES.includes(appointment.status)) {
-        return res.status(400).json({ message: 'Appointment cannot be cancelled' });
+        return res.status(400).json({ message: 'Appointment cannot be cancelled', messageAm: 'ቀጠሮው ሊሰረዝ አይችልም።' });
     }
 
     appointment.status = 'CANCELLED';
