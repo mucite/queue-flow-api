@@ -5,7 +5,7 @@
  */
 
 import Service from '../models/Service.js';
-import Appointment from '../models/Appointment.js';
+import Appointment, { type IAppointment } from '../models/Appointment.js';
 import User from '../models/User.js';
 import { Types } from 'mongoose';
 import { getCurrentMonthBounds } from './dateHelpers.js';
@@ -58,7 +58,7 @@ export async function countProviderServices(providerId: string): Promise<number>
  */
 export async function countProviderAppointments(
   providerId: string,
-  options: { startDate?: Date; endDate?: Date; statuses?: string[] } = {}
+  options: { startDate?: Date; endDate?: Date; statuses?: IAppointment['status'][] } = {}
 ): Promise<number> {
   const { startDate, endDate, statuses = ['WAITING', 'SERVING', 'COMPLETED'] } = options;
 

@@ -21,7 +21,9 @@ import { sendBookingConfirmation } from '../services/sms.service.js';
 
 interface AuthRequest extends Request { user?: any }
 
-const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'];
+// `as const` keeps these as the schema's literal status union rather than
+// widening to string[], which Mongoose's typed filters reject in $in.
+const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'] as const;
 const GLOBAL_ACTIVE_BOOKING_LIMIT = 5;
 const WALK_IN_DAILY_CAP_PER_STAFF = 20;
 

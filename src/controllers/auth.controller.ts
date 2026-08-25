@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import User from '../models/User.js';
-import OTP from '../models/OTP.js';
+import OTP, { type IOTP } from '../models/OTP.js';
 import Service from '../models/Service.js';
 import {logSecurityEvent} from '../utils/security.js';
 import {getClientIp, logAudit} from '../utils/audit.js';
@@ -626,7 +626,7 @@ export const verifyOTP = async (req: Request, res: Response) => {
  * Helper function to verify OTP without HTTP response
  * Returns true if OTP is valid, false otherwise
  */
-async function verifyOTPHelper(phone: string, otp: string, purpose: string = 'PHONE_VERIFICATION'): Promise<boolean> {
+async function verifyOTPHelper(phone: string, otp: string, purpose: IOTP['purpose'] = 'PHONE_VERIFICATION'): Promise<boolean> {
     try {
         const otpRecord = await OTP.findOne({
             phone,
