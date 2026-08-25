@@ -69,7 +69,14 @@ export const adminLogin = async (req: Request, res: Response) => {
                 message: 'Business login failed - user not found',
                 meta: { phone: String(phone || '') }
             });
-            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
+            // Matches the customer login: name the actual problem. Registration
+            // and /auth/request-otp already reveal which numbers exist, so
+            // collapsing these two cases only misled real users.
+            return res.status(401).json({
+                error: 'NO_ACCOUNT',
+                message: 'No account found for this phone number. Register your business, or use the customer login.',
+                messageAm: 'በዚህ ስልክ ቁጥር መለያ አልተገኘም። ንግድዎን ይመዝግቡ ወይም የደንበኛ መግቢያ ይጠቀሙ።'
+            });
         }
 
         // Check if account is active
@@ -85,7 +92,11 @@ export const adminLogin = async (req: Request, res: Response) => {
 
         // Verify password
         if (!user.password) {
-            return res.status(401).json({ message: 'Invalid credentials. Please use phone verification to login.' });
+            return res.status(401).json({
+                error: 'NO_PASSWORD_SET',
+                message: 'No password is set on this account. Please sign in with phone verification.',
+                messageAm: 'በዚህ መለያ ላይ የይለፍ ቃል አልተቀመጠም። እባክዎ በስልክ ማረጋገጫ ይግቡ።'
+            });
         }
 
         const match = await bcrypt.compare(password, user.password);
@@ -100,7 +111,11 @@ export const adminLogin = async (req: Request, res: Response) => {
                 message: 'Business login failed - incorrect password',
                 meta: { phone: String(phone || '') }
             });
-            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
+            return res.status(401).json({
+                error: 'WRONG_PASSWORD',
+                message: 'Incorrect password. Please try again or reset it.',
+                messageAm: 'የተሳሳተ የይለፍ ቃል። እባክዎ ዳግም ይሞክሩ ወይም ያስተካክሉት።'
+            });
         }
 
         // Verify role matches
