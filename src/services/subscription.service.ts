@@ -303,36 +303,67 @@ export const canUseTelegramMiniApp = async (providerId: ObjectIdLike): Promise<b
  * PAST_DUE is included — the period hasn't ended, they're in grace.
  */
 /**
- * Provider IDs allowed in the public catalogue, or null when no restriction
- * applies. Returning null rather than "every id" keeps callers from having to
- * materialise the full provider list, and forces each one to decide explicitly
- * how an absent gate is applied.
+ * How the public catalogue restricts services by provider.
  *
- * Note this only ever matches providers that HAVE a subscription record — a
- * provider onboarded without one is excluded exactly like an expired one.
+ * Expressed as a Mongo filter fragment rather than an id list because the two
+ * modes are opposite in kind: one allows a known set, the other excludes one.
+ * null means no provider restriction at all.
  */
-export const getActiveSubscribedProviderIds = async (): Promise<Types.ObjectId[] | null> => {
-    if (!REQUIRE_ACTIVE_SUBSCRIPTION) return null;
+export type ProviderScope = { $in: Types.ObjectId[] } | { $nin: Types.ObjectId[] } | null;
+
+const isCurrent = () => ({
+    status: { $in: ['ACTIVE', 'PAST_DUE'] as SubscriptionStatus[] },
+    currentPeriodEnd: { $gt: new Date() },
+});
+
+/**
+ * Providers holding a subscription that is no longer current — expired,
+ * cancelled, or still marked active past its period end.
+ *
+ * A provider with no subscription record at all is deliberately NOT lapsed:
+ * never having subscribed is a different state from having stopped.
+ */
+const getLapsedProviderIds = async (): Promise<Types.ObjectId[]> => {
+    const current = isCurrent();
     const subs = await Subscription.find({
-        status: { $in: ['ACTIVE', 'PAST_DUE'] },
-        currentPeriodEnd: { $gt: new Date() },
+        $nor: [{ $and: [{ status: current.status }, { currentPeriodEnd: current.currentPeriodEnd }] }],
     }).select('providerId').lean();
     return subs.map(s => s.providerId);
 };
 
 /**
- * Returns provider IDs whose current tier allows Telegram Mini App access.
- * Used to filter service listings shown inside the Telegram app.
+ * Provider scope for the public service catalogue.
+ *
+ * With REQUIRE_ACTIVE_SUBSCRIPTION on, only providers holding a current
+ * subscription are listed. With it off (pre-revenue), providers who have never
+ * subscribed are listed, but a provider whose subscription has lapsed is not —
+ * stopping paying removes the listing, never having started does not.
  */
-export const getTelegramEligibleProviderIds = async (): Promise<Types.ObjectId[] | null> => {
-    if (!REQUIRE_ACTIVE_SUBSCRIPTION) return null;
-    const eligibleTiers: TierKey[] = (Object.keys(TIERS) as TierKey[]).filter(k => TIERS[k].telegramMiniApp);
-    const subs = await Subscription.find({
-        tier: { $in: eligibleTiers },
-        status: 'ACTIVE',
-        currentPeriodEnd: { $gt: new Date() },
-    }).select('providerId').lean();
-    return subs.map(s => s.providerId);
+export const getCatalogProviderScope = async (): Promise<ProviderScope> => {
+    if (REQUIRE_ACTIVE_SUBSCRIPTION) {
+        const subs = await Subscription.find(isCurrent()).select('providerId').lean();
+        return { $in: subs.map(s => s.providerId) };
+    }
+    const lapsed = await getLapsedProviderIds();
+    return lapsed.length > 0 ? { $nin: lapsed } : null;
+};
+
+/**
+ * Provider scope for listings inside the Telegram Mini App, which additionally
+ * requires a tier that includes Mini App access.
+ */
+export const getTelegramProviderScope = async (): Promise<ProviderScope> => {
+    if (REQUIRE_ACTIVE_SUBSCRIPTION) {
+        const eligibleTiers: TierKey[] = (Object.keys(TIERS) as TierKey[]).filter(k => TIERS[k].telegramMiniApp);
+        const subs = await Subscription.find({
+            tier: { $in: eligibleTiers },
+            status: 'ACTIVE',
+            currentPeriodEnd: { $gt: new Date() },
+        }).select('providerId').lean();
+        return { $in: subs.map(s => s.providerId) };
+    }
+    const lapsed = await getLapsedProviderIds();
+    return lapsed.length > 0 ? { $nin: lapsed } : null;
 };
 
 export const expireOverdueSubscriptions = async (): Promise<number> => {

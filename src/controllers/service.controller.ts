@@ -4,7 +4,20 @@ import Service from '../models/Service.js';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
 import { QueryOptimizer, projections } from '../utils/queryOptimizer.js';
-import { getActiveSubscribedProviderIds, getTelegramEligibleProviderIds } from '../services/subscription.service.js';
+import { getCatalogProviderScope, getTelegramProviderScope, type ProviderScope } from '../services/subscription.service.js';
+
+/**
+ * Stable cache-key fragment for a provider scope. Includes the operator, since
+ * an allow-list and a deny-list over the same ids select opposite sets, and
+ * sorts the ids so Mongo returning them in a different order does not churn
+ * the key and defeat caching.
+ */
+const describeScope = (scope: ProviderScope): string => {
+    if (scope === null) return 'all';
+    const op = '$in' in scope ? 'in' : 'nin';
+    const ids = ('$in' in scope ? scope.$in : scope.$nin).map(String).sort();
+    return `${op}:${crypto.createHash('sha1').update(ids.join(',')).digest('hex').slice(0, 12)}`;
+};
 
 export const getServices = async (req: Request, res: Response) => {
     try {
@@ -28,21 +41,15 @@ export const getServices = async (req: Request, res: Response) => {
         // The set of providers a caller may see depends on subscription state,
         // which changes independently of the request parameters. It is captured
         // here so it can be folded into the cache key below.
-        // A null gate means the subscription restriction is switched off, so no
-        // providerUserId filter is applied at all.
-        let providerGate: string[] | null = null;
+        // A null scope means no provider restriction applies at all.
+        let providerScope: ProviderScope = null;
         if (telegramOnly) {
-            const eligibleProviderIds = await getTelegramEligibleProviderIds();
-            if (eligibleProviderIds !== null) {
-                query.providerUserId = { $in: eligibleProviderIds };
-                providerGate = eligibleProviderIds.map(String);
-            }
+            providerScope = await getTelegramProviderScope();
         } else if (!showAll) {
-            const subscribedProviderIds = await getActiveSubscribedProviderIds();
-            if (subscribedProviderIds !== null) {
-                query.providerUserId = { $in: subscribedProviderIds };
-                providerGate = subscribedProviderIds.map(String);
-            }
+            providerScope = await getCatalogProviderScope();
+        }
+        if (providerScope !== null) {
+            query.providerUserId = providerScope;
         }
 
         // Filter by active status (customers should only see active services)
@@ -166,9 +173,7 @@ export const getServices = async (req: Request, res: Response) => {
         // served each other's results, and a list built while no provider held an
         // active subscription stayed cached for the full 5-minute TTL — surfacing
         // as an empty service list (and so an empty location picker) on /book.
-        const providerGateFingerprint = providerGate === null
-            ? 'all'
-            : crypto.createHash('sha1').update([...providerGate].sort().join(',')).digest('hex').slice(0, 12);
+        const providerGateFingerprint = describeScope(providerScope);
 
         const cacheKey = `services:list:${JSON.stringify({
             page,
@@ -270,8 +275,8 @@ export const getMvpServices = async (req: Request, res: Response) => {
             deletedAt: null,
         };
 
-        const mvpGate = await getActiveSubscribedProviderIds();
-        if (mvpGate !== null) query.providerUserId = { $in: mvpGate };
+        const mvpScope = await getCatalogProviderScope();
+        if (mvpScope !== null) query.providerUserId = mvpScope;
 
         if (subCity) query.subCity = subCity;
         if (woreda) query.woreda = woreda;
@@ -316,8 +321,8 @@ export const getServiceCategories = async (req: Request, res: Response) => {
             deletedAt: null,
         };
 
-        const categoryGate = await getActiveSubscribedProviderIds();
-        if (categoryGate !== null) query.providerUserId = { $in: categoryGate };
+        const categoryScope = await getCatalogProviderScope();
+        if (categoryScope !== null) query.providerUserId = categoryScope;
 
         if (onlyActive) {
             query.isActive = true;
