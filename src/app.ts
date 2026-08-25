@@ -56,6 +56,14 @@ app.use(compression({
         if (req.headers['x-no-compression']) {
             return false;
         }
+        // Never compress Server-Sent Events. text/event-stream is marked
+        // compressible, so the default filter gzipped it: every small write sat
+        // in zlib's buffer waiting for the 1024-byte threshold and no event ever
+        // reached the client. Both /api/events and /api/public/queue/events were
+        // silently dead, which is why clients fell back to aggressive polling.
+        if (res.getHeader('Content-Type') === 'text/event-stream') {
+            return false;
+        }
         return compression.filter(req, res);
     },
     level: 6,
