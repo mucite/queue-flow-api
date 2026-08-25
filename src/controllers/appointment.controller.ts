@@ -18,6 +18,7 @@ import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { formatEthiopianDateForSMS, formatEthiopianTimeForSMS } from '../utils/ethiopianDate.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
+import { canSendProviderSms } from '../services/subscription.service.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -359,8 +360,17 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                         const sent = await sendTelegramMessage(user.telegramChatId, msg, 'HTML');
                         if (sent) notified = true;
                     }
-                    if (!notified) {
-                        await sendBookingConfirmation(user.phone, (service as any).name, ethiopianDate, queueNumber, lang);
+                    // SMS only where the tier includes it, matching how the
+                    // queue reminders are already gated. Telegram is unmetered,
+                    // so a linked customer is confirmed either way and this only
+                    // decides whether an unlinked one falls back to SMS.
+                    if (!notified && (service as any).providerUserId) {
+                        const smsAllowed = await canSendProviderSms(String((service as any).providerUserId));
+                        if (smsAllowed) {
+                            await sendBookingConfirmation(user.phone, (service as any).name, ethiopianDate, queueNumber, lang);
+                        } else {
+                            console.log(`[Booking] SMS confirmation skipped for ${appointment._id} — tier does not include it`);
+                        }
                     }
                 }
                 await logAudit({

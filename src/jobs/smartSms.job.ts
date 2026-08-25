@@ -4,7 +4,7 @@ import { analyzeQueuePosition, getQueueSpeed, formatQueuePosition } from '../ser
 import { sendSmartQueueSMS } from '../services/sms.service.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
-import { canSendReminderSms } from '../services/subscription.service.js';
+import { canSendProviderSms } from '../services/subscription.service.js';
 
 /**
  * Smart Queue Notification Job
@@ -110,7 +110,7 @@ export const startSmartSmsJob = () => {
                     if (!service.providerUserId) {
                         return { success: false, appointmentId: appointment._id, reason: 'skipped' };
                     }
-                    const smsAllowed = await canSendReminderSms(String(service.providerUserId));
+                    const smsAllowed = await canSendProviderSms(String(service.providerUserId));
                     if (!smsAllowed) {
                         console.log(`[Smart Notify] SMS skipped for appointment ${appointment._id} — tier does not include reminder SMS`);
                         return { success: false, appointmentId: appointment._id, reason: 'skipped' };

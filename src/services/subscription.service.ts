@@ -284,7 +284,14 @@ export const canCreateAppointment = async (providerId: ObjectIdLike): Promise<Li
  * Only tiers with `priorityReminders = true` may fall back to SMS when Telegram is unavailable.
  * Essential messages (OTP, booking confirmation for customers without Telegram) are not gated.
  */
-export const canSendReminderSms = async (providerId: ObjectIdLike): Promise<boolean> => {
+/**
+ * Whether this provider's tier includes sending SMS to their customers.
+ *
+ * Covers both the queue reminder and the booking confirmation. Telegram is
+ * unmetered and always used first, so this only decides whether an unlinked
+ * customer gets an SMS fallback or nothing.
+ */
+export const canSendProviderSms = async (providerId: ObjectIdLike): Promise<boolean> => {
     const tier = await getTierForProvider(providerId);
     return tier.priorityReminders === true;
 };
