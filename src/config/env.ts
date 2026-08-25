@@ -11,6 +11,17 @@ export const MONGO_URI = process.env.MONGO_URI!;
 export const JWT_SECRET = process.env.JWT_SECRET!;
 export const DEFAULT_PAGE_LIMIT = Number(process.env.DEFAULT_PAGE_LIMIT || 10);
 
+/**
+ * Whether the public service catalogue is restricted to providers holding a
+ * current subscription.
+ *
+ * Defaults to true, preserving the paid gate. Set REQUIRE_ACTIVE_SUBSCRIPTION
+ * to "false" while the platform is pre-revenue so that test providers — and
+ * providers onboarded before any subscription record exists — are listed.
+ * Booking is not subscription-gated, so this alone controls visibility.
+ */
+export const REQUIRE_ACTIVE_SUBSCRIPTION = process.env.REQUIRE_ACTIVE_SUBSCRIPTION !== 'false';
+
 export const NO_SHOW_GRACE_MINUTES = Number(process.env.NO_SHOW_GRACE_MINUTES || 15);
 export const NO_SHOW_MARK_AFTER_MINUTES = Number(process.env.NO_SHOW_MARK_AFTER_MINUTES || 30);
 

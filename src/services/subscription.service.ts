@@ -6,6 +6,7 @@ import User from '../models/User.js';
 import Appointment from '../models/Appointment.js';
 import { TIERS, TierKey, isUnlimited, Tier } from '../config/tiers.js';
 import { cacheService } from './cache.service.js';
+import { REQUIRE_ACTIVE_SUBSCRIPTION } from '../config/env.js';
 
 type ObjectIdLike = Types.ObjectId | string;
 
@@ -301,7 +302,17 @@ export const canUseTelegramMiniApp = async (providerId: ObjectIdLike): Promise<b
  * Used to hide services from lapsed/unpaid providers in customer listings.
  * PAST_DUE is included — the period hasn't ended, they're in grace.
  */
-export const getActiveSubscribedProviderIds = async (): Promise<Types.ObjectId[]> => {
+/**
+ * Provider IDs allowed in the public catalogue, or null when no restriction
+ * applies. Returning null rather than "every id" keeps callers from having to
+ * materialise the full provider list, and forces each one to decide explicitly
+ * how an absent gate is applied.
+ *
+ * Note this only ever matches providers that HAVE a subscription record — a
+ * provider onboarded without one is excluded exactly like an expired one.
+ */
+export const getActiveSubscribedProviderIds = async (): Promise<Types.ObjectId[] | null> => {
+    if (!REQUIRE_ACTIVE_SUBSCRIPTION) return null;
     const subs = await Subscription.find({
         status: { $in: ['ACTIVE', 'PAST_DUE'] },
         currentPeriodEnd: { $gt: new Date() },
@@ -313,7 +324,8 @@ export const getActiveSubscribedProviderIds = async (): Promise<Types.ObjectId[]
  * Returns provider IDs whose current tier allows Telegram Mini App access.
  * Used to filter service listings shown inside the Telegram app.
  */
-export const getTelegramEligibleProviderIds = async (): Promise<Types.ObjectId[]> => {
+export const getTelegramEligibleProviderIds = async (): Promise<Types.ObjectId[] | null> => {
+    if (!REQUIRE_ACTIVE_SUBSCRIPTION) return null;
     const eligibleTiers: TierKey[] = (Object.keys(TIERS) as TierKey[]).filter(k => TIERS[k].telegramMiniApp);
     const subs = await Subscription.find({
         tier: { $in: eligibleTiers },

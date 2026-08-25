@@ -28,15 +28,21 @@ export const getServices = async (req: Request, res: Response) => {
         // The set of providers a caller may see depends on subscription state,
         // which changes independently of the request parameters. It is captured
         // here so it can be folded into the cache key below.
+        // A null gate means the subscription restriction is switched off, so no
+        // providerUserId filter is applied at all.
         let providerGate: string[] | null = null;
         if (telegramOnly) {
             const eligibleProviderIds = await getTelegramEligibleProviderIds();
-            query.providerUserId = { $in: eligibleProviderIds };
-            providerGate = eligibleProviderIds.map(String);
+            if (eligibleProviderIds !== null) {
+                query.providerUserId = { $in: eligibleProviderIds };
+                providerGate = eligibleProviderIds.map(String);
+            }
         } else if (!showAll) {
             const subscribedProviderIds = await getActiveSubscribedProviderIds();
-            query.providerUserId = { $in: subscribedProviderIds };
-            providerGate = subscribedProviderIds.map(String);
+            if (subscribedProviderIds !== null) {
+                query.providerUserId = { $in: subscribedProviderIds };
+                providerGate = subscribedProviderIds.map(String);
+            }
         }
 
         // Filter by active status (customers should only see active services)
@@ -262,8 +268,10 @@ export const getMvpServices = async (req: Request, res: Response) => {
             isActive: true,
             status: 'ACTIVE',
             deletedAt: null,
-            providerUserId: { $in: await getActiveSubscribedProviderIds() },
         };
+
+        const mvpGate = await getActiveSubscribedProviderIds();
+        if (mvpGate !== null) query.providerUserId = { $in: mvpGate };
 
         if (subCity) query.subCity = subCity;
         if (woreda) query.woreda = woreda;
@@ -306,8 +314,10 @@ export const getServiceCategories = async (req: Request, res: Response) => {
         const query: any = {
             status: 'ACTIVE',
             deletedAt: null,
-            providerUserId: { $in: await getActiveSubscribedProviderIds() },
         };
+
+        const categoryGate = await getActiveSubscribedProviderIds();
+        if (categoryGate !== null) query.providerUserId = { $in: categoryGate };
 
         if (onlyActive) {
             query.isActive = true;
