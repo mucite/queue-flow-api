@@ -666,6 +666,61 @@ async function verifyOTPHelper(phone: string, otp: string, purpose: IOTP['purpos
  * POST /api/auth/upgrade-to-online
  * Allows staff-assisted users to set password and become online users
  */
+/**
+ * Reset a forgotten password, proven by an OTP sent to the account's phone.
+ *
+ * Registration takes a password once with no confirmation field, so a typo at
+ * signup previously locked the account permanently — there was no reset path
+ * anywhere in the product. Uses the PASSWORD_RESET purpose already declared on
+ * the OTP model, so the code cannot be swapped for one issued to verify a phone.
+ */
+export const resetPassword = async (req: Request, res: Response) => {
+    try {
+        const { phone, otp, password } = req.body;
+        const normalizedPhone = normalizeEthiopianPhone(phone);
+
+        const user = await User.findOne({ phone: normalizedPhone });
+        // Answer the same way whether or not the account exists, so this cannot
+        // be used to discover which numbers are registered.
+        const genericFailure = { message: 'Invalid or expired verification code' };
+
+        const isOtpValid = await verifyOTPHelper(normalizedPhone, otp, 'PASSWORD_RESET');
+        if (!isOtpValid || !user || user.deletedAt) {
+            void logSecurityEvent({
+                type: 'LOGIN_FAILED',
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: 'Password reset failed - invalid code',
+                meta: { phone: String(phone || '') }
+            });
+            return res.status(400).json(genericFailure);
+        }
+
+        user.password = await bcrypt.hash(password, 10);
+        user.phoneVerified = true;
+        user.phoneVerifiedAt = new Date();
+        await user.save();
+
+        void logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: 'PASSWORD_CHANGE',
+            resource: 'User',
+            resourceId: user._id,
+            details: { phone: normalizedPhone },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent']
+        });
+
+        res.status(200).json({ message: 'Password updated. You can now sign in.' });
+    } catch (error: any) {
+        console.error('[Auth] Password reset failed:', error);
+        res.status(500).json({ message: 'Could not reset password. Please try again.' });
+    }
+};
+
 export const upgradeToOnline = async (req: Request, res: Response) => {
     try {
         const { phone, otp, password } = req.body;
