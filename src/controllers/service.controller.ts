@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import Service from '../models/Service.js';
+import Appointment from '../models/Appointment.js';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
 import { QueryOptimizer, projections } from '../utils/queryOptimizer.js';
@@ -220,6 +221,87 @@ export const getServices = async (req: Request, res: Response) => {
         }
 
         res.json(result);
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+/**
+ * Invalidate every cache that can hold a stale copy of a service.
+ */
+const invalidateServiceCaches = async (providerUserId?: unknown) => {
+    await cacheService.invalidateServiceList('services:list:*');
+    if (providerUserId) {
+        await cacheService.del(`provider:services:${providerUserId}`);
+    }
+};
+
+/**
+ * Freeze or unfreeze a service.
+ *
+ * The admin page has always had these buttons but the route did not exist, so
+ * every click returned 404. Frozen is represented by the DECLINED status, which
+ * is what the listing already renders as "Frozen" and what the customer
+ * catalogue already excludes by filtering on status ACTIVE.
+ */
+export const setServiceFrozen = async (req: Request, res: Response) => {
+    try {
+        const { id } = req.params;
+        const freeze = req.body?.freeze !== false;
+
+        const service = await Service.findOneAndUpdate(
+            { _id: id, deletedAt: null },
+            { status: freeze ? 'DECLINED' : 'ACTIVE' },
+            { returnDocument: 'after', runValidators: true }
+        );
+
+        if (!service) {
+            return res.status(404).json({ message: 'Service not found' });
+        }
+
+        await invalidateServiceCaches(service.providerUserId);
+        res.json(service);
+    } catch (err: any) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+/**
+ * Soft-delete a service.
+ *
+ * Sets deletedAt rather than removing the document: every query in the codebase
+ * already filters on it, and appointments reference the service, so a hard
+ * delete would leave existing bookings pointing at nothing.
+ *
+ * Refuses while the service still has appointments that have not been resolved,
+ * so a queue cannot be deleted out from under the customers standing in it.
+ */
+export const deleteService = async (req: Request, res: Response) => {
+    try {
+        const { id } = req.params;
+
+        const service = await Service.findOne({ _id: id, deletedAt: null });
+        if (!service) {
+            return res.status(404).json({ message: 'Service not found' });
+        }
+
+        const activeAppointments = await Appointment.countDocuments({
+            serviceId: service._id,
+            status: { $in: ['SCHEDULED', 'WAITING', 'SERVING'] },
+        });
+
+        if (activeAppointments > 0) {
+            return res.status(409).json({
+                message: `This service still has ${activeAppointments} active appointment(s). Freeze it to stop new bookings, then delete once the queue is clear.`,
+                activeAppointments,
+            });
+        }
+
+        service.deletedAt = new Date();
+        await service.save();
+
+        await invalidateServiceCaches(service.providerUserId);
+        res.json({ message: 'Service deleted', id: String(service._id) });
     } catch (err: any) {
         res.status(500).json({ message: err.message });
     }

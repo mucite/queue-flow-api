@@ -3,7 +3,9 @@ import {
     getServices,
     updateService,
     getMvpServices,
-    getServiceCategories
+    getServiceCategories,
+    setServiceFrozen,
+    deleteService
 } from '../controllers/service.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
@@ -28,6 +30,23 @@ router.get('/mvp', auth, getMvpServices);
 router.get('/categories', auth, getServiceCategories);
 
 // Admin routes with validation
+router.patch('/:id/freeze',
+    auth,
+    role('ADMIN'),
+    validate([
+        validators.mongoId('id'),
+        body('freeze').optional().isBoolean().withMessage('freeze must be a boolean')
+    ]),
+    setServiceFrozen
+);
+
+router.delete('/:id',
+    auth,
+    role('ADMIN'),
+    validate([validators.mongoId('id')]),
+    deleteService
+);
+
 router.patch('/:id',
     auth,
     role('ADMIN'),
