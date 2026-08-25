@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import crypto from 'crypto';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
@@ -24,12 +25,18 @@ export const getServices = async (req: Request, res: Response) => {
 
         let query: any = showAll ? { deletedAt: null } : { status: 'ACTIVE', deletedAt: null };
 
+        // The set of providers a caller may see depends on subscription state,
+        // which changes independently of the request parameters. It is captured
+        // here so it can be folded into the cache key below.
+        let providerGate: string[] | null = null;
         if (telegramOnly) {
             const eligibleProviderIds = await getTelegramEligibleProviderIds();
             query.providerUserId = { $in: eligibleProviderIds };
+            providerGate = eligibleProviderIds.map(String);
         } else if (!showAll) {
             const subscribedProviderIds = await getActiveSubscribedProviderIds();
             query.providerUserId = { $in: subscribedProviderIds };
+            providerGate = subscribedProviderIds.map(String);
         }
 
         // Filter by active status (customers should only see active services)
@@ -148,6 +155,15 @@ export const getServices = async (req: Request, res: Response) => {
             });
         }
 
+        // telegramOnly and the resolved provider gate MUST be part of the key.
+        // Without them, a Telegram-only listing and a normal one shared a key and
+        // served each other's results, and a list built while no provider held an
+        // active subscription stayed cached for the full 5-minute TTL — surfacing
+        // as an empty service list (and so an empty location picker) on /book.
+        const providerGateFingerprint = providerGate === null
+            ? 'all'
+            : crypto.createHash('sha1').update([...providerGate].sort().join(',')).digest('hex').slice(0, 12);
+
         const cacheKey = `services:list:${JSON.stringify({
             page,
             limit,
@@ -157,7 +173,9 @@ export const getServices = async (req: Request, res: Response) => {
             onlyActive,
             subCity,
             woreda,
-            searchQuery
+            searchQuery,
+            telegramOnly,
+            providerGate: providerGateFingerprint
         })}`;
 
         const shouldCache = !groupByCategory && !textSearchUsed;
