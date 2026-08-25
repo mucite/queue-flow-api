@@ -63,16 +63,24 @@ const AppointmentSchema = new Schema<IAppointment>({
     createdAt: { type: Date, default: Date.now }
 });
 
+// Appointments are the highest-write collection here — every booking, serve,
+// complete and miss updates a document, and each index is maintained on every
+// one of those writes. Four of the previous eleven were strict prefixes of
+// another index and carried no query benefit, since MongoDB can serve a query
+// from any leading prefix of a compound index:
+//   { serviceId, status }               prefix of { serviceId, status, appointmentDate }
+//   { serviceId, appointmentDate }      prefix of { serviceId, appointmentDate, status }
+//   { userId, appointmentDate }         prefix of { userId, appointmentDate, status }
+//   { status, appointmentDate }         prefix of { status, appointmentDate, noShowRecorded }
+// NOTE: removing these declarations stops them being recreated, but does not
+// drop them from an existing database — Mongoose only ever creates indexes.
+// Dropping the four already in production needs a separate migration.
 AppointmentSchema.index({ serviceId: 1, status: 1, appointmentDate: 1 });
-AppointmentSchema.index({ userId: 1, appointmentDate: 1 });
-AppointmentSchema.index({ status: 1, appointmentDate: 1 });
-AppointmentSchema.index({ userId: 1, serviceId: 1, status: 1 });
 AppointmentSchema.index({ serviceId: 1, appointmentDate: 1, status: 1 });
-AppointmentSchema.index({ serviceId: 1, appointmentDate: 1 });
-AppointmentSchema.index({ userId: 1, status: 1 });
-AppointmentSchema.index({ status: 1, sms2HourReminderSent: 1, appointmentDate: 1 });
 AppointmentSchema.index({ userId: 1, appointmentDate: 1, status: 1 });
-AppointmentSchema.index({ serviceId: 1, status: 1 });
+AppointmentSchema.index({ userId: 1, serviceId: 1, status: 1 });
+AppointmentSchema.index({ userId: 1, status: 1 });
 AppointmentSchema.index({ status: 1, appointmentDate: 1, noShowRecorded: 1 });
+AppointmentSchema.index({ status: 1, sms2HourReminderSent: 1, appointmentDate: 1 });
 
 export default model<IAppointment>('Appointment', AppointmentSchema);
