@@ -34,9 +34,13 @@ const resolveServiceIds = async (serviceIdParam: unknown, slugParam: unknown) =>
 };
 
 const buildQueuePayload = async (serviceIds: string[]) => {
-    const today = new Date().toISOString().split('T')[0];
-    const startOfDay = `${today}T00:00:00.000Z`;
-    const endOfDay = `${today}T23:59:59.999Z`;
+    // Day boundaries must be computed in EAT, matching how appointments are
+    // stored and how every other query in the codebase scopes a day. Deriving
+    // "today" from toISOString() used UTC, so between 00:00 and 03:00 EAT the
+    // display queried the previous day and showed a stale or empty queue.
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Addis_Ababa' }).format(new Date());
+    const startOfDay = new Date(`${today}T00:00:00.000+03:00`).toISOString();
+    const endOfDay = new Date(`${today}T23:59:59.999+03:00`).toISOString();
 
     // Use aggregation with $lookup to avoid N+1 query (1 query instead of 101 for 100 appointments)
     const list = await Appointment.aggregate([
@@ -44,7 +48,7 @@ const buildQueuePayload = async (serviceIds: string[]) => {
             $match: {
                 serviceId: { $in: serviceIds.map(id => new mongoose.Types.ObjectId(id)) },
                 status: { $in: ['WAITING', 'SERVING'] },
-                appointmentDate: { $gte: startOfDay, $lt: endOfDay }
+                appointmentDate: { $gte: startOfDay, $lte: endOfDay }
             }
         },
         { $sort: { appointmentDate: 1, queueNumber: 1 } },
