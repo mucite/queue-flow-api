@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { register, login, registerStaff, logout, quickRegister, requestOTP, verifyOTP, upgradeToOnline, resetPassword } from '../controllers/auth.controller.js';
+import { register, login, registerStaff, logout, quickRegister, requestOTP, verifyOTP, upgradeToOnline, resetPassword, changeOwnPassword } from '../controllers/auth.controller.js';
 import {
     adminLogin,
     setup2FA,
@@ -55,6 +55,16 @@ router.post('/verify-otp',
         body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits')
     ]),
     verifyOTP
+);
+
+// POST /auth/change-password - change your own password while signed in
+router.post('/change-password',
+    auth,
+    validate([
+        body('currentPassword').isString().notEmpty().withMessage('Current password is required'),
+        body('password').isLength({ min: 4 }).withMessage('Password must be at least 4 characters')
+    ]),
+    changeOwnPassword
 );
 
 // POST /auth/reset-password - Set a new password using an OTP sent to the phone

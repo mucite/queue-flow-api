@@ -687,6 +687,69 @@ async function verifyOTPHelper(phone: string, otp: string, purpose: IOTP['purpos
  * anywhere in the product. Uses the PASSWORD_RESET purpose already declared on
  * the OTP model, so the code cannot be swapped for one issued to verify a phone.
  */
+/**
+ * Change your own password while signed in.
+ *
+ * Needed because staff passwords are issued rather than chosen: the account is
+ * flagged mustChangePassword and the client sends them here before letting them
+ * work. Requires the current password, so possession of a live session alone is
+ * not enough to take an account over.
+ */
+export const changeOwnPassword = async (req: any, res: Response) => {
+    try {
+        const { currentPassword, password } = req.body;
+
+        const user = await User.findById(req.user.id);
+        if (!user || user.deletedAt) return res.status(404).json({ message: 'Account not found' });
+        if (!user.password) return res.status(400).json({ message: 'No password is set on this account' });
+
+        const matches = await bcrypt.compare(currentPassword, user.password);
+        if (!matches) {
+            void logSecurityEvent({
+                type: 'LOGIN_FAILED',
+                userId: String(user._id),
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent'],
+                path: req.originalUrl,
+                method: req.method,
+                message: 'Password change failed - current password incorrect',
+            });
+            return res.status(401).json({
+                error: 'WRONG_PASSWORD',
+                message: 'Your current password is incorrect.',
+                messageAm: 'አሁን ያለው የይለፍ ቃልዎ ትክክል አይደለም።',
+            });
+        }
+
+        if (await bcrypt.compare(password, user.password)) {
+            return res.status(400).json({
+                message: 'Choose a password you have not used here before.',
+                messageAm: 'ከዚህ በፊት ያልተጠቀሙበት የይለፍ ቃል ይምረጡ።',
+            });
+        }
+
+        user.password = await bcrypt.hash(password, 10);
+        user.mustChangePassword = false;
+        await user.save();
+
+        void logAudit({
+            userId: user._id,
+            userRole: user.role as any,
+            action: 'PASSWORD_CHANGE',
+            resource: 'User',
+            resourceId: user._id,
+            details: { self: true },
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent'],
+        });
+
+        res.json({ message: 'Password updated.' });
+    } catch (error: any) {
+        console.error('[Auth] Password change failed:', error);
+        res.status(500).json({ message: 'Could not change password. Please try again.' });
+    }
+};
+
 export const resetPassword = async (req: Request, res: Response) => {
     try {
         const { phone, otp, password } = req.body;

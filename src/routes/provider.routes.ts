@@ -2,7 +2,7 @@ import { Router } from 'express';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { enforceServiceLimit, enforceStaffLimit, enforceBranchLimit } from '../middleware/tierLimits.js';
-import { registerProvider, getMyServices, getMyStaff, registerProviderStaff, createProviderService, updateProviderService, getMyProfile, updateMyProfile, deleteProviderService, deleteProviderStaff, updateProviderStaff, deleteProviderAccount } from '../controllers/provider.controller.js';
+import { registerProvider, getMyServices, getMyStaff, registerProviderStaff, createProviderService, updateProviderService, getMyProfile, updateMyProfile, deleteProviderService, deleteProviderStaff, updateProviderStaff, deleteProviderAccount, resetProviderStaffPassword } from '../controllers/provider.controller.js';
 
 const router = Router();
 
@@ -24,5 +24,7 @@ router.get('/me/staff', auth, role('PROVIDER'), getMyStaff);
 router.post('/me/staff', auth, role('PROVIDER'), enforceStaffLimit, registerProviderStaff);
 router.patch('/me/staff/:id', auth, role('PROVIDER'), updateProviderStaff);
 router.delete('/me/staff/:id', auth, role('PROVIDER'), deleteProviderStaff);
+// Issues a fresh temporary password when a staff member has lost theirs
+router.post('/me/staff/:id/reset-password', auth, role('PROVIDER'), resetProviderStaffPassword);
 
 export default router;

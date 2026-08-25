@@ -58,7 +58,7 @@ export const adminLogin = async (req: Request, res: Response) => {
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
         // Optimized: Find user with only needed fields for business login
-        const user = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive deletedAt twoFactorEnabled twoFactorSecret');
+        const user = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive deletedAt twoFactorEnabled twoFactorSecret mustChangePassword');
         if (!user || user.deletedAt) {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
@@ -159,6 +159,32 @@ export const adminLogin = async (req: Request, res: Response) => {
             ip: getClientIp(req),
             userAgent: req.headers['user-agent']
         });
+
+        // Staff sign in without 2FA. They work a counter, often on a shared
+        // device, and hold far less than a provider or admin — every action they
+        // can take is scoped to services their provider assigned them. Requiring
+        // an authenticator app there buys little and reliably ends in a shared
+        // phone or a locked-out shift.
+        if (user.role === 'STAFF' && !user.twoFactorEnabled) {
+            const token = generateTokenAndSetCookie(res, user);
+            void logAudit({
+                userId: user._id,
+                userRole: user.role as any,
+                action: 'LOGIN',
+                resource: 'User',
+                resourceId: user._id,
+                details: { phone: normalizedPhone, role: user.role },
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent']
+            });
+            return res.json({
+                token,
+                role: user.role,
+                // Set when the password was issued rather than chosen — the
+                // client sends them to change it before anything else.
+                mustChangePassword: !!user.mustChangePassword,
+            });
+        }
 
         // Check if 2FA is set up
         if (user.twoFactorEnabled && user.twoFactorSecret) {

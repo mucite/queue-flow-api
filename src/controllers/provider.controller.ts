@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { generateTempPassword } from '../utils/tempPassword.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
 import Appointment from '../models/Appointment.js';
@@ -756,10 +757,16 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
         }
 
         const primaryService = services[0];
-        const hashed = await bcrypt.hash(password, 10);
+        // The provider does not choose this. A password they invent tends to be
+        // shared across the whole counter and never changed; issuing one instead
+        // means it is random, handed over once, and replaced by the staff member
+        // at first sign-in.
+        const tempPassword = generateTempPassword();
+        const hashed = await bcrypt.hash(tempPassword, 10);
         const user = await User.create({
             firstName, fatherName, grandfatherName,
             phone, password: hashed, role: 'STAFF',
+            mustChangePassword: true,
             assignedServiceId: primaryService._id,
             assignedServiceIds: services.map(service => service._id),
             assignedSubCity: primaryService.subCity,
@@ -776,15 +783,58 @@ export const registerProviderStaff = async (req: AuthRequest, res: Response) => 
 
         await invalidateProviderCaches(req.user.id);
 
+        // Returned once, on creation only. It is not stored in the clear and
+        // cannot be read back later — a provider who loses it resets instead.
         res.status(201).json({
             id: user._id,
             firstName: user.firstName,
-            role: user.role
+            role: user.role,
+            tempPassword,
         });
     } catch (error: any) {
         if (error?.code === 11000) {
             return res.status(400).json({ message: 'Phone already registered' });
         }
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * Issue a fresh temporary password for a staff member.
+ *
+ * For the ordinary case of a staff member forgetting the password their
+ * provider gave them. Like creation it returns the new password once and forces
+ * a change at next sign-in, so the provider never holds a lasting credential
+ * for someone else's account.
+ */
+export const resetProviderStaffPassword = async (req: AuthRequest, res: Response) => {
+    try {
+        const { id } = req.params;
+        const serviceIds = await getProviderServiceIds(req.user.id);
+
+        const staff = await User.findOne({
+            _id: id,
+            role: 'STAFF',
+            $or: [
+                { assignedServiceId: { $in: serviceIds } },
+                { assignedServiceIds: { $in: serviceIds } },
+            ],
+        });
+        if (!staff) return res.status(404).json({ message: 'Staff member not found' });
+
+        const tempPassword = generateTempPassword();
+        staff.password = await bcrypt.hash(tempPassword, 10);
+        staff.mustChangePassword = true;
+        await staff.save();
+
+        await logProviderAudit(
+            req.user.id, 'STAFF_UPDATE', 'User', staff._id,
+            { staffName: `${staff.firstName} ${staff.fatherName}`, passwordReset: true },
+            req
+        );
+
+        res.json({ id: staff._id, tempPassword });
+    } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
 };
@@ -868,8 +918,12 @@ export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
         if (fatherName) staff.fatherName = fatherName;
         if (grandfatherName) staff.grandfatherName = grandfatherName;
         if (roleTitle !== undefined) staff.staffRoleTitle = roleTitle;
+        // Passwords are not set for staff by hand any more — use the reset
+        // endpoint, which issues a temporary one and forces a change.
         if (password) {
-            staff.password = await bcrypt.hash(password, 10);
+            return res.status(400).json({
+                message: 'Use the password reset action instead of setting a staff password directly.',
+            });
         }
 
         // Get active service IDs

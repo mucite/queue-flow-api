@@ -9,6 +9,8 @@ export interface IUser extends Document {
     password?: string;
     profilePicture?: string;
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
+    /** Set when a password was issued for someone rather than chosen by them. */
+    mustChangePassword?: boolean;
     assignedServiceId?: Types.ObjectId;
     assignedServiceIds?: Types.ObjectId[];
     assignedSubCity?: string;
@@ -55,6 +57,7 @@ const UserSchema = new Schema<IUser>({
     password: { type: String },
     profilePicture: { type: String },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
+    mustChangePassword: { type: Boolean, default: false },
     assignedServiceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     assignedServiceIds: [{ type: Schema.Types.ObjectId, ref: 'Service' }],
     assignedSubCity: { type: String },
