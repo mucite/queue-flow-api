@@ -180,7 +180,16 @@ export const login = async (req: Request, res: Response) => {
                 message: 'Login failed - user not found',
                 meta: { phone: String(phone || '') }
             });
-            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
+            // Says plainly that there is no account rather than blaming the
+            // password. Telling the two cases apart lets someone probe which
+            // numbers are registered, but registration already answers that
+            // ("Phone already registered") and so does /auth/request-otp, so
+            // being vague here only misled people who had never signed up.
+            return res.status(401).json({
+                error: 'NO_ACCOUNT',
+                message: 'No account found for this phone number. Please register first.',
+                messageAm: 'በዚህ ስልክ ቁጥር መለያ አልተገኘም። እባክዎ መጀመሪያ ይመዝገቡ።'
+            });
         }
 
         // Check if account is frozen (declined/rejected)
@@ -222,7 +231,11 @@ export const login = async (req: Request, res: Response) => {
                 message: 'Login failed - incorrect password',
                 meta: { phone: String(phone || '') }
             });
-            return res.status(401).json({ message: 'Phone number or password does not match. Please check and try again.' });
+            return res.status(401).json({
+                error: 'WRONG_PASSWORD',
+                message: 'Incorrect password. Please try again or reset it.',
+                messageAm: 'የተሳሳተ የይለፍ ቃል። እባክዎ ዳግም ይሞክሩ ወይም ያስተካክሉት።'
+            });
         }
 
         // Check role BEFORE checking isActive - so we show "wrong login page" instead of "pending approval"
