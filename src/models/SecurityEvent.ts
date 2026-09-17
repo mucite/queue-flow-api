@@ -1,6 +1,6 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export type SecurityEventType = 'LOGIN_RATE_LIMIT' | 'API_RATE_LIMIT' | 'STRICT_RATE_LIMIT' | 'READ_RATE_LIMIT' | 'BOOKING_RATE_LIMIT' | 'LOGIN_FAILED' | '2FA_SETUP_FAILED' | '2FA_LOGIN_FAILED' | 'BACKUP_CODE_FAILED' | '2FA_RESET';
+export type SecurityEventType = 'LOGIN_RATE_LIMIT' | 'API_RATE_LIMIT' | 'STRICT_RATE_LIMIT' | 'READ_RATE_LIMIT' | 'BOOKING_RATE_LIMIT' | 'SMS_RATE_LIMIT' | 'SMS_SOURCE_RATE_LIMIT' | 'LOGIN_FAILED' | '2FA_SETUP_FAILED' | '2FA_LOGIN_FAILED' | 'BACKUP_CODE_FAILED' | '2FA_RESET';
 
 export interface ISecurityEvent extends Document {
     type: SecurityEventType;

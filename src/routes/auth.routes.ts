@@ -10,7 +10,7 @@ import {
 } from '../controllers/twoFactor.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
-import { createLoginLimiter } from '../middleware/rateLimit.js';
+import { createLoginLimiter, createSmsLimiter, createSmsSourceLimiter } from '../middleware/rateLimit.js';
 import { validate, userValidators, validators, businessUserValidators } from '../middleware/validation.js';
 import { validateZod } from '../middleware/zodValidation.js';
 import { userRegistrationSchema, userLoginSchema } from 'queue-validation-shared';
@@ -44,12 +44,17 @@ router.post('/quick-register',
 );
 
 // OTP Verification
+// Sends an SMS, so it carries both SMS limits: one keyed on the number being
+// messaged, one on the caller.
 router.post('/request-otp',
+    createSmsSourceLimiter(),
+    createSmsLimiter(),
     validate([validators.ethiopianPhone]),
     requestOTP
 );
 
 router.post('/verify-otp',
+    createLoginLimiter(),
     validate([
         validators.ethiopianPhone,
         body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits')
@@ -69,6 +74,7 @@ router.post('/change-password',
 
 // POST /auth/reset-password - Set a new password using an OTP sent to the phone
 router.post('/reset-password',
+    createLoginLimiter(),
     validate([
         validators.ethiopianPhone,
         body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
@@ -79,6 +85,7 @@ router.post('/reset-password',
 
 // POST /auth/upgrade-to-online - Upgrade assisted user to online user
 router.post('/upgrade-to-online',
+    createLoginLimiter(),
     validate([
         validators.ethiopianPhone,
         body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),

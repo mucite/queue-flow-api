@@ -278,6 +278,60 @@ export const createStrictLimiter = () => createRateLimiter({
 });
 
 /**
+ * Guards the endpoints that actually send an SMS.
+ *
+ * Keyed on the PHONE, not on ip:phone like the login limiter. Every SMS costs
+ * money and lands on somebody's handset, so the two things worth stopping are a
+ * cheap way to spend the SMS budget and a cheap way to bomb one number — and
+ * both survive an IP change. Keying on the number is what an attacker cannot
+ * rotate.
+ *
+ * Three in fifteen minutes covers a genuine retry after a delayed message; the
+ * half-hour block makes a fourth pointless.
+ */
+export const createSmsLimiter = () => createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 3,
+    blockMs: 30 * 60 * 1000,
+    keyPrefix: 'sms-phone',
+    getKey: req => String(req.body?.phone || '').trim() || getClientIp(req) || 'unknown',
+    onLimit: req => {
+        void logSecurityEvent({
+            type: 'SMS_RATE_LIMIT',
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent'],
+            path: req.originalUrl,
+            method: req.method,
+            message: 'SMS rate limit exceeded for phone',
+            meta: { phone: String(req.body?.phone || '') }
+        });
+    }
+});
+
+/**
+ * A ceiling on SMS from one source, whatever numbers it asks for. The
+ * phone-keyed limit above stops one number being hammered; this stops one
+ * caller walking through many.
+ */
+export const createSmsSourceLimiter = () => createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: 15,
+    blockMs: 60 * 60 * 1000,
+    keyPrefix: 'sms-source',
+    getKey: req => getClientIp(req) || 'unknown',
+    onLimit: req => {
+        void logSecurityEvent({
+            type: 'SMS_SOURCE_RATE_LIMIT',
+            ip: getClientIp(req),
+            userAgent: req.headers['user-agent'],
+            path: req.originalUrl,
+            method: req.method,
+            message: 'SMS source rate limit exceeded'
+        });
+    }
+});
+
+/**
  * Flexible rate limiter for read-heavy operations
  */
 export const createReadLimiter = () => {

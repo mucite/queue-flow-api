@@ -152,6 +152,9 @@ export const telegramLinkContact = async (req: Request, res: Response) => {
                 // Unguessable and never shown: Telegram is the way in, and the
                 // web reset sets a real one if its owner ever wants it.
                 password: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10),
+                // Random bytes, so the owner has no password to sign in with on
+                // the web. The login flow reads this and offers to set one.
+                passwordSet: false,
                 role: 'CUSTOMER',
                 telegramId,
                 phoneVerified: true,
@@ -343,7 +346,8 @@ export const telegramLink = async (req: Request, res: Response) => {
             // sign in on the web sets one through the OTP-backed reset. Asking
             // for a four-character password at signup bought nothing and cost a
             // screen.
-            const hashedPassword = password && typeof password === 'string' && password.length >= 4
+            const chosePassword = Boolean(password && typeof password === 'string' && password.length >= 4);
+            const hashedPassword = chosePassword
                 ? await bcrypt.hash(password, 10)
                 : await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
 
@@ -353,6 +357,7 @@ export const telegramLink = async (req: Request, res: Response) => {
                 fatherName: String(fatherName).toUpperCase(),
                 grandfatherName: '',
                 password: hashedPassword,
+                passwordSet: chosePassword,
                 role: 'CUSTOMER',
                 phoneVerified: true,
                 phoneVerifiedAt: new Date(),

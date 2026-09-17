@@ -11,7 +11,7 @@ import {
 } from '../controllers/telegram.controller.js';
 import auth from '../middleware/auth.js';
 import { validate, validators } from '../middleware/validation.js';
-import { createRateLimiter, createLoginLimiter, createBookingLimiter } from '../middleware/rateLimit.js';
+import { createRateLimiter, createLoginLimiter, createBookingLimiter, createSmsLimiter, createSmsSourceLimiter } from '../middleware/rateLimit.js';
 
 const router = Router();
 
@@ -41,6 +41,8 @@ router.post('/auth',
 
 // POST /api/telegram/request-otp — send OTP to phone (new or existing users)
 router.post('/request-otp',
+    createSmsSourceLimiter(),
+    createSmsLimiter(),
     createLoginLimiter(),
     validate([validators.ethiopianPhone]),
     telegramRequestOTP

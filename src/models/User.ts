@@ -42,6 +42,15 @@ export interface IUser extends Document {
     missedAppointments: number;
     isAssistedUser: boolean;
     telegramId?: string;
+    /**
+     * Whether the owner ever chose this password.
+     *
+     * A Telegram signup stores random bytes so nobody has to invent a password
+     * to book, which means the account has a password nobody knows. Absent or
+     * true means a real one was set; false means the web flow should offer to
+     * set one rather than let the person fail at a login they cannot pass.
+     */
+    passwordSet?: boolean;
     telegramChatId?: string;
     telegramLinkedAt?: Date;
     preferredLanguage?: 'am' | 'en';
@@ -89,6 +98,9 @@ const UserSchema = new Schema<IUser>({
     missedAppointments: { type: Number, default: 0 },
     isAssistedUser: { type: Boolean, default: false },
     telegramId: { type: String },
+    // Absent on every account that predates this, which is correct: they all
+    // set their own password at registration.
+    passwordSet: { type: Boolean },
     telegramChatId: { type: String },
     telegramLinkedAt: { type: Date },
     preferredLanguage: { type: String, enum: ['am', 'en'], default: 'am' },

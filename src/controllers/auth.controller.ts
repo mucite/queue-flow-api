@@ -231,6 +231,19 @@ export const login = async (req: Request, res: Response) => {
                 message: 'Login failed - incorrect password',
                 meta: { phone: String(phone || '') }
             });
+            // Someone who signed up through Telegram has a password of random
+            // bytes, so "incorrect password" is true and useless: there is no
+            // password for them to remember or mistype. Name the actual
+            // situation so the client can offer to set one instead of letting
+            // them retry something unguessable.
+            if (user.telegramId && user.passwordSet === false) {
+                return res.status(401).json({
+                    error: 'PASSWORD_NOT_SET',
+                    message: 'This account was created in Telegram. Set a password to sign in here.',
+                    messageAm: 'ይህ መለያ በቴሌግራም ነው የተፈጠረው። እዚህ ለመግባት የይለፍ ቃል ያዘጋጁ።'
+                });
+            }
+
             return res.status(401).json({
                 error: 'WRONG_PASSWORD',
                 message: 'Incorrect password. Please try again or reset it.',
@@ -729,6 +742,7 @@ export const changeOwnPassword = async (req: any, res: Response) => {
         }
 
         user.password = await bcrypt.hash(password, 10);
+        user.passwordSet = true;
         user.mustChangePassword = false;
         await user.save();
 
@@ -775,6 +789,7 @@ export const resetPassword = async (req: Request, res: Response) => {
         }
 
         user.password = await bcrypt.hash(password, 10);
+        user.passwordSet = true;
         user.phoneVerified = true;
         user.phoneVerifiedAt = new Date();
         await user.save();
@@ -859,6 +874,7 @@ export const upgradeToOnline = async (req: Request, res: Response) => {
 
         // Upgrade user to online
         user.password = await bcrypt.hash(password, 10);
+        user.passwordSet = true;
         user.isAssistedUser = false;
         user.phoneVerified = true;
         user.phoneVerifiedAt = new Date();
