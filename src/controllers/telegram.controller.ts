@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
-import { verifyInitData } from '../services/telegram.service.js';
+import { verifyInitData, verifyContactResponse } from '../services/telegram.service.js';
 import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { createAppointment } from './appointment.controller.js';
@@ -68,6 +69,127 @@ export const telegramAuth = async (req: Request, res: Response) => {
     } catch (error: any) {
         console.error('[TelegramAuth] Error:', error.message);
         return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+/**
+ * POST /api/telegram/link-contact
+ *
+ * Link an account from a phone number the user shared through Telegram's own
+ * native prompt, with no SMS in the loop.
+ *
+ * The old path — type the number, wait for an OTP, retype six digits, then pick
+ * a password — asked five things of someone whose identity Telegram had already
+ * established, and cost an SMS for every signup. Telegram signs the shared
+ * contact, so the number arrives already proven; an OTP would only prove the
+ * same fact a second time.
+ *
+ * The password goes with it. A Telegram account is reached through Telegram,
+ * and anyone who later wants to sign in on the web sets one through the usual
+ * reset, which is OTP-backed anyway. A four-character password nobody chose
+ * deliberately was worth less than no password at all.
+ */
+export const telegramLinkContact = async (req: Request, res: Response) => {
+    try {
+        const { initData, contact, forceRelink = false } = req.body;
+
+        if (!initData || typeof initData !== 'string' || !contact || typeof contact !== 'string') {
+            return res.status(400).json({ message: 'initData and contact are required' });
+        }
+
+        // The session first: initData says who is calling.
+        const { valid, data } = verifyInitData(initData);
+        if (!valid) {
+            return res.status(401).json({ message: 'Invalid Telegram initData signature' });
+        }
+
+        let telegramUser: { id?: number; first_name?: string; last_name?: string } | null = null;
+        try {
+            telegramUser = JSON.parse(data.user || 'null');
+        } catch {
+            return res.status(400).json({ message: 'Failed to parse Telegram user data' });
+        }
+        if (!telegramUser?.id) {
+            return res.status(400).json({ message: 'Telegram user ID missing from initData' });
+        }
+        const telegramId = String(telegramUser.id);
+
+        // Then the contact, pinned to that same Telegram user. Telegram signs
+        // that a contact is genuine, not that it belongs to whoever is calling.
+        const verified = verifyContactResponse(contact, telegramId);
+        if (!verified.valid || !verified.contact) {
+            const message = verified.reason === 'mismatch'
+                ? 'That contact belongs to a different Telegram account.'
+                : verified.reason === 'stale'
+                    ? 'That request expired. Please share your number again.'
+                    : 'Could not verify the shared contact.';
+            return res.status(401).json({ message });
+        }
+
+        const normalizedPhone = normalizeEthiopianPhone(verified.contact.phoneNumber);
+        if (!normalizedPhone || normalizedPhone.length !== 10) {
+            return res.status(400).json({
+                message: 'That number is not an Ethiopian mobile number.',
+                messageAm: 'ያ ቁጥር የኢትዮጵያ ስልክ ቁጥር አይደለም።',
+            });
+        }
+
+        let user = await User.findOne({ phone: normalizedPhone });
+
+        if (!user) {
+            const first = (verified.contact.firstName || telegramUser.first_name || '').trim();
+            const last = (verified.contact.lastName || telegramUser.last_name || '').trim();
+
+            // Telegram names are free text and often carry no father's name. The
+            // account is created regardless and the app asks for what is
+            // missing — a blocked signup is worse than a blank field on a record
+            // its owner can edit.
+            user = await User.create({
+                firstName: (first || 'CUSTOMER').toUpperCase(),
+                fatherName: last.toUpperCase(),
+                grandfatherName: '',
+                phone: normalizedPhone,
+                // Unguessable and never shown: Telegram is the way in, and the
+                // web reset sets a real one if its owner ever wants it.
+                password: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10),
+                role: 'CUSTOMER',
+                telegramId,
+                phoneVerified: true,
+                phoneVerifiedAt: new Date(),
+                isActive: true,
+            });
+        } else {
+            if (user.deletedAt) {
+                return res.status(403).json({ message: 'This account is no longer active.' });
+            }
+            if (user.role !== 'CUSTOMER') {
+                return res.status(403).json({ message: 'Telegram access is only available for customer accounts.' });
+            }
+            if (user.telegramId && user.telegramId !== telegramId && !forceRelink) {
+                return res.status(409).json({
+                    message: 'This phone number is already linked to a different Telegram account.',
+                    canRelink: true,
+                });
+            }
+
+            user.telegramId = telegramId;
+            if (!user.phoneVerified) {
+                user.phoneVerified = true;
+                user.phoneVerifiedAt = new Date();
+            }
+            await user.save();
+        }
+
+        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
+        return res.status(200).json({
+            token,
+            role: user.role,
+            // The client asks for a father's name only when one is missing.
+            needsProfile: !user.fatherName,
+        });
+    } catch (error: any) {
+        console.error('[Telegram] link-contact error:', error.message);
+        return res.status(500).json({ message: 'Could not link your Telegram account.' });
     }
 };
 
@@ -207,23 +329,23 @@ export const telegramLink = async (req: Request, res: Response) => {
         }
 
         if (!user) {
-            // New user — require name + password before marking OTP as verified
+            // New user — a name is still worth asking for, since Telegram does
+            // not reliably carry a father's name.
             if (!firstName || !fatherName) {
                 return res.status(200).json({
                     requiresName: true,
-                    message: 'Please provide your name and password to create an account.'
+                    message: 'Please provide your name to create an account.'
                 });
             }
 
-            // Validate password: minimum 4 chars
-            if (!password || typeof password !== 'string') {
-                return res.status(400).json({ message: 'Password is required.' });
-            }
-            if (password.length < 4) {
-                return res.status(400).json({ message: 'Password must be at least 4 characters.' });
-            }
-
-            const hashedPassword = await bcrypt.hash(password, 10);
+            // A password is optional here, as it is on the contact path: this
+            // account is reached through Telegram, and anyone who later wants to
+            // sign in on the web sets one through the OTP-backed reset. Asking
+            // for a four-character password at signup bought nothing and cost a
+            // screen.
+            const hashedPassword = password && typeof password === 'string' && password.length >= 4
+                ? await bcrypt.hash(password, 10)
+                : await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
 
             user = await User.create({
                 phone: normalizedPhone,

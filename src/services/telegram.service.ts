@@ -5,7 +5,14 @@ const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_API = `https://api.telegram.org/bot${BOT_TOKEN}`;
 
 /**
- * Verify Telegram WebApp initData
+ * Verify any payload Telegram signs for a Mini App.
+ *
+ * initData and the response from WebApp.requestContact() are signed the same
+ * way — a urlencoded string whose `hash` is an HMAC over its other fields — so
+ * one verifier serves both. Anything carrying a Telegram signature must go
+ * through here: the contact payload names a phone number, and an unverified one
+ * would let a caller claim any number they liked.
+ *
  * Spec: https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
  */
 export function verifyInitData(initData: string): { valid: boolean; data: Record<string, string> } {
@@ -46,6 +53,61 @@ export function verifyInitData(initData: string): { valid: boolean; data: Record
         console.error('[Telegram] verifyInitData error:', error.message);
         return { valid: false, data: {} };
     }
+}
+
+
+export interface TelegramContact {
+    userId: string;
+    phoneNumber: string;
+    firstName?: string;
+    lastName?: string;
+}
+
+/**
+ * Verify the payload WebApp.requestContact() hands back and pull the contact out.
+ *
+ * `expectedUserId` is not optional in spirit: without it a caller could present
+ * a validly signed contact belonging to somebody else and have it linked to
+ * their own session. Telegram signs that the contact is genuine, not that it
+ * belongs to whoever is calling us.
+ */
+export function verifyContactResponse(
+    response: string,
+    expectedUserId: string,
+    maxAgeSeconds = 300
+): { valid: boolean; contact?: TelegramContact; reason?: string } {
+    const { valid, data } = verifyInitData(response);
+    if (!valid) return { valid: false, reason: 'signature' };
+
+    const authDate = Number(data.auth_date || 0);
+    if (!authDate || Date.now() / 1000 - authDate > maxAgeSeconds) {
+        return { valid: false, reason: 'stale' };
+    }
+
+    let parsed: { user_id?: number; phone_number?: string; first_name?: string; last_name?: string };
+    try {
+        parsed = JSON.parse(data.contact || 'null');
+    } catch {
+        return { valid: false, reason: 'unparseable' };
+    }
+
+    if (!parsed?.user_id || !parsed.phone_number) {
+        return { valid: false, reason: 'incomplete' };
+    }
+
+    if (String(parsed.user_id) !== String(expectedUserId)) {
+        return { valid: false, reason: 'mismatch' };
+    }
+
+    return {
+        valid: true,
+        contact: {
+            userId: String(parsed.user_id),
+            phoneNumber: String(parsed.phone_number),
+            firstName: parsed.first_name,
+            lastName: parsed.last_name,
+        },
+    };
 }
 
 /**

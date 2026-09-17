@@ -4,6 +4,7 @@ import {
     telegramAuth,
     telegramRequestOTP,
     telegramLink,
+    telegramLinkContact,
     telegramUnlink,
     telegramWebhook,
     telegramBook,
@@ -15,6 +16,16 @@ import { createRateLimiter, createLoginLimiter, createBookingLimiter } from '../
 const router = Router();
 
 // POST /api/telegram/auth — validate initData and return JWT or requiresPhone
+// One-tap contact linking. Rate limited like a login, because it mints a token.
+router.post('/link-contact',
+    createLoginLimiter(),
+    validate([
+        body('initData').notEmpty().withMessage('initData is required'),
+        body('contact').notEmpty().withMessage('contact is required'),
+    ]),
+    telegramLinkContact
+);
+
 router.post('/auth',
     createRateLimiter({
         windowMs: 60 * 1000,
