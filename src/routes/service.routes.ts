@@ -4,6 +4,7 @@ import {
     updateService,
     getMvpServices,
     getServiceCategories,
+    getServiceAreas,
     setServiceFrozen,
     deleteService
 } from '../controllers/service.controller.js';
@@ -26,6 +27,7 @@ router.get('/',
     getServices
 );
 
+router.get('/areas', auth, getServiceAreas);
 router.get('/mvp', auth, getMvpServices);
 router.get('/categories', auth, getServiceCategories);
 

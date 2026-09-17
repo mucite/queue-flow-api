@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
-import { verifyInitData, verifyContactResponse } from '../services/telegram.service.js';
+import { verifyInitData, verifyContactResponse, sendTelegramMessage } from '../services/telegram.service.js';
 import { generateOTP, sendOTP } from '../services/sms.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { createAppointment } from './appointment.controller.js';
@@ -451,6 +451,40 @@ export const telegramUnlink = async (req: Request, res: Response) => {
     }
 };
 
+const MINI_APP_URL = process.env.TELEGRAM_MINI_APP_URL || 'https://teraye.com/tg';
+
+/**
+ * What the bot says when someone talks to it.
+ *
+ * The Mini App button sits beside the message box, which is only visible once
+ * a chat is open — so anyone arriving from a forwarded link or a search types
+ * /start first. That used to be met with silence: the webhook verified its
+ * secret, returned 200 and dropped the update. A front door that answers
+ * nothing loses the people most likely to try.
+ *
+ * Every reply carries the web_app button, so the answer itself opens booking.
+ */
+const REPLIES: Record<string, { en: string; am: string }> = {
+    '/start': {
+        en: '<b>ተራዬ Teraye</b>\n\nBook appointments at clinics, banks, salons and government offices across Ethiopia — and skip the queue.\n\n• Free for you, always\n• An SMS reminder before your turn\n• See how many people are ahead of you\n\nTap below to book in about 30 seconds.',
+        am: '<b>ተራዬ Teraye</b>\n\nበኢትዮጵያ በሚገኙ ክሊኒኮች፣ ባንኮች፣ ሳሎኖች እና የመንግስት ጽሕፈት ቤቶች ቀጠሮ ያስይዙ — ሰልፍ አይጠብቁ።\n\n• ለእርስዎ ሁሌም ነጻ\n• ከተራዎ በፊት በኤስኤምኤስ ማስታወሻ\n• ስንት ሰው እንደቀደመዎት ይዩ\n\nበ30 ሰከንድ ለማስያዝ ከታች ይጫኑ።',
+    },
+    '/book': {
+        en: 'Open Teraye to pick a service, a date and a time.',
+        am: 'አገልግሎት፣ ቀን እና ሰዓት ለመምረጥ ተራዬን ይክፈቱ።',
+    },
+    '/status': {
+        en: 'Open Teraye to see your booking and your place in the queue.',
+        am: 'ቀጠሮዎንና የተራዎን ቦታ ለማየት ተራዬን ይክፈቱ።',
+    },
+    '/help': {
+        en: '<b>How Teraye works</b>\n\n1. Pick the clinic, bank, salon or office you need\n2. Choose a free time slot\n3. Arrive at your time — no queue\n\nBooking is free. We send an SMS before your turn.\n\nQuestions: info@easymaz.com',
+        am: '<b>ተራዬ እንዴት ይሰራል</b>\n\n1. የሚፈልጉትን ክሊኒክ፣ ባንክ፣ ሳሎን ወይም ጽሕፈት ቤት ይምረጡ\n2. ነጻ ሰዓት ይምረጡ\n3. በሰዓትዎ ይምጡ — ሰልፍ የለም\n\nቀጠሮ ማስያዝ ነጻ ነው። ከተራዎ በፊት ኤስኤምኤስ እንልካለን።\n\nጥያቄ: info@easymaz.com',
+    },
+};
+
+const BUTTON_LABEL = { en: 'Book an appointment', am: 'ቀጠሮ ያስይዙ' };
+
 /**
  * POST /api/telegram/webhook
  * Handles incoming Telegram Bot API webhook events.
@@ -464,6 +498,28 @@ export const telegramWebhook = async (req: Request, res: Response) => {
         return res.status(403).json({ message: 'Forbidden' });
     }
 
-    // Always acknowledge immediately
-    return res.status(200).json({ ok: true });
+    // Acknowledge first: Telegram retries anything it does not hear back about
+    // quickly, and a reply that fails should not become a redelivery loop.
+    res.status(200).json({ ok: true });
+
+    try {
+        const message = req.body?.message;
+        const chatId = message?.chat?.id;
+        const text: string = (message?.text || '').trim();
+        if (!chatId || !text.startsWith('/')) return;
+
+        // "/start payload" and "/start@teraye_newe_bot" both resolve to /start.
+        const command = text.split(/[\s@]/)[0].toLowerCase();
+        const reply = REPLIES[command] ?? REPLIES['/help'];
+
+        const lang = message?.from?.language_code === 'am' ? 'am' : 'en';
+
+        await sendTelegramMessage(String(chatId), reply[lang], 'HTML', {
+            inline_keyboard: [[{ text: BUTTON_LABEL[lang], web_app: { url: MINI_APP_URL } }]],
+        });
+    } catch (error: any) {
+        // The response has already gone; a failure here is ours to log, not
+        // Telegram's to retry.
+        console.error('[Telegram] webhook reply failed:', error.message);
+    }
 };

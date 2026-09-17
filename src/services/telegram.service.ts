@@ -116,7 +116,8 @@ export function verifyContactResponse(
 export async function sendTelegramMessage(
     chatId: string,
     text: string,
-    parseMode: 'HTML' | 'Markdown' = 'HTML'
+    parseMode: 'HTML' | 'Markdown' = 'HTML',
+    replyMarkup?: Record<string, unknown>
 ): Promise<boolean> {
     if (!BOT_TOKEN) {
         console.warn('[Telegram] BOT_TOKEN not set, skipping message');
@@ -130,12 +131,51 @@ export async function sendTelegramMessage(
                 chat_id: chatId,
                 text,
                 parse_mode: parseMode,
+                ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
             },
             { timeout: 10000 }
         );
         return response.data?.ok === true;
     } catch (error: any) {
         console.error('[Telegram] sendMessage error:', error.response?.data || error.message);
+        return false;
+    }
+}
+
+/**
+ * Register the command list Telegram shows in its menu.
+ *
+ * Commands are per language: Telegram picks by the user's client language and
+ * falls back to the unscoped list, so the English set is registered without a
+ * language and the Amharic set against 'am'.
+ */
+export async function setMyCommands(
+    commands: { command: string; description: string }[],
+    languageCode?: string
+): Promise<boolean> {
+    if (!BOT_TOKEN) return false;
+    try {
+        const response = await axios.post(`${TELEGRAM_API}/setMyCommands`, {
+            commands,
+            ...(languageCode ? { language_code: languageCode } : {}),
+        });
+        return response.data?.ok === true;
+    } catch (error: any) {
+        console.error('[Telegram] setMyCommands error:', error.response?.data || error.message);
+        return false;
+    }
+}
+
+/** The blue button beside the message box, which opens the Mini App. */
+export async function setChatMenuButton(text: string, url: string): Promise<boolean> {
+    if (!BOT_TOKEN) return false;
+    try {
+        const response = await axios.post(`${TELEGRAM_API}/setChatMenuButton`, {
+            menu_button: { type: 'web_app', text, web_app: { url } },
+        });
+        return response.data?.ok === true;
+    } catch (error: any) {
+        console.error('[Telegram] setChatMenuButton error:', error.response?.data || error.message);
         return false;
     }
 }

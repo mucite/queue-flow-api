@@ -455,3 +455,47 @@ export const getServiceCategories = async (req: Request, res: Response) => {
         res.status(500).json({ message: err.message });
     }
 };
+
+/**
+ * GET /api/services/areas
+ *
+ * The sub-cities that actually have something bookable, with a count each.
+ *
+ * Both clients used to render all eleven Addis sub-cities from a static list,
+ * so most choices led to "No services available in this area" — the user commits
+ * to a step and is told, afterwards, that it was a dead end. Showing only the
+ * areas with services makes the list honest and, while coverage is thin, makes
+ * the product look focused rather than empty everywhere.
+ *
+ * Scoped the same way the service list is: a caller who cannot see a provider's
+ * services must not see its area offered either.
+ */
+export const getServiceAreas = async (req: Request, res: Response) => {
+    try {
+        const telegramOnly = req.query.telegramOnly === 'true';
+
+        const query: Record<string, unknown> = { status: 'ACTIVE', deletedAt: null };
+
+        const providerScope: ProviderScope = telegramOnly
+            ? await getTelegramProviderScope()
+            : await getCatalogProviderScope();
+        if (providerScope !== null) {
+            query.providerUserId = providerScope;
+        }
+
+        const rows = await Service.aggregate([
+            { $match: query },
+            { $group: { _id: '$subCity', count: { $sum: 1 } } },
+            { $sort: { _id: 1 } },
+        ]);
+
+        const items = rows
+            .filter(row => row._id)
+            .map(row => ({ subCity: String(row._id), count: row.count as number }));
+
+        res.json({ items });
+    } catch (err: any) {
+        console.error('[Services] areas failed:', err.message);
+        res.status(500).json({ message: 'Failed to load areas' });
+    }
+};
