@@ -10,6 +10,7 @@ import SubscriptionPayment from './models/SubscriptionPayment.js';
 import NoShowPolicy from './models/NoShowPolicy.js';
 import NoShowRecord from './models/NoShowRecord.js';
 import CustomerBlock from './models/CustomerBlock.js';
+import Service from './models/Service.js';
 import { startAppointmentTimeoutJob } from './jobs/appointmentTimeoutJob.js';
 import { startSmartSmsJob } from './jobs/smartSms.job.js';
 import { startAppointmentCleanupJob } from './jobs/appointmentCleanup.job.js';
@@ -46,6 +47,10 @@ validateAndLogEnv();
             NoShowPolicy.syncIndexes(),
             NoShowRecord.syncIndexes(),
             CustomerBlock.syncIndexes(),
+            // createIndexes, not syncIndexes: this collection has never been
+            // synced from the schema, so anything built by hand against it
+            // would be dropped as "not in the schema".
+            Service.createIndexes(),
         ]);
 
         try {
