@@ -15,6 +15,7 @@ import { startSmartSmsJob } from './jobs/smartSms.job.js';
 import { startAppointmentCleanupJob } from './jobs/appointmentCleanup.job.js';
 import { startTelegramReminderJob } from './jobs/telegramReminder.job.js';
 import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job.js';
+import { startProviderNotifyRetryJob } from './jobs/providerNotifyRetry.job.js';
 import { initRedis, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
 import { validateAndLogEnv } from './config/validateEnv.js';
@@ -80,6 +81,9 @@ validateAndLogEnv();
 
             startSubscriptionRenewalJob();
             console.log('[Cron Job] Subscription renewal / expiry job started (runs hourly)');
+
+            startProviderNotifyRetryJob();
+            console.log('[Cron Job] Provider decision notification retry job started (runs every 15 minutes)');
         });
 
         const gracefulShutdown = async (signal: string) => {

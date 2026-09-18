@@ -62,6 +62,19 @@ export interface IService extends Document {
     totalBookings?: number;
     avgWaitTime?: number;
 
+    // Approval / decline notification bookkeeping. Delivery is tracked so an
+    // undelivered decision can be retried instead of being lost with the request.
+    decisionNotify?: {
+        kind: 'APPROVED' | 'DECLINED';
+        decidedAt: Date;
+        reason?: string;
+        attempts?: number;
+        notifiedAt?: Date;
+        channel?: 'TELEGRAM' | 'SMS';
+        lastAttemptAt?: Date;
+        lastError?: string;
+    };
+
     deletedAt?: Date;
     deletedBy?: Types.ObjectId;
 }
@@ -134,6 +147,17 @@ const ServiceSchema = new Schema<IService>({
     totalBookings: { type: Number, default: 0 },
     avgWaitTime: { type: Number, default: 0 },
 
+    decisionNotify: {
+        kind: { type: String, enum: ['APPROVED', 'DECLINED'] },
+        decidedAt: { type: Date },
+        reason: { type: String },
+        attempts: { type: Number, default: 0 },
+        notifiedAt: { type: Date },
+        channel: { type: String, enum: ['TELEGRAM', 'SMS'] },
+        lastAttemptAt: { type: Date },
+        lastError: { type: String }
+    },
+
     deletedAt: { type: Date },
     deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }
 });
@@ -142,6 +166,8 @@ ServiceSchema.index({ providerUserId: 1, deletedAt: 1 });
 ServiceSchema.index({ status: 1, subCity: 1, woreda: 1, deletedAt: 1 });
 ServiceSchema.index({ name: 1, providerName: 1 });
 ServiceSchema.index({ deletedAt: 1 });
+// Retry sweep: undelivered decisions, newest decision first
+ServiceSchema.index({ 'decisionNotify.notifiedAt': 1, 'decisionNotify.decidedAt': 1 });
 // New indexes for phased rollout
 ServiceSchema.index({ category: 1, priority: 1, isActive: 1 });
 ServiceSchema.index({ priority: 1, isActive: 1, status: 1 });

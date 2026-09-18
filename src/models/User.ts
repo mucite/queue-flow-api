@@ -52,6 +52,10 @@ export interface IUser extends Document {
      */
     passwordSet?: boolean;
     telegramChatId?: string;
+    // Provider Telegram linking: a one-time deep-link code, stored hashed so a
+    // leaked database row cannot be replayed into someone else's chat.
+    telegramLinkCodeHash?: string;
+    telegramLinkCodeExpiresAt?: Date;
     telegramLinkedAt?: Date;
     preferredLanguage?: 'am' | 'en';
     preferredTier?: 'STARTER' | 'GROWTH' | 'PRO';
@@ -102,6 +106,8 @@ const UserSchema = new Schema<IUser>({
     // set their own password at registration.
     passwordSet: { type: Boolean },
     telegramChatId: { type: String },
+    telegramLinkCodeHash: { type: String, index: true, sparse: true },
+    telegramLinkCodeExpiresAt: { type: Date },
     telegramLinkedAt: { type: Date },
     preferredLanguage: { type: String, enum: ['am', 'en'], default: 'am' },
     preferredTier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'] },

@@ -6,10 +6,12 @@ import {
     telegramLink,
     telegramLinkContact,
     telegramUnlink,
+    telegramProviderLinkCode,
     telegramWebhook,
     telegramBook,
 } from '../controllers/telegram.controller.js';
 import auth from '../middleware/auth.js';
+import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
 import { createRateLimiter, createLoginLimiter, createBookingLimiter, createSmsLimiter, createSmsSourceLimiter } from '../middleware/rateLimit.js';
 
@@ -81,6 +83,20 @@ router.post('/book',
 
 // POST /api/telegram/unlink — remove Telegram linkage (requires auth)
 router.post('/unlink', auth, telegramUnlink);
+
+// POST /api/telegram/provider/link-code — mint a one-time bot deep link so a
+// provider (or their staff) can receive account notices on Telegram instead of SMS
+router.post('/provider/link-code',
+    auth,
+    role('PROVIDER', 'STAFF', 'ADMIN'),
+    createRateLimiter({
+        windowMs: 15 * 60 * 1000,
+        max: 10,
+        blockMs: 5 * 60 * 1000,
+        keyPrefix: 'tg-provider-link',
+    }),
+    telegramProviderLinkCode
+);
 
 // POST /api/telegram/webhook — receive Telegram Bot API updates (no auth middleware)
 router.post('/webhook', telegramWebhook);

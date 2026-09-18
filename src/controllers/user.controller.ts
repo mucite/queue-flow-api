@@ -6,8 +6,7 @@ import { Request as ExpressRequest } from 'express';
 import SecurityEvent from '../models/SecurityEvent.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
-import { sendSMS } from '../services/sms.service.js';
-import { sendTelegramMessage } from '../services/telegram.service.js';
+import { notifyProviderDecision, recordDecision } from '../services/providerNotification.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { cacheService } from '../services/cache.service.js';
 interface AuthRequest extends ExpressRequest {
@@ -128,31 +127,28 @@ export const approveProviderService = async (req: Request, res: Response) => {
         );
         if (!service) return res.status(404).json({ message: 'Service not found' });
 
+        // The decision is stamped before the response so a crash between here and
+        // the send leaves a row the retry job can pick up.
+        if (service.providerUserId) {
+            await recordDecision(service._id as any, 'APPROVED');
+        }
+
         res.json(service);
 
         // Fire-and-forget: activate provider account + notify + invalidate cache
         if (service.providerUserId) {
             void (async () => {
                 try {
-                    const [provider] = await Promise.all([
-                        User.findById(service.providerUserId).select('telegramChatId phone isActive').lean(),
+                    await Promise.all([
                         User.updateOne({ _id: service.providerUserId, isActive: false }, { $set: { isActive: true } }),
                         invalidateProviderStatus(String(service.providerUserId))
                     ]);
 
-                    if (provider) {
-                        let notified = false;
-                        if ((provider as any).telegramChatId) {
-                            notified = await sendTelegramMessage(
-                                (provider as any).telegramChatId,
-                                `✅ <b>ተፈቅዷል!</b>\n\nመለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ እና እቅድዎን ያንቁ።`,
-                                'HTML'
-                            );
-                        }
-                        if (!notified) {
-                            await sendSMS((provider as any).phone, `✅ ተፈቅዷል! መለያዎ አሁን ንቁ ነው። teraye.com ላይ ይግቡ እና እቅድዎን ያንቁ።`);
-                        }
-                    }
+                    await notifyProviderDecision({
+                        serviceId: service._id as any,
+                        providerUserId: service.providerUserId as any,
+                        kind: 'APPROVED'
+                    });
                 } catch (err: any) {
                     console.error('[approveProviderService] Post-response error:', err.message);
                 }
@@ -193,7 +189,8 @@ export const declineProviderService = async (req: Request, res: Response) => {
                 provider.frozenAt = new Date();
                 await provider.save();
 
-                // Notify provider about rejection
+                // SSE only reaches a connected client, and a declined provider is
+                // frozen out of login — so it can never be the only channel here.
                 sendToUser(String(provider._id), 'service-declined', {
                     serviceName: service.name,
                     reason: reason
@@ -202,12 +199,29 @@ export const declineProviderService = async (req: Request, res: Response) => {
 
             // Invalidate provider cache
             invalidateProviderStatus(String(service.providerUserId));
+
+            await recordDecision(service._id as any, 'DECLINED', String(reason));
         }
 
         res.json({
             message: 'Service declined successfully',
             service
         });
+
+        if (service.providerUserId) {
+            void (async () => {
+                try {
+                    await notifyProviderDecision({
+                        serviceId: service._id as any,
+                        providerUserId: service.providerUserId as any,
+                        kind: 'DECLINED',
+                        reason: String(reason)
+                    });
+                } catch (err: any) {
+                    console.error('[declineProviderService] Post-response error:', err.message);
+                }
+            })();
+        }
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

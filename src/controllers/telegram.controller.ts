@@ -456,6 +456,114 @@ export const telegramUnlink = async (req: Request, res: Response) => {
     }
 };
 
+const BOT_USERNAME = (process.env.TELEGRAM_BOT_USERNAME || 'teraye_newe_bot').replace(/^@/, '');
+
+/** A link code is worth minutes, not hours — it is pasted straight away. */
+const LINK_CODE_TTL_MS = 15 * 60 * 1000;
+
+const hashLinkCode = (code: string) => crypto.createHash('sha256').update(code).digest('hex');
+
+/**
+ * POST /api/telegram/provider/link-code
+ *
+ * Providers work on the web, not inside the Mini App, so the customer OTP link
+ * flow does not reach them — and without a linked chat every approval and
+ * decline notice has to go by paid SMS. This mints a one-time code and returns
+ * the bot deep link carrying it; the webhook below completes the link when the
+ * provider taps Start, which is what proves they own that chat.
+ */
+export const telegramProviderLinkCode = async (req: Request, res: Response) => {
+    try {
+        const userId = (req as any).user?.id;
+        if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+
+        const user = await User.findById(userId).select('_id telegramChatId').lean();
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        if ((user as any).telegramChatId) {
+            return res.status(409).json({
+                message: 'Telegram is already linked to this account. Unlink it first to link a different chat.'
+            });
+        }
+
+        const code = crypto.randomBytes(24).toString('base64url');
+        const expiresAt = new Date(Date.now() + LINK_CODE_TTL_MS);
+
+        await User.updateOne(
+            { _id: userId },
+            { $set: { telegramLinkCodeHash: hashLinkCode(code), telegramLinkCodeExpiresAt: expiresAt } }
+        );
+
+        return res.status(200).json({
+            deepLink: `https://t.me/${BOT_USERNAME}?start=${code}`,
+            expiresAt
+        });
+    } catch (error: any) {
+        console.error('[TelegramProviderLinkCode] Error:', error.message);
+        return res.status(500).json({ message: 'Internal server error' });
+    }
+};
+
+/**
+ * Complete a provider link from a "/start <code>" the bot received.
+ *
+ * Returns a message to reply with, or null when the payload is not a link code
+ * (then the webhook falls through to its normal greeting).
+ */
+const consumeProviderLinkCode = async (
+    code: string,
+    chatId: string,
+    telegramId: string,
+    lang: 'am' | 'en'
+): Promise<string | null> => {
+    const candidate = await User.findOne({
+        telegramLinkCodeHash: hashLinkCode(code)
+    }).select('_id role telegramLinkCodeExpiresAt');
+
+    if (!candidate) return null;
+
+    // Expired codes are cleared rather than left to linger.
+    if (!candidate.telegramLinkCodeExpiresAt || candidate.telegramLinkCodeExpiresAt.getTime() < Date.now()) {
+        await User.updateOne(
+            { _id: candidate._id },
+            { $unset: { telegramLinkCodeHash: '', telegramLinkCodeExpiresAt: '' } }
+        );
+        return lang === 'am'
+            ? '⌛ የማገናኘት ኮድ ጊዜው አልፎበታል። teraye.com ላይ በድጋሚ ይሞክሩ።'
+            : '⌛ That link code has expired. Generate a new one at teraye.com.';
+    }
+
+    // One Telegram account cannot stand in for two users.
+    const taken = await User.findOne({
+        telegramChatId: String(chatId),
+        _id: { $ne: candidate._id }
+    }).select('_id').lean();
+
+    if (taken) {
+        return lang === 'am'
+            ? '⚠️ ይህ የቴሌግራም መለያ ከሌላ መለያ ጋር ተገናኝቷል።'
+            : '⚠️ This Telegram account is already linked to a different Teraye account.';
+    }
+
+    await User.updateOne(
+        { _id: candidate._id },
+        {
+            $set: {
+                telegramId: String(telegramId),
+                telegramChatId: String(chatId),
+                telegramLinkedAt: new Date()
+            },
+            $unset: { telegramLinkCodeHash: '', telegramLinkCodeExpiresAt: '' }
+        }
+    );
+
+    console.log(`[Telegram] Linked chat ${chatId} to ${candidate.role} ${candidate._id}`);
+
+    return lang === 'am'
+        ? '✅ ተገናኝቷል! የመለያዎ ማሳወቂያዎች አሁን በቴሌግራም ይደርሳሉ።'
+        : '✅ Linked! Your account notifications will now arrive here on Telegram.';
+};
+
 const MINI_APP_URL = process.env.TELEGRAM_MINI_APP_URL || 'https://teraye.com/tg';
 
 /**
@@ -515,9 +623,26 @@ export const telegramWebhook = async (req: Request, res: Response) => {
 
         // "/start payload" and "/start@teraye_newe_bot" both resolve to /start.
         const command = text.split(/[\s@]/)[0].toLowerCase();
-        const reply = REPLIES[command] ?? REPLIES['/help'];
-
         const lang = message?.from?.language_code === 'am' ? 'am' : 'en';
+
+        // "/start <code>" may be a provider completing a Telegram link. Only a
+        // payload that matches a live code is treated as one; anything else
+        // falls through to the normal greeting.
+        const payload = text.split(/\s+/)[1];
+        if (command === '/start' && payload) {
+            const linkReply = await consumeProviderLinkCode(
+                payload,
+                String(chatId),
+                String(message?.from?.id ?? chatId),
+                lang
+            );
+            if (linkReply) {
+                await sendTelegramMessage(String(chatId), linkReply, 'HTML');
+                return;
+            }
+        }
+
+        const reply = REPLIES[command] ?? REPLIES['/help'];
 
         await sendTelegramMessage(String(chatId), reply[lang], 'HTML', {
             inline_keyboard: [[{ text: BUTTON_LABEL[lang], web_app: { url: MINI_APP_URL } }]],

@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import User from '../models/User.js';
 import OTP, { type IOTP } from '../models/OTP.js';
 import Service from '../models/Service.js';
+import { buildProviderApplicationStatus } from '../services/providerApplicationStatus.service.js';
 import {logSecurityEvent} from '../utils/security.js';
 import {getClientIp, logAudit} from '../utils/audit.js';
 import {buildFlexibleRegex, buildPhoneCandidates, normalizeEthiopianPhone} from '../utils/phoneUtils.js';
@@ -192,14 +193,6 @@ export const login = async (req: Request, res: Response) => {
             });
         }
 
-        // Check if account is frozen (declined/rejected)
-        if (user.isFrozen) {
-            const reason = user.frozenReason || 'No reason provided';
-            return res.status(403).json({
-                message: `Your provider registration has been declined. Reason: ${reason}`
-            });
-        }
-
         // Check if this is a staff-assisted user (no password)
         if (user.isAssistedUser && !user.password) {
             return res.status(403).json({
@@ -273,12 +266,31 @@ export const login = async (req: Request, res: Response) => {
             }
         }
 
+        // Frozen (declined) and pending accounts are both refused, but only once
+        // the password has been verified: the decline reason is the admin's
+        // note, and it used to be readable by anyone who knew the phone number.
+        if (user.isFrozen) {
+            const reason = user.frozenReason || 'No reason provided';
+            return res.status(403).json({
+                error: 'PROVIDER_DECLINED',
+                message: `Your provider registration has been declined. Reason: ${reason}`,
+                reason,
+                providerStatus: user.role === 'PROVIDER'
+                    ? await buildProviderApplicationStatus(String(user._id), 'DECLINED', reason)
+                    : undefined
+            });
+        }
+
         // Check isActive AFTER role validation
         if (user.isActive === false) {
             // Provide specific message for providers waiting approval
             if (user.role === 'PROVIDER') {
+                // The status payload lets the client show where the application
+                // stands instead of only an error string.
                 return res.status(403).json({
-                    message: 'Your provider registration is pending admin approval. You will be notified once approved.'
+                    error: 'PROVIDER_PENDING',
+                    message: 'Your provider registration is pending admin approval. You will be notified once approved.',
+                    providerStatus: await buildProviderApplicationStatus(String(user._id), 'PENDING')
                 });
             }
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });

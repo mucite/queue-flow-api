@@ -8,6 +8,7 @@ import { encrypt, decrypt, generateBackupCodes } from '../utils/crypto.js';
 import { logSecurityEvent } from '../utils/security.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
+import { buildProviderApplicationStatus } from '../services/providerApplicationStatus.service.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 
@@ -58,7 +59,7 @@ export const adminLogin = async (req: Request, res: Response) => {
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
         // Optimized: Find user with only needed fields for business login
-        const user = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive deletedAt twoFactorEnabled twoFactorSecret mustChangePassword');
+        const user = await User.findOne({ phone: normalizedPhone }).select('_id phone password role isActive isFrozen frozenReason deletedAt twoFactorEnabled twoFactorSecret mustChangePassword');
         if (!user || user.deletedAt) {
             await logSecurityEvent({
                 type: 'LOGIN_FAILED',
@@ -77,17 +78,6 @@ export const adminLogin = async (req: Request, res: Response) => {
                 message: 'No account found for this phone number. Register your business, or use the customer login.',
                 messageAm: 'በዚህ ስልክ ቁጥር መለያ አልተገኘም። ንግድዎን ይመዝግቡ ወይም የደንበኛ መግቢያ ይጠቀሙ።'
             });
-        }
-
-        // Check if account is active
-        if (user.isActive === false) {
-            // Provide specific message for providers waiting approval
-            if (user.role === 'PROVIDER') {
-                return res.status(403).json({
-                    message: 'Your provider registration is pending admin approval. You will be notified once approved.'
-                });
-            }
-            return res.status(403).json({ message: 'Account deactivated. Contact administrator.' });
         }
 
         // Verify password
@@ -134,6 +124,33 @@ export const adminLogin = async (req: Request, res: Response) => {
             return res.status(403).json({
                 message: 'This account is not authorized for business login. Please use customer login.'
             });
+        }
+
+        // Declined and pending are separate answers, and both are given only
+        // once the password has been verified. This path had no frozen check at
+        // all, so a declined provider was told their application was still
+        // pending — on the very page providers are sent to.
+        if (user.isFrozen) {
+            const reason = user.frozenReason || 'No reason provided';
+            return res.status(403).json({
+                error: 'PROVIDER_DECLINED',
+                message: `Your provider registration has been declined. Reason: ${reason}`,
+                reason,
+                providerStatus: user.role === 'PROVIDER'
+                    ? await buildProviderApplicationStatus(String(user._id), 'DECLINED', reason)
+                    : undefined
+            });
+        }
+
+        if (user.isActive === false) {
+            if (user.role === 'PROVIDER') {
+                return res.status(403).json({
+                    error: 'PROVIDER_PENDING',
+                    message: 'Your provider registration is pending admin approval. You will be notified once approved.',
+                    providerStatus: await buildProviderApplicationStatus(String(user._id), 'PENDING')
+                });
+            }
+            return res.status(403).json({ message: 'Account deactivated. Contact administrator.' });
         }
 
         // Generate temporary token (5-minute expiry)

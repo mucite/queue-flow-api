@@ -35,7 +35,7 @@ const VALID_CATEGORIES = [
 const ETHIOPIAN_PHONE_REGEX = /^(09|07)\d{8}$/;
 
 // Field selections
-const PROVIDER_PROFILE_FIELDS = 'firstName fatherName grandfatherName phone email businessName licenseNumber address buildingName providerSubCity providerWoreda';
+const PROVIDER_PROFILE_FIELDS = 'firstName fatherName grandfatherName phone email businessName licenseNumber address buildingName providerSubCity providerWoreda telegramChatId telegramLinkedAt';
 const STAFF_SELECT_FIELDS = 'firstName fatherName grandfatherName phone assignedServiceId assignedServiceIds assignedDeskNumber staffRoleTitle';
 
 // ============================================================================
