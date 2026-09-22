@@ -55,7 +55,7 @@ const validateEthiopianPhone = (phone: string): { valid: boolean; message?: stri
 
 const validateLicenseNumber = (licenseNumber: string): { valid: boolean; message?: string } => {
     if (!/^\d{10}$/.test(String(licenseNumber))) {
-        return { valid: false, message: 'License number must be exactly 10 digits' };
+        return { valid: false, message: 'TIN must be exactly 10 digits' };
     }
     return { valid: true };
 };
@@ -166,10 +166,10 @@ export const registerProvider = async (req: Request, res: Response) => {
                     });
                 }
                 return res.status(400).json({
-                    message: 'This phone or license number is already registered. Please use the login page.'
+                    message: 'This phone or TIN is already registered. Please use the login page.'
                 });
             }
-            return res.status(400).json({ message: 'Phone or license number already registered' });
+            return res.status(400).json({ message: 'Phone or TIN already registered' });
         }
 
         // Validate service list
