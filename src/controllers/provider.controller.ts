@@ -10,6 +10,7 @@ import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
+import { notifyProviderApplicationReceived } from '../services/providerNotification.service.js';
 import { logAuditAction, validateServiceHours as validateServiceHoursHelper } from '../utils/controllerHelpers.js';
 
 // ============================================================================
@@ -135,8 +136,11 @@ export const registerProvider = async (req: Request, res: Response) => {
             firstName, fatherName, grandfatherName, phone, email, password,
             businessName, licenseNumber, category, address, buildingName,
             subCity, woreda, serviceList, deskCount, slotInterval, preferredTier,
+            preferredLanguage,
         } = req.body;
         const validTier = ['STARTER', 'GROWTH', 'PRO'].includes(preferredTier) ? preferredTier : undefined;
+        // The language they filled the form in — the pending and decision notices use it
+        const validLanguage = ['am', 'en'].includes(preferredLanguage) ? preferredLanguage : undefined;
 
         const normalizedPhone = normalizeEthiopianPhone(phone);
 
@@ -151,25 +155,38 @@ export const registerProvider = async (req: Request, res: Response) => {
             if (!categoryValidation.valid) return res.status(400).json({ message: categoryValidation.message });
         }
 
-        // Check existing user
-        const existingUser = await User.findOne({ $or: [{ phone: normalizedPhone }, { licenseNumber }] }).lean();
+        // Check existing user. Look the phone and the TIN up separately so the
+        // message can name the one that is taken — they may belong to two users.
+        const [phoneOwner, tinOwner] = await Promise.all([
+            User.findOne({ phone: normalizedPhone }).lean(),
+            User.findOne({ licenseNumber }).lean(),
+        ]);
+        const existingUser = phoneOwner || tinOwner;
         if (existingUser) {
             if (existingUser.role === 'PROVIDER') {
-                if (!existingUser.isActive) {
-                    return res.status(400).json({
-                        message: 'You have already registered. Your application is pending admin approval. Please wait for notification.'
-                    });
-                }
+                // Frozen first: a declined applicant is also inactive, and would
+                // otherwise be told they are still pending.
                 if (existingUser.isFrozen) {
                     return res.status(400).json({
                         message: 'Your registration was declined. Please contact support for more information.'
                     });
                 }
-                return res.status(400).json({
-                    message: 'This phone or TIN is already registered. Please use the login page.'
-                });
+                if (!existingUser.isActive) {
+                    return res.status(400).json({
+                        message: 'You have already registered. Your application is pending admin approval. Please wait for notification.'
+                    });
+                }
             }
-            return res.status(400).json({ message: 'Phone or TIN already registered' });
+            const taken = phoneOwner && tinOwner
+                ? 'This phone number and TIN are already registered.'
+                : phoneOwner
+                    ? 'This phone number is already registered.'
+                    : 'This TIN is already registered.';
+            const suffix = existingUser.role === 'PROVIDER' ? ' Please use the login page.' : '';
+            return res.status(400).json({
+                message: taken + suffix,
+                fields: [phoneOwner && 'phone', tinOwner && 'licenseNumber'].filter(Boolean),
+            });
         }
 
         // Validate service list
@@ -203,6 +220,7 @@ export const registerProvider = async (req: Request, res: Response) => {
             providerSubCity: subCity, providerWoreda: woreda,
             isActive: false,
             ...(validTier && { preferredTier: validTier }),
+            ...(validLanguage && { preferredLanguage: validLanguage }),
         });
 
         // Create services
@@ -225,6 +243,12 @@ export const registerProvider = async (req: Request, res: Response) => {
         // Notify admins
         sendServiceCreatedNotification(created);
 
+        // Tell the applicant it arrived and is pending. Fire-and-forget: an SMS
+        // outage must not fail a registration that is already saved.
+        void notifyProviderApplicationReceived(provider._id)
+            .then(r => { if (!r.delivered) console.warn(`[provider-pending] not delivered to ${provider._id}: ${r.error}`); })
+            .catch(err => console.error('[provider-pending] notify failed:', err));
+
         // Audit log
         await logProviderAudit(
             String(provider._id), 'PROVIDER_REGISTER', 'User', provider._id,
@@ -233,10 +257,16 @@ export const registerProvider = async (req: Request, res: Response) => {
         );
 
         return res.status(201).json({
-            message: 'Registration successful. Please check your email or phone for admin approval notification.',
+            message: 'Registration received and pending admin approval. We will notify you by SMS or Telegram once it is reviewed.',
             providerId: provider._id
         });
     } catch (error: any) {
+        // Two sign-ups racing past the lookup above land on the unique index
+        if (error?.code === 11000) {
+            const key = Object.keys(error.keyPattern || error.keyValue || {})[0];
+            const label = key === 'phone' ? 'phone number' : key === 'licenseNumber' ? 'TIN' : 'value';
+            return res.status(400).json({ message: `This ${label} is already registered.` });
+        }
         console.error('Provider registration error:', error);
         return res.status(500).json({
             message: error.message || 'Registration failed'
