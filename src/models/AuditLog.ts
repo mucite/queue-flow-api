@@ -12,7 +12,7 @@ export type AuditAction =
     // Staff Management
     | 'STAFF_CREATE' | 'STAFF_UPDATE' | 'STAFF_DELETE'
     // User Management
-    | 'USER_UPDATE' | 'USER_DEACTIVATE' | 'USER_REACTIVATE'
+    | 'USER_UPDATE' | 'USER_DEACTIVATE' | 'USER_REACTIVATE' | 'USER_DELETE'
     // Provider Management
     | 'PROVIDER_REGISTER' | 'PROVIDER_UPDATE' | 'PROVIDER_DELETE'
     // Admin Actions

@@ -24,6 +24,7 @@ export const CRITICAL_AUDITS: AuditAction[] = [
     'CUSTOMER_BLOCK_MANUAL',
     'NO_SHOW_POLICY_UPDATE',
     'USER_DEACTIVATE',
+    'USER_DELETE',
     'PROVIDER_REGISTER',
 ];
 

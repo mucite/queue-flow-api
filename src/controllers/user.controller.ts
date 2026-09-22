@@ -9,6 +9,7 @@ import { invalidateProviderStatus } from '../utils/providerStatusCache.js';
 import { notifyProviderDecision, recordDecision } from '../services/providerNotification.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { cacheService } from '../services/cache.service.js';
+import { logAudit, getClientIp } from '../utils/audit.js';
 interface AuthRequest extends ExpressRequest {
     user?: any;
 }
@@ -259,14 +260,24 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
 
         const [users, total] = await Promise.all([
             User.find(query)
-                .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt twoFactorEnabled')
+                .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt twoFactorEnabled twoFactorSecret')
                 .skip(skip)
                 .limit(limit)
                 .lean(),
             User.countDocuments(query)
         ]);
 
-        res.json({ items: users, total, page, limit });
+        // Report 2FA the way login decides it: enabled only with a secret behind
+        // it. The flag alone can be left true without a secret (legacy/manual
+        // records), or stored as the string "false", which .lean() hands back
+        // uncast and truthy — both showed "2FA enabled" for users login treats
+        // as not set up. The secret itself never leaves the server.
+        const items = users.map(({ twoFactorSecret, ...u }: any) => ({
+            ...u,
+            twoFactorEnabled: u.twoFactorEnabled === true && !!twoFactorSecret,
+        }));
+
+        res.json({ items, total, page, limit });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
@@ -307,11 +318,33 @@ export const activateUser = async (req: AuthRequest, res: Response) => {
 export const deleteUser = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
-        const user = await User.findById(id).select('role').lean();
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        const user = await User.findById(id).select('role firstName fatherName phone deletedAt').lean();
         if (!user) return res.status(404).json({ message: 'User not found' });
         if (user.role === 'ADMIN') {
             return res.status(400).json({ message: 'Cannot delete admin account' });
         }
+        if (user.deletedAt) {
+            return res.status(409).json({ message: 'User is already deleted' });
+        }
+
+        // Every branch below ends the account; record who did it and why, and
+        // drop the cached status so the auth middleware stops honouring the
+        // user's token now rather than when the 60s cache expires.
+        const finish = (details: Record<string, unknown>) => {
+            cacheService.invalidateUserStatus(String(id));
+            void logAudit({
+                userId: req.user.id,
+                userRole: req.user.role,
+                action: 'USER_DELETE',
+                resource: 'User',
+                resourceId: String(id),
+                details: { targetRole: user.role, name: `${user.firstName || ''} ${user.fatherName || ''}`.trim(), phone: user.phone, reason: reason || undefined, ...details },
+                ip: getClientIp(req),
+                userAgent: req.headers['user-agent'],
+                force: true,
+            });
+        };
 
         if (user.role === 'PROVIDER') {
             const services = await Service.find({ providerUserId: id, deletedAt: null });
@@ -354,6 +387,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
                 });
 
                 await cacheService.del(`provider:services:${id}`);
+                finish({ cancelledAppointments: futureAppointments.length, frozenServices: services.length });
 
                 res.json({
                     success: true,
@@ -364,6 +398,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             } else {
                 await User.findByIdAndDelete(id);
                 await cacheService.del(`provider:services:${id}`);
+                finish({ hardDeleted: true });
                 res.json({ success: true, message: 'Provider deleted (no services found)' });
             }
         } else if (user.role === 'STAFF') {
@@ -375,6 +410,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
 
             // Invalidate staff service cache
             await cacheService.del(`staff:services:${id}`);
+            finish({});
 
             res.json({ success: true });
         } else {
@@ -383,6 +419,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
                 id,
                 { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
             );
+            finish({});
             res.json({ success: true });
         }
     } catch (error: any) {
