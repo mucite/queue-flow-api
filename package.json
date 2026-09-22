@@ -14,7 +14,8 @@
     "analyze:audits": "ts-node scripts/analyze-audits.ts",
     "cleanup:audits": "ts-node scripts/cleanup-audits.ts",
     "admin": "tsx src/seed/adminSeed.ts",
-    "telegram:setup": "tsx scripts/telegram-setup.ts"
+    "telegram:setup": "tsx scripts/telegram-setup.ts",
+    "backfill:slugs": "tsx scripts/backfill-slugs.ts"
   },
   "keywords": [],
   "author": "",

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import Service from '../models/Service.js';
 import { cacheService } from '../services/cache.service.js';
+import { ensureSlugsForServices } from '../utils/slug.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -35,6 +36,14 @@ export const activateService = async (req: AuthRequest, res: Response) => {
             service.goLiveDate = new Date();
         }
         await service.save();
+
+        // Going live and being findable were two separate events. Both creation
+        // paths assign a slug, but anything predating that feature only ever got
+        // one if its provider happened to open the dashboard's services tab,
+        // which is where the lazy backfill lives. Until then the service was
+        // bookable and absent from the directory, the sitemap and search.
+        const slugged = await ensureSlugsForServices([service._id]);
+        if (slugged) console.log(`[Admin] assigned a public slug to ${service._id} on activation`);
 
         // Invalidate service list cache
         await cacheService.invalidateServiceList('services:list:*');
@@ -91,6 +100,15 @@ export const bulkActivateByPriority = async (req: AuthRequest, res: Response) =>
             return res.status(400).json({ message: 'Valid priority (1, 2, or 3) is required' });
         }
 
+        // The ids are read first because updateMany cannot mint a slug per
+        // document, and a bulk activation was therefore able to put a whole
+        // priority tier live with no slugs at all.
+        const activating = await Service.find({
+            priority,
+            status: 'PENDING',
+            deletedAt: null
+        }).select('_id').lean();
+
         const result = await Service.updateMany(
             {
                 priority,
@@ -105,6 +123,9 @@ export const bulkActivateByPriority = async (req: AuthRequest, res: Response) =>
                 }
             }
         );
+
+        const slugged = await ensureSlugsForServices(activating.map(s => s._id));
+        if (slugged) console.log(`[Admin] assigned public slugs to ${slugged} of ${activating.length} activated services`);
 
         // Invalidate service list cache after bulk activation
         await cacheService.invalidateServiceList('services:list:*');

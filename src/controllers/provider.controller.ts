@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { generateTempPassword } from '../utils/tempPassword.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
+import { buildUniqueSlug } from '../utils/slug.js';
 import Appointment from '../models/Appointment.js';
 import { sendToRole } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
@@ -43,23 +44,6 @@ const STAFF_SELECT_FIELDS = 'firstName fatherName grandfatherName phone assigned
 // ============================================================================
 
 interface AuthRequest extends Request { user?: any }
-
-const normalizeSlug = (value: string): string => value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)+/g, '')
-    .substring(0, 40);
-
-const buildUniqueSlug = async (base: string): Promise<string> => {
-    const seed = normalizeSlug(base) || 'service';
-    for (let i = 0; i < 10; i += 1) {
-        const suffix = Math.random().toString(36).slice(2, 6);
-        const candidate = `${seed}-${suffix}`;
-        const exists = await Service.exists({ publicSlug: candidate });
-        if (!exists) return candidate;
-    }
-    return `${seed}-${Date.now().toString(36).slice(-4)}`;
-};
 
 // Validation helpers
 const validateEthiopianPhone = (phone: string): { valid: boolean; message?: string } => {
