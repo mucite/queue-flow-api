@@ -289,6 +289,16 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
 export const deactivateUser = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
+        // An admin deactivating themselves — or the only other admin — locks
+        // everyone out of the dashboard with no way back in short of the DB.
+        if (String(id) === String(req.user.id)) {
+            return res.status(400).json({ message: 'You cannot deactivate your own account' });
+        }
+        const target = await User.findById(id).select('role').lean();
+        if (!target) return res.status(404).json({ message: 'User not found' });
+        if (target.role === 'ADMIN') {
+            return res.status(400).json({ message: 'Cannot deactivate admin account' });
+        }
         const user = await User.findByIdAndUpdate(
             id,
             { isActive: false, deactivatedAt: new Date(), deactivatedBy: req.user.id },
