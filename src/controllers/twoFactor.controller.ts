@@ -182,7 +182,7 @@ export const adminLogin = async (req: Request, res: Response) => {
         // can take is scoped to services their provider assigned them. Requiring
         // an authenticator app there buys little and reliably ends in a shared
         // phone or a locked-out shift.
-        if (user.role === 'STAFF' && !user.twoFactorEnabled) {
+        if (user.role === 'STAFF' && !(user.twoFactorEnabled && user.twoFactorSecret)) {
             const token = generateTokenAndSetCookie(res, user);
             void logAudit({
                 userId: user._id,
