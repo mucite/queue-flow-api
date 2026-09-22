@@ -31,6 +31,9 @@ export interface IUser extends Document {
     deactivatedBy?: Types.ObjectId;
     deletedAt?: Date;
     deletedBy?: Types.ObjectId;
+    deletedPhone?: string;
+    deletedLicenseNumber?: string;
+    deletedTelegramId?: string;
     twoFactorSecret?: string;
     twoFactorEnabled: boolean;
     twoFactorBackupCodes?: string[];
@@ -91,6 +94,11 @@ const UserSchema = new Schema<IUser>({
     deactivatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     deletedAt: { type: Date },
     deletedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    // A deleted account gives up its unique identifiers so the same person can
+    // register again; the originals are kept here for support and audit.
+    deletedPhone: { type: String },
+    deletedLicenseNumber: { type: String },
+    deletedTelegramId: { type: String },
     twoFactorSecret: { type: String },
     twoFactorEnabled: { type: Boolean, default: false },
     twoFactorBackupCodes: [{ type: String }],

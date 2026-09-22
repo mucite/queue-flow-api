@@ -10,6 +10,7 @@ import { notifyProviderDecision, recordDecision } from '../services/providerNoti
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { cacheService } from '../services/cache.service.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
+import { softDeleteUpdate } from '../utils/softDelete.js';
 interface AuthRequest extends ExpressRequest {
     user?: any;
 }
@@ -235,7 +236,9 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
         const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
         const skip = (page - 1) * limit;
 
-        const query: any = {};
+        // Deleted accounts are gone as far as admins are concerned; their rows
+        // stay only for history (appointments, payments, audit).
+        const query: any = { deletedAt: null };
         if (role && typeof role === 'string') {
             query.role = role.toUpperCase();
         }
@@ -319,7 +322,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params;
         const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
-        const user = await User.findById(id).select('role firstName fatherName phone deletedAt').lean();
+        const user = await User.findById(id).select('role firstName fatherName phone licenseNumber telegramId deletedAt').lean();
         if (!user) return res.status(404).json({ message: 'User not found' });
         if (user.role === 'ADMIN') {
             return res.status(400).json({ message: 'Cannot delete admin account' });
@@ -378,7 +381,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
 
                 await User.findByIdAndUpdate(
                     id,
-                    { isActive: false, isFrozen: true, frozenAt: new Date(), frozenReason: 'Provider deleted', deletedAt: new Date(), deletedBy: req.user.id }
+                    softDeleteUpdate(user, req.user.id, { isFrozen: true, frozenAt: new Date(), frozenReason: 'Provider deleted' })
                 );
 
                 sendToUser(String(id), 'account-deleted', {
@@ -403,10 +406,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             }
         } else if (user.role === 'STAFF') {
             // For staff: soft delete and invalidate cache
-            await User.findByIdAndUpdate(
-                id,
-                { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
-            );
+            await User.findByIdAndUpdate(id, softDeleteUpdate(user, req.user.id));
 
             // Invalidate staff service cache
             await cacheService.del(`staff:services:${id}`);
@@ -415,10 +415,7 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             res.json({ success: true });
         } else {
             // For non-providers/non-staff: soft delete
-            await User.findByIdAndUpdate(
-                id,
-                { isActive: false, deletedAt: new Date(), deletedBy: req.user.id }
-            );
+            await User.findByIdAndUpdate(id, softDeleteUpdate(user, req.user.id));
             finish({});
             res.json({ success: true });
         }

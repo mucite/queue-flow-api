@@ -24,7 +24,7 @@ export const triggerTimeoutCheck = async (req: AuthRequest, res: Response) => {
 
 export const getAllProviders = async (_req: AuthRequest, res: Response) => {
     try {
-        const providers = await User.find({ role: 'PROVIDER' })
+        const providers = await User.find({ role: 'PROVIDER', deletedAt: null })
             .select('_id firstName fatherName businessName phone isActive isFrozen')
             .sort({ createdAt: -1 });
 

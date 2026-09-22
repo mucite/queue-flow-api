@@ -739,6 +739,7 @@ export const getMyStaff = async (req: AuthRequest, res: Response) => {
         const serviceIds = await getProviderServiceIds(req.user.id);
         const staff = await User.find({
             role: 'STAFF',
+            deletedAt: null,
             $or: [
                 { assignedServiceId: { $in: serviceIds } },
                 { assignedServiceIds: { $in: serviceIds } }

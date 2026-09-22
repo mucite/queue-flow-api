@@ -15,7 +15,8 @@
     "cleanup:audits": "ts-node scripts/cleanup-audits.ts",
     "admin": "tsx src/seed/adminSeed.ts",
     "telegram:setup": "tsx scripts/telegram-setup.ts",
-    "backfill:slugs": "tsx scripts/backfill-slugs.ts"
+    "backfill:slugs": "tsx scripts/backfill-slugs.ts",
+    "release:deleted-identifiers": "tsx scripts/release-deleted-identifiers.ts"
   },
   "keywords": [],
   "author": "",
