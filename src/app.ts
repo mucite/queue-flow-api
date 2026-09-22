@@ -18,6 +18,7 @@ import adminRateLimitRoutes from './routes/admin.rateLimit.routes.js';
 import telegramRoutes from './routes/telegram.routes.js';
 import subscriptionRoutes from './routes/subscription.routes.js';
 import noShowRoutes from './routes/noShow.routes.js';
+import embedRoutes from './routes/embed.routes.js';
 import errorHandler from "./middleware/errorHandler.js";
 import { createApiLimiter } from './middleware/rateLimit.js';
 import { performanceMonitor } from './middleware/performance.js';
@@ -104,6 +105,7 @@ app.use('/api/admin/rate-limit', adminRateLimitRoutes);
 app.use('/api/telegram', telegramRoutes);
 app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/no-show', noShowRoutes);
+app.use('/api/embed', embedRoutes);
 app.use(errorHandler);
 
 export default app;
