@@ -260,17 +260,22 @@ export const setup2FA = async (req: Request, res: Response) => {
             return res.status(404).json({ message: 'User not found' });
         }
 
-        // Generate secret
-        const secret = speakeasy.generateSecret({
-            name: `Tera (${user.phone})`,
-            issuer: 'Tera Queue Management',
-            length: 32
+        // Reuse a pending secret rather than minting a new one per call. The
+        // setup page can ask twice (a re-render, a remount), and each call used
+        // to overwrite the stored secret, so the QR code on screen and the
+        // secret the code is checked against could differ and no code would
+        // ever verify.
+        const pending = setupSecrets.get(String(user._id));
+        const base32 = pending && pending.expiry > Date.now()
+            ? pending.secret
+            : speakeasy.generateSecret({ length: 32 }).base32;
+        const otpauthUrl = speakeasy.otpauthURL({
+            secret: base32,
+            encoding: 'base32',
+            // Same URL generateSecret produced before: encoded label, no issuer
+            label: encodeURIComponent(`Tera (${user.phone})`),
         });
-
-        if (!secret.otpauth_url) {
-            console.error('Failed to generate otpauth_url from speakeasy');
-            return res.status(500).json({ message: 'Failed to generate 2FA secret' });
-        }
+        const secret = { base32, otpauth_url: otpauthUrl };
 
         // Generate QR code as data URL
         let qrCodeUrl: string;
