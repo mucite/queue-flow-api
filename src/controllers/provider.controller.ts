@@ -189,17 +189,23 @@ export const registerProvider = async (req: Request, res: Response) => {
             });
         }
 
-        // Validate service list
+        if (!businessName || !String(businessName).trim()) {
+            return res.status(400).json({ message: 'Business name is required' });
+        }
+
+        // The sign-up form keeps the service list optional: a business that
+        // leaves it blank starts with one service under its own name, which it
+        // renames or splits from the dashboard once approved.
         const services = String(serviceList || '')
             .split(',')
             .map(s => s.trim())
             .filter(Boolean);
-        if (services.length === 0) {
-            return res.status(400).json({ message: 'Service list is required' });
-        }
+        if (services.length === 0) services.push(String(businessName).trim());
 
-        if (!subCity || !woreda) {
-            return res.status(400).json({ message: 'Subcity and woreda are required' });
+        // Woreda is asked for later on the profile screen, not at sign-up;
+        // service search only filters on it when a woreda is given.
+        if (!subCity) {
+            return res.status(400).json({ message: 'Subcity is required' });
         }
 
         // Validate password for provider (business user): minimum 6 characters with at least one letter and one number
