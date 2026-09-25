@@ -9,7 +9,7 @@ import Service from '../models/Service.js';
  * A partner pastes one <script> tag; it injects an iframe pointing at this
  * controller. Three things about that arrangement drive the whole design:
  *
- * 1. Framing is allow-listed per service, and the allow-list lives in the
+ * 1. Framing can be limited per service, and that list lives in the
  *    database, so the policy has to be generated per request. That rules out
  *    static headers in vercel.json, which is why this is served by the API
  *    rather than by the frontend. It also rules out X-Frame-Options, which can
@@ -19,10 +19,10 @@ import Service from '../models/Service.js';
  *    Leaving both in place would have let the stricter one win and blocked
  *    every partner.
  *
- * 2. An empty allow-list denies framing. A provider who has never configured
- *    this is not quietly embeddable, and a slug that does not exist is answered
- *    the same way as one that is not embeddable — neither confirms anything
- *    about which services exist.
+ * 2. With no sites listed, any website may show the widget, so pasting the
+ *    snippet is all a provider has to do. It carries only public queue
+ *    numbers and a link that opens in a new tab. Listing sites limits it to
+ *    those. Unknown or inactive slugs get the same 404 whatever is asked.
  *
  * 3. This is a public page on somebody else's website, so it gets its own
  *    minimal payload instead of reusing /public/queue. That endpoint returns
@@ -140,9 +140,7 @@ export const getEmbedFrame = async (req: Request, res: Response) => {
         // Left in place it would override the policy below.
         res.removeHeader('X-Frame-Options');
 
-        // A missing service and an unconfigured one are answered identically,
-        // so this never reports which slugs exist.
-        if (!service || allowed.length === 0) {
+        if (!service) {
             res.set('Content-Security-Policy', "frame-ancestors 'none'");
             return res.status(404).type('html').send(
                 '<!doctype html><meta charset="utf-8"><title>Unavailable</title>' +
@@ -155,7 +153,12 @@ export const getEmbedFrame = async (req: Request, res: Response) => {
             "style-src 'unsafe-inline'",
             "script-src 'unsafe-inline'",
             "connect-src 'self'",
-            `frame-ancestors ${allowed.join(' ')}`,
+            // Any website may show it unless the business listed its own sites.
+            // The frame holds only public queue numbers and a link that opens
+            // in a new tab, so an open default costs little and means pasting
+            // the snippet is enough.
+            // Teraye itself is always allowed, so the dashboard preview works.
+            `frame-ancestors ${allowed.length > 0 ? [...allowed, new URL(PUBLIC_SITE).origin].join(' ') : '*'}`,
         ].join('; '));
         res.set('Cache-Control', 'public, max-age=60');
         // The theme belongs to the page doing the embedding, not to the
@@ -270,7 +273,7 @@ export const getEmbedLoader = async (req: Request, res: Response) => {
     const src = `${req.protocol}://${req.get('host')}/api/embed/${encodeURIComponent(slug)}`;
     res.set('Cache-Control', 'public, max-age=300');
     // The mount starts hidden and is revealed only once the frame reports its
-    // height. A site that is not on the allow-list has its frame refused by the
+    // height. A site not on a business's list (when it keeps one) has its frame refused by the
     // browser, and that refusal is silent to the embedding page — shipping a
     // visible box first left a blank hole on the partner's site with no way to
     // know it should be cleaned up. Nothing arriving is the signal: the mount
