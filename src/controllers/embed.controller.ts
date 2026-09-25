@@ -203,9 +203,10 @@ function renderFrame(service: { name?: string; providerName?: string; publicSlug
           --bg:#fff; --fg:#111827; --muted:#6b7280; --line:#e5e7eb; --accent:#047857; }
   ${themeCss(theme)}
   * { box-sizing: border-box; }
-  body { margin:0; font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
-         color:var(--fg); background:var(--bg); }
-  .card { border:1px solid var(--line); border-radius:14px; padding:16px; }
+  /* Transparent page so the host site shows behind the card's rounded corners */
+  html, body { background:transparent; }
+  body { margin:0; font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--fg); }
+  .card { border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--bg); }
   .name { font-weight:600; font-size:15px; }
   .sub { color:var(--muted); font-size:13px; margin-top:2px; }
   .stats { display:flex; gap:20px; margin:14px 0; }
@@ -216,6 +217,13 @@ function renderFrame(service: { name?: string; providerName?: string; publicSlug
   a.cta:hover { filter:brightness(1.08); }
   .by { text-align:center; margin-top:8px; font-size:11px; color:var(--muted); }
   .by a { color:inherit; }
+  /* Wide spaces (full-width option): details left, button right */
+  @media (min-width: 560px) {
+    .card { display:grid; grid-template-columns:1fr auto; column-gap:24px; align-items:center; }
+    .stats { margin:10px 0 0; }
+    a.cta { grid-column:2; grid-row:1 / span 3; padding:12px 28px; }
+    .by { grid-column:1 / -1; text-align:left; }
+  }
 </style></head>
 <body>
   <div class="card">
@@ -241,9 +249,12 @@ function renderFrame(service: { name?: string; providerName?: string; publicSlug
       .then(function (d) { if (d) paint(d); })
       .catch(function () {});
   }
+  // The card's own height: the document's is never less than the frame, so
+  // the frame could grow but never shrink back (e.g. the wide layout)
+  var card = document.querySelector('.card');
   function reportHeight() {
     parent.postMessage({ terayeEmbed: 'height', slug: slug,
-      height: document.documentElement.scrollHeight }, '*');
+      height: Math.ceil(card.getBoundingClientRect().height) }, '*');
   }
   load();
   reportHeight();
@@ -251,6 +262,7 @@ function renderFrame(service: { name?: string; providerName?: string; publicSlug
   // idle open connection per visitor is a cost the partner never agreed to.
   setInterval(load, 30000);
   addEventListener('resize', reportHeight);
+  if (window.ResizeObserver) new ResizeObserver(reportHeight).observe(card);
 })();
 </script>
 </body></html>`;
@@ -280,26 +292,81 @@ export const getEmbedLoader = async (req: Request, res: Response) => {
     // removes itself and the page looks as though the widget was never there.
     res.type('js').send(`(function(){
   var slug = ${JSON.stringify(slug)};
+  var src = ${JSON.stringify(src)};
   var s = document.currentScript;
-  var theme = (s && s.getAttribute('data-theme')) || 'light';
+  var attr = function (name) { return (s && s.getAttribute(name)) || ''; };
+  var theme = attr('data-theme');
   if (theme !== 'dark' && theme !== 'auto') theme = 'light';
-  // Collapsed to nothing rather than display:none. A hidden iframe is never
-  // loaded by the browser, so hiding it that way meant the frame never ran,
-  // never reported a height, and the give-up timer below removed a widget that
-  // was perfectly allowed to render.
-  var mount = document.createElement('div');
-  mount.style.cssText = 'max-width:340px;height:0;overflow:hidden';
+  // Where it goes: "inline" (default, where the tag is or inside data-target),
+  // or a floating "Book your turn" button in a bottom corner.
+  var position = attr('data-position');
+  var floating = position === 'bottom-right' || position === 'bottom-left';
+  var full = attr('data-width') === 'full';
+  var label = attr('data-label') || 'Book your turn';
+
   var f = document.createElement('iframe');
-  f.src = ${JSON.stringify(src)} + '?theme=' + encodeURIComponent(theme);
-  f.title = 'Book your turn';
-  f.style.cssText = 'width:100%;border:0;height:210px;display:block;transition:height .15s';
+  f.src = src + '?theme=' + encodeURIComponent(theme);
+  f.title = label;
   f.setAttribute('scrolling', 'no');
-  mount.appendChild(f);
-  (s && s.parentNode ? s.parentNode.insertBefore(mount, s) : document.body.appendChild(mount));
+  f.style.cssText = 'width:100%;border:0;height:210px;display:block;transition:height .15s;background:transparent';
 
   var shown = false;
+  var mount, button, panel;
+
+  if (!floating) {
+    // Collapsed to nothing rather than display:none: a hidden iframe is not
+    // loaded, so it would never report a height and the timer below would
+    // remove a widget that was allowed to render.
+    mount = document.createElement('div');
+    mount.style.cssText = (full ? 'width:100%' : 'width:100%;max-width:340px') + ';height:0;overflow:hidden';
+    mount.appendChild(f);
+    var target = attr('data-target') ? document.querySelector(attr('data-target')) : null;
+    if (target) target.appendChild(mount);
+    else if (s && s.parentNode) s.parentNode.insertBefore(mount, s);
+    else document.body.appendChild(mount);
+  } else {
+    var side = position === 'bottom-left' ? 'left' : 'right';
+    panel = document.createElement('div');
+    // Loaded straight away but invisible, so the button only appears once the
+    // widget is known to work on this site
+    panel.style.cssText = 'position:fixed;' + side + ':16px;bottom:84px;width:340px;max-width:calc(100vw - 32px);' +
+      'z-index:2147483000;background:transparent;border-radius:14px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.18);' +
+      'visibility:hidden;opacity:0;transform:translateY(8px);transition:opacity .15s,transform .15s';
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close');
+    close.textContent = '×';
+    close.style.cssText = 'position:absolute;top:6px;' + (side === 'left' ? 'left' : 'right') + ':auto;right:6px;width:28px;height:28px;' +
+      'border:0;border-radius:999px;background:rgba(0,0,0,.06);color:#374151;font:18px/28px system-ui;cursor:pointer;z-index:1';
+    panel.appendChild(close);
+    panel.appendChild(f);
+    button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.setAttribute('aria-expanded', 'false');
+    button.style.cssText = 'position:fixed;' + side + ':16px;bottom:max(16px, env(safe-area-inset-bottom));z-index:2147483000;' +
+      'display:none;padding:14px 20px;border:0;border-radius:999px;background:#047857;color:#fff;' +
+      'font:600 15px/1 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 8px 24px rgba(4,120,87,.35);cursor:pointer';
+    var open = false;
+    var setOpen = function (v) {
+      open = v;
+      button.setAttribute('aria-expanded', String(v));
+      panel.style.visibility = v ? 'visible' : 'hidden';
+      panel.style.opacity = v ? '1' : '0';
+      panel.style.transform = v ? 'none' : 'translateY(8px)';
+    };
+    button.addEventListener('click', function () { setOpen(!open); });
+    close.addEventListener('click', function () { setOpen(false); });
+    addEventListener('keydown', function (e) { if (e.key === 'Escape' && open) setOpen(false); });
+    document.body.appendChild(panel);
+    document.body.appendChild(button);
+  }
+
+  // Nothing arriving means the frame was refused (not allowed on this site) or
+  // failed; everything is removed so the page looks untouched.
   var giveUp = setTimeout(function () {
-    if (!shown && mount.parentNode) mount.parentNode.removeChild(mount);
+    if (shown) return;
+    [mount, panel, button].forEach(function (el) { if (el && el.parentNode) el.parentNode.removeChild(el); });
   }, 4000);
 
   addEventListener('message', function (e) {
@@ -308,7 +375,12 @@ export const getEmbedLoader = async (req: Request, res: Response) => {
     if (e.source !== f.contentWindow) return;
     var h = Number(d.height);
     if (!(h > 40 && h < 2000)) return;
-    if (!shown) { shown = true; clearTimeout(giveUp); mount.style.height = 'auto'; mount.style.overflow = 'visible'; }
+    if (!shown) {
+      shown = true;
+      clearTimeout(giveUp);
+      if (mount) { mount.style.height = 'auto'; mount.style.overflow = 'visible'; }
+      if (button) button.style.display = 'block';
+    }
     f.style.height = h + 'px';
   });
 })();`);
