@@ -85,7 +85,10 @@ router.patch('/:id/cancel',
 router.patch('/:id/serve',
     auth,
     role('STAFF', 'PROVIDER'),
-    validate([validators.mongoId('id')]),
+    validate([
+        validators.mongoId('id'),
+        body('deskNumber').optional({ values: 'null' }).isInt({ min: 1, max: 99 }).withMessage('deskNumber must be a positive number'),
+    ]),
     serveAppointment
 );
 

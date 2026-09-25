@@ -640,16 +640,30 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
         const appointmentId = validation.appointmentId!;
-        const appt = await Appointment.findById(appointmentId).select('appointmentDate').lean();
+        const appt = await Appointment.findById(appointmentId).select('appointmentDate serviceId').lean();
         if (!appt) return res.status(404).json({ message: 'Appointment not found' });
         const dayCheck = assertAppointmentIsToday(appt.appointmentDate);
         if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
-        const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
-        const updated = await queueService.serveAppointment(appointmentId, req.user.id, staff?.assignedDeskNumber);
+
+        // Staff serve at the window assigned to them. A provider has no fixed
+        // window: they may name one per serve, but only when the service has
+        // more than one desk (a one-chair barber has nothing to pick).
+        let deskNumber: number | undefined;
+        if (req.user.role === 'PROVIDER') {
+            const requested = Number(req.body?.deskNumber);
+            if (Number.isInteger(requested) && requested >= 1) {
+                const svc = await Service.findById(appt.serviceId).select('deskCount').lean();
+                if (requested <= ((svc as any)?.deskCount || 1) && ((svc as any)?.deskCount || 1) > 1) deskNumber = requested;
+            }
+        } else {
+            const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
+            deskNumber = staff?.assignedDeskNumber;
+        }
+        const updated = await queueService.serveAppointment(appointmentId, req.user.id, deskNumber);
 
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_SERVE', 'Appointment', updated._id, { deskNumber: staff?.assignedDeskNumber }),
+            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_SERVE', 'Appointment', updated._id, { deskNumber }),
         ]);
         if (service) invalidateProviderCaches(String(service.providerUserId));
 
