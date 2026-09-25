@@ -645,19 +645,20 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
         const dayCheck = assertAppointmentIsToday(appt.appointmentDate);
         if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
 
-        // Staff serve at the window assigned to them. A provider has no fixed
-        // window: they may name one per serve, but only when the service has
-        // more than one desk (a one-chair barber has nothing to pick).
+        // A window number only means something when the service has more than
+        // one desk; a one-chair barber just calls the number. Staff serve at the
+        // window assigned to them, a provider may name one per serve.
+        const svc = await Service.findById(appt.serviceId).select('deskCount').lean();
+        const desks = (svc as any)?.deskCount || 1;
         let deskNumber: number | undefined;
-        if (req.user.role === 'PROVIDER') {
-            const requested = Number(req.body?.deskNumber);
-            if (Number.isInteger(requested) && requested >= 1) {
-                const svc = await Service.findById(appt.serviceId).select('deskCount').lean();
-                if (requested <= ((svc as any)?.deskCount || 1) && ((svc as any)?.deskCount || 1) > 1) deskNumber = requested;
+        if (desks > 1) {
+            if (req.user.role === 'PROVIDER') {
+                const requested = Number(req.body?.deskNumber);
+                if (Number.isInteger(requested) && requested >= 1 && requested <= desks) deskNumber = requested;
+            } else {
+                const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
+                deskNumber = staff?.assignedDeskNumber;
             }
-        } else {
-            const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
-            deskNumber = staff?.assignedDeskNumber;
         }
         const updated = await queueService.serveAppointment(appointmentId, req.user.id, deskNumber);
 

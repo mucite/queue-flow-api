@@ -35,7 +35,10 @@ export class QueueService {
             const user = await User.findById(appointment.userId).select('telegramChatId').lean();
             if ((user as any)?.telegramChatId) {
                 const pad = (n: number) => String(n).padStart(3, '0');
-                const tgText = `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue #<b>${pad(appointment.queueNumber)}</b>\nPlease come to the service desk now.`;
+                // Name the window only when there is one; otherwise the number is the call
+                const tgText = appointment.assignedDeskNumber
+                    ? `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue #<b>${pad(appointment.queueNumber)}</b> → Window <b>${appointment.assignedDeskNumber}</b>\nPlease come to window ${appointment.assignedDeskNumber} now.`
+                    : `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue #<b>${pad(appointment.queueNumber)}</b>\nPlease come in now.`;
                 await sendTelegramMessage((user as any).telegramChatId, tgText, 'HTML');
             }
         } catch (err: any) {
