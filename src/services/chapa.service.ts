@@ -144,18 +144,6 @@ interface ChapaVerifyResponse {
     };
 }
 
-interface ChapaRefundResponse {
-    status: string;
-    message: string;
-    data: {
-        tx_ref: string;
-        refund_id: string;
-        amount: number;
-        currency: string;
-        status: 'success' | 'failed' | 'pending';
-    };
-}
-
 // ─── Public API ───────────────────────────────────────────────────────────
 
 /**
@@ -218,35 +206,6 @@ export const verifyPayment = async (txRef: string): Promise<ChapaVerifyResponse>
 };
 
 /**
- * Refund a payment with Chapa.
- * Protected by concurrency limiter + retry + circuit breaker.
- */
-export const refundPayment = async (txRef: string, amount?: number, reason?: string): Promise<ChapaRefundResponse> => {
-    return withChapa('refund', async () => {
-        try {
-            const formData = new URLSearchParams();
-            if (reason) formData.append('reason', reason);
-            if (amount !== undefined) formData.append('amount', amount.toString());
-
-            const response = await axios.post<ChapaRefundResponse>(
-                `${CHAPA_BASE_URL}/refund/${txRef}`,
-                formData.toString(),
-                {
-                    headers: {
-                        Authorization: `Bearer ${CHAPA_SECRET_KEY}`,
-                        'Content-Type': 'application/x-www-form-urlencoded'
-                    }
-                }
-            );
-            return response.data;
-        } catch (error: any) {
-            console.error('[Chapa] refund error:', error.response?.data || error.message);
-            throw new Error(extractChapaError(error, 'Failed to process refund'));
-        }
-    });
-};
-
-/**
  * Sanitize description for Chapa API
  * Chapa only allows: letters, numbers, hyphens, underscores, spaces, and dots
  */
@@ -268,7 +227,6 @@ export const generateTxRef = (): string => {
 export default {
     initializePayment,
     verifyPayment,
-    refundPayment,
     generateTxRef,
     sanitizeChapaDescription
 };

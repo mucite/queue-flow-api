@@ -10,8 +10,40 @@ import { REQUIRE_ACTIVE_SUBSCRIPTION } from '../config/env.js';
 
 type ObjectIdLike = Types.ObjectId | string;
 
+const MS_PER_MONTH = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Start a paid next term once the current period has ended. The next term
+ * begins exactly at the old end, so no time is lost or gained whenever this
+ * runs. Done on read (below) as well as by the hourly job, so a provider is
+ * never locked out, or hidden from the catalogue, in the gap before the job.
+ */
+const applyDueNextTerm = async (sub: ISubscription | null): Promise<ISubscription | null> => {
+    if (!sub || !sub.nextTier || !sub.nextMonths || sub.refundedAt) return sub;
+    if (sub.currentPeriodEnd.getTime() > Date.now()) return sub;
+    const start = sub.currentPeriodEnd;
+    sub.tier = sub.nextTier;
+    sub.status = 'ACTIVE';
+    sub.currentPeriodStart = start;
+    sub.currentPeriodEnd = new Date(start.getTime() + sub.nextMonths * MS_PER_MONTH);
+    if (sub.nextPaymentId) sub.lastPaymentId = sub.nextPaymentId;
+    sub.nextTier = undefined;
+    sub.nextMonths = undefined;
+    sub.nextPaymentId = undefined;
+    await sub.save();
+    await cacheService.invalidateServiceList('services:list:*');
+    return sub;
+};
+
+/** Start every next term that is due. Run before any query that decides who is current. */
+export const applyDueNextTerms = async (): Promise<number> => {
+    const due = await Subscription.find({ nextTier: { $exists: true, $ne: null }, currentPeriodEnd: { $lte: new Date() } });
+    for (const sub of due) await applyDueNextTerm(sub);
+    return due.length;
+};
+
 export const getActiveSubscription = async (providerId: ObjectIdLike): Promise<ISubscription | null> => {
-    return Subscription.findOne({ providerId });
+    return applyDueNextTerm(await Subscription.findOne({ providerId }));
 };
 
 export const isSubscriptionActive = (sub: ISubscription | null | undefined): boolean => {
@@ -21,13 +53,11 @@ export const isSubscriptionActive = (sub: ISubscription | null | undefined): boo
 };
 
 export const getTierForProvider = async (providerId: ObjectIdLike): Promise<Tier> => {
-    const sub = await Subscription.findOne({ providerId }).lean();
+    const sub = await getActiveSubscription(providerId);
     const active = sub && sub.status === 'ACTIVE' && sub.currentPeriodEnd.getTime() > Date.now();
     const tierKey: TierKey = active ? (sub.tier as TierKey) : 'STARTER';
     return TIERS[tierKey];
 };
-
-const MS_PER_MONTH = 30 * 24 * 60 * 60 * 1000;
 
 export const activateOrExtend = async (
     providerId: ObjectIdLike,
@@ -47,6 +77,21 @@ export const activateOrExtend = async (
         && existing.status !== 'EXPIRED'
         && existing.currentPeriodEnd.getTime() > now.getTime();
 
+    // A cheaper plan bought while the current one runs does not replace it:
+    // it is booked to start when the current period ends, so nothing already
+    // paid for is given up. (Buying the same cheaper plan again adds months.)
+    const oldPriceNow = existing ? TIERS[existing.tier as TierKey]?.priceEtb ?? 0 : 0;
+    const newPriceNow = TIERS[tier]?.priceEtb ?? 0;
+    if (hasLiveRemaining && existing && newPriceNow > 0 && oldPriceNow > 0 && newPriceNow < oldPriceNow) {
+        existing.nextMonths = existing.nextTier === tier ? (existing.nextMonths || 0) + months : months;
+        existing.nextTier = tier;
+        existing.nextPaymentId = opts?.paymentId as any;
+        if (opts?.grantedBy) existing.grantedBy = opts.grantedBy as any;
+        if (opts?.notes) existing.notes = opts.notes;
+        await existing.save();
+        return existing;
+    }
+
     let carriedMs = 0;
     if (hasLiveRemaining && existing) {
         const remainingMs = existing.currentPeriodEnd.getTime() - now.getTime();
@@ -61,9 +106,8 @@ export const activateOrExtend = async (
                 // for Growth service during carried-over time.
                 carriedMs = Math.floor(remainingMs * (oldPrice / newPrice));
             } else {
-                // Downgrade or custom-priced tier: carry time as-is. We never
-                // expand time on a downgrade — that would reward paying for
-                // a lower plan with more calendar days than the user bought.
+                // Custom-priced tier: carry time as-is. (Cheaper plans never
+                // reach here; they are booked as the next term above.)
                 carriedMs = remainingMs;
             }
         }
@@ -78,7 +122,6 @@ export const activateOrExtend = async (
         status: 'ACTIVE' as SubscriptionStatus,
         currentPeriodStart: !existing || tierChanged ? now : existing.currentPeriodStart,
         currentPeriodEnd: newEnd,
-        scheduledTierChange: undefined,
         lastPaymentId: opts?.paymentId as any,
         grantedBy: opts?.grantedBy as any,
         notes: opts?.notes,
@@ -95,14 +138,6 @@ export const activateOrExtend = async (
     await existing.save();
     await cacheService.invalidateServiceList('services:list:*');
     return existing;
-};
-
-export const REFUND_WINDOW_DAYS = 14;
-
-export const getRefundEligibility = (sub: ISubscription | null | undefined): { eligible: boolean; eligibleUntil?: Date } => {
-    if (!sub || !sub.firstPaidAt || sub.refundedAt) return { eligible: false };
-    const eligibleUntil = new Date(sub.firstPaidAt.getTime() + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-    return { eligible: eligibleUntil.getTime() > Date.now(), eligibleUntil };
 };
 
 /**
@@ -129,10 +164,28 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
     let endMs = 0;
     let currentTier: TierKey = validPayments[0].p.tier as TierKey;
     const firstPaidAtMs = validPayments[0].ms;
+    // Same rules as activateOrExtend: a cheaper plan bought mid-period waits
+    // as the next term and starts at the end of the current one
+    let next: { tier: TierKey; months: number; paymentId: any } | null = null;
+    const rollIfDue = (atMs: number) => {
+        if (next && endMs <= atMs) {
+            endMs += next.months * MS_PER_MONTH;
+            currentTier = next.tier;
+            next = null;
+        }
+    };
 
     for (const { p, ms: paidAtMs } of validPayments) {
+        rollIfDue(paidAtMs);
         const tier = p.tier as TierKey;
         const newPrice = TIERS[tier]?.priceEtb ?? 0;
+        const curPrice = TIERS[currentTier]?.priceEtb ?? 0;
+
+        if (endMs > paidAtMs && newPrice > 0 && curPrice > 0 && newPrice < curPrice) {
+            const pending = next as { tier: TierKey; months: number; paymentId: any } | null;
+            next = { tier, months: (pending && pending.tier === tier ? pending.months : 0) + p.months, paymentId: p._id };
+            continue;
+        }
 
         let carriedMs = 0;
         if (endMs > paidAtMs) {
@@ -152,10 +205,12 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
         currentTier = tier;
     }
 
+    const now = Date.now();
+    rollIfDue(now);
     if (!Number.isFinite(endMs) || !Number.isFinite(firstPaidAtMs)) return null;
 
-    const now = Date.now();
     const status: SubscriptionStatus = endMs > now ? 'ACTIVE' : 'EXPIRED';
+    const pendingNext = next as { tier: TierKey; months: number; paymentId: any } | null;
 
     const sub = await Subscription.findOneAndUpdate(
         { providerId },
@@ -165,21 +220,14 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
                 status,
                 currentPeriodEnd: new Date(endMs),
                 firstPaidAt: new Date(firstPaidAtMs),
+                ...(pendingNext && { nextTier: pendingNext.tier, nextMonths: pendingNext.months, nextPaymentId: pendingNext.paymentId }),
             },
-            $unset: { refundedAt: 1 },
+            $unset: { refundedAt: 1, ...(!pendingNext && { nextTier: 1, nextMonths: 1, nextPaymentId: 1 }) },
         },
         { new: true }
     );
     if (sub) await cacheService.invalidateServiceList('services:list:*');
     return sub;
-};
-
-export const scheduleTierChange = async (providerId: ObjectIdLike, tier: TierKey) => {
-    return Subscription.findOneAndUpdate(
-        { providerId },
-        { scheduledTierChange: tier },
-        { new: true }
-    );
 };
 
 export interface UsageSnapshot {
@@ -359,6 +407,7 @@ const getLapsedProviderIds = async (): Promise<Types.ObjectId[]> => {
  * stopping paying removes the listing, never having started does not.
  */
 export const getCatalogProviderScope = async (): Promise<ProviderScope> => {
+    await applyDueNextTerms();
     if (REQUIRE_ACTIVE_SUBSCRIPTION) {
         const subs = await Subscription.find(isCurrent()).select('providerId').lean();
         return { $in: subs.map(s => s.providerId) };
@@ -372,6 +421,7 @@ export const getCatalogProviderScope = async (): Promise<ProviderScope> => {
  * requires a tier that includes Mini App access.
  */
 export const getTelegramProviderScope = async (): Promise<ProviderScope> => {
+    await applyDueNextTerms();
     if (REQUIRE_ACTIVE_SUBSCRIPTION) {
         const eligibleTiers: TierKey[] = (Object.keys(TIERS) as TierKey[]).filter(k => TIERS[k].telegramMiniApp);
         const subs = await Subscription.find({
@@ -386,6 +436,8 @@ export const getTelegramProviderScope = async (): Promise<ProviderScope> => {
 };
 
 export const expireOverdueSubscriptions = async (): Promise<number> => {
+    // A plan with a paid next term rolls over instead of expiring
+    await applyDueNextTerms();
     const now = new Date();
     const result = await Subscription.updateMany(
         { status: 'ACTIVE', currentPeriodEnd: { $lt: now } },

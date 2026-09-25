@@ -11,7 +11,11 @@ export interface ISubscription extends Document {
     currentPeriodEnd: Date;
     firstPaidAt?: Date;
     refundedAt?: Date;
-    scheduledTierChange?: TierKey;
+    // A cheaper plan paid for while the current one runs; it starts when the
+    // current period ends (see applyDueNextTerm)
+    nextTier?: TierKey;
+    nextMonths?: number;
+    nextPaymentId?: Types.ObjectId;
     lastPaymentId?: Types.ObjectId;
     grantedBy?: Types.ObjectId;
     notes?: string;
@@ -32,7 +36,9 @@ const SubscriptionSchema = new Schema<ISubscription>({
     currentPeriodEnd: { type: Date, required: true },
     firstPaidAt: { type: Date },
     refundedAt: { type: Date },
-    scheduledTierChange: { type: String, enum: ['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE'] },
+    nextTier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE'] },
+    nextMonths: { type: Number, min: 1 },
+    nextPaymentId: { type: Schema.Types.ObjectId, ref: 'SubscriptionPayment' },
     lastPaymentId: { type: Schema.Types.ObjectId, ref: 'SubscriptionPayment' },
     grantedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     notes: { type: String },
@@ -40,5 +46,6 @@ const SubscriptionSchema = new Schema<ISubscription>({
 
 SubscriptionSchema.index({ status: 1, currentPeriodEnd: 1 });
 SubscriptionSchema.index({ tier: 1, status: 1 });
+SubscriptionSchema.index({ nextTier: 1, currentPeriodEnd: 1 });
 
 export default model<ISubscription>('Subscription', SubscriptionSchema);

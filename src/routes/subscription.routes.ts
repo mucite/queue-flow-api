@@ -7,8 +7,6 @@ import {
     initializeSubscriptionPayment,
     chapaWebhook,
     checkSubscriptionPaymentStatus,
-    requestRefund,
-    scheduleMyTierChange,
     adminListSubscriptions,
     adminRecordManualPayment,
     adminRecomputeSubscription,
@@ -42,19 +40,6 @@ router.get('/payment/:paymentId',
     role('PROVIDER', 'ADMIN'),
     validate([validators.mongoId('paymentId')]),
     checkSubscriptionPaymentStatus
-);
-
-// Self-serve refunds are withdrawn: the product no longer offers a money-back
-// window once a subscription is provisioned, and the copy promising one has
-// been removed alongside this. The controller is kept for an admin-initiated
-// refund path, but is no longer reachable by providers.
-// router.post('/request-refund', auth, role('PROVIDER'), requestRefund);
-
-router.post('/schedule-tier-change',
-    auth,
-    role('PROVIDER'),
-    validate([body('tier').isIn(['STARTER', 'GROWTH', 'PRO'])]),
-    scheduleMyTierChange
 );
 
 router.get('/admin/all', auth, role('ADMIN'), adminListSubscriptions);
