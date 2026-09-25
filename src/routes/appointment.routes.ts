@@ -57,6 +57,7 @@ router.get('/',
         query('activeOnly').optional().isBoolean(),
         query('startDate').optional().isISO8601().withMessage('Invalid startDate format'),
         query('endDate').optional().isISO8601().withMessage('Invalid endDate format'),
+        query('q').optional().isString().isLength({ max: 60 }).withMessage('Search is too long'),
     ]),
     getAllAppointments
 );

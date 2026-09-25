@@ -410,7 +410,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
 
 export const getAllAppointments = async (req: AuthRequest, res: Response) => {
     try {
-        const { serviceId, date, activeOnly, page, limit, status, startDate, endDate } = req.query;
+        const { serviceId, date, activeOnly, page, limit, status, startDate, endDate, q } = req.query;
         const query: any = {};
         const normalizedLimit = Math.min(100, Math.max(1, Number(limit) || DEFAULT_PAGE_LIMIT));
 
@@ -443,6 +443,35 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         if (status) {
             const normalized = String(status).split(',').map(s => s.trim()).filter(Boolean);
             if (normalized.length > 0) query.status = { $in: normalized };
+        }
+
+        // Search (business side only): customer name words, phone digits, or a
+        // queue number. Resolved to user ids first so the count and the page
+        // both use the same filter.
+        const search = typeof q === 'string' ? q.trim().slice(0, 60) : '';
+        if (search && req.user.role !== 'CUSTOMER') {
+            const escape = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const queueMatch = search.match(/^#?(\d{1,4})$/);
+            const digits = search.replace(/\D/g, '');
+            const words = search.split(/\s+/).filter(Boolean).filter(w => !/^#?\d+$/.test(w));
+            const userConditions: any[] = [];
+            if (words.length > 0) {
+                userConditions.push({
+                    $and: words.map(w => {
+                        const rx = new RegExp(escape(w), 'i');
+                        return { $or: [{ firstName: rx }, { fatherName: rx }, { grandfatherName: rx }] };
+                    }),
+                });
+            }
+            if (digits.length >= 3 && words.length === 0) userConditions.push({ phone: new RegExp(escape(digits)) });
+            const users = userConditions.length > 0
+                ? await User.find({ $or: userConditions }).select('_id').limit(500).lean()
+                : [];
+            const orConditions: any[] = [];
+            if (users.length > 0) orConditions.push({ userId: { $in: users.map(u => u._id) } });
+            if (queueMatch) orConditions.push({ queueNumber: Number(queueMatch[1]) });
+            if (orConditions.length === 0) return res.json({ items: [], total: 0, page: 1, limit: normalizedLimit });
+            query.$or = orConditions;
         }
 
         const normalizedPage = Math.max(1, Number(page) || 1);
