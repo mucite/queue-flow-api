@@ -3,6 +3,7 @@ import { createAppointment, todayAppointments, serveAppointment, requeueAppointm
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
+import { requireTurnstile } from '../utils/turnstile.js';
 import { body, query } from 'express-validator';
 
 const router = Router();
@@ -30,6 +31,8 @@ router.post('/staff-assisted',
 router.post('/',
     auth,
     role('CUSTOMER'),
+    // Web booking page only; Telegram books through /telegram/book
+    requireTurnstile(),
     validate([
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
         body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
