@@ -279,7 +279,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        // One daily counter per business, shared by its services (23456, 23457, ...)
+        // One daily counter per business, shared by its services (1, 2, 3, ...)
         const queueNumber = await nextTicketNumber((service as any).providerUserId, ethiopianDateOf(appointmentDate));
 
         const appointment = await Appointment.create({
