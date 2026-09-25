@@ -162,37 +162,26 @@ export const recordDecision = async (
 /**
  * Tell a new applicant their registration arrived and is waiting on an admin.
  *
- * Same channel order as a decision — Telegram when a chat is linked, SMS
- * otherwise. A brand-new applicant cannot have linked Telegram yet (linking
- * needs a login, and a pending provider cannot log in), so in practice this is
- * an SMS. Best effort: nothing is recorded or retried, because the decision
- * notice that follows is the one that must land.
+ * Telegram only, no SMS fallback. A brand-new applicant usually has not linked
+ * Telegram yet (linking needs a login, and a pending provider cannot log in),
+ * so this mostly sends nothing; the status page already says the application
+ * is pending. The approve/decline decision that follows keeps its SMS.
  */
 export const notifyProviderApplicationReceived = async (providerUserId: Types.ObjectId | string): Promise<NotifyResult> => {
     const provider = await User.findById(providerUserId)
-        .select('telegramChatId phone preferredLanguage businessName')
+        .select('telegramChatId preferredLanguage businessName')
         .lean();
     if (!provider) return { delivered: false, error: 'provider user not found' };
 
     const lang: Lang = (provider as any).preferredLanguage === 'en' ? 'en' : 'am';
     const name = String((provider as any).businessName || '').trim();
     const chatId = (provider as any).telegramChatId;
-    const phone = (provider as any).phone;
 
-    const sms = lang === 'am'
-        ? `⏳ ${name ? `${name}: ` : ''}የምዝገባ ማመልከቻዎ ደርሶናል፣ በአስተዳዳሪ እየታየ ነው። ሲጸድቅ ወይም ሲመለስ በመልዕክት እናሳውቅዎታለን።`
-        : `⏳ ${name ? `${name}: ` : ''}We received your registration. It is pending admin review. We will message you once it is approved or declined.`;
     const telegram = lang === 'am'
         ? `⏳ <b>ማመልከቻዎ ደርሷል</b>\n\n${name ? `${escapeHtml(name)} — ` : ''}የምዝገባ ማመልከቻዎ በአስተዳዳሪ እየታየ ነው። ሲጸድቅ ወይም ሲመለስ እናሳውቅዎታለን።`
         : `⏳ <b>Application received</b>\n\n${name ? `${escapeHtml(name)} — ` : ''}your registration is pending admin review. We will message you once it is approved or declined.`;
 
-    if (chatId) {
-        const sent = await sendTelegramMessage(chatId, telegram, 'HTML');
-        if (sent) return { delivered: true, channel: 'TELEGRAM' };
-        console.warn(`[provider-pending] Telegram failed for ${providerUserId}, falling back to SMS`);
-    }
-    if (!phone) return { delivered: false, error: 'no telegram chat and no phone' };
-
-    const sent = await sendSMS(phone, sms, 'provider-pending');
-    return sent ? { delivered: true, channel: 'SMS' } : { delivered: false, error: 'telegram unavailable and SMS send failed' };
+    if (!chatId) return { delivered: false, error: 'no telegram chat' };
+    const sent = await sendTelegramMessage(chatId, telegram, 'HTML');
+    return sent ? { delivered: true, channel: 'TELEGRAM' } : { delivered: false, error: 'telegram send failed' };
 };

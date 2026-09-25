@@ -5,7 +5,7 @@ import CustomerBlock from '../models/CustomerBlock.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
 import Appointment from '../models/Appointment.js';
-import { sendSMS } from './sms.service.js';
+import { sendTelegramMessage } from './telegram.service.js';
 
 type ObjectIdLike = Types.ObjectId | string;
 
@@ -81,16 +81,17 @@ export const recordNoShow = async (appointmentId: ObjectIdLike, source: 'AUTO_TI
             blockedUntil = existing.blockedUntil;
         }
     } else if (count >= policy.warnAtCount && policy.sendSmsWarning) {
-        const customer = await User.findById(customerId).select('phone firstName').lean();
-        if (customer?.phone) {
+        // Telegram only: an SMS warning costs money on every no-show and was
+        // cut as non-essential. Customers without Telegram see the in-app event.
+        const customer = await User.findById(customerId).select('telegramChatId firstName').lean() as any;
+        if (customer?.telegramChatId) {
             try {
-                await sendSMS(
-                    customer.phone,
+                warned = await sendTelegramMessage(
+                    customer.telegramChatId,
                     `${customer.firstName}, you have ${count} no-shows with this business. After ${policy.blockAtCount}, you will be blocked from booking for ${policy.blockDurationDays} days.`
                 );
-                warned = true;
-            } catch (smsErr) {
-                console.error('[NoShow] SMS warning failed:', smsErr);
+            } catch (tgErr) {
+                console.error('[NoShow] Telegram warning failed:', tgErr);
             }
         }
     }
