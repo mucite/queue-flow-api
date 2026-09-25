@@ -91,12 +91,44 @@ const buildSummary = async (serviceId: mongoose.Types.ObjectId) => {
     };
 };
 
-const findEmbeddable = async (slugParam: unknown) => {
-    const slug = String(slugParam ?? '');
-    if (!SLUG_SHAPE.test(slug)) return null;
-    return Service.findOne({ ...EMBEDDABLE_FILTER, publicSlug: slug })
-        .select('_id name providerName publicSlug embedAllowedOrigins')
-        .lean();
+const MAX_SERVICES = 10;
+
+/** "a" or "a,b,c": valid, de-duplicated, at most MAX_SERVICES; null if anything is off. */
+const parseSlugs = (slugParam: unknown): string[] | null => {
+    const parts = String(slugParam ?? '').split(',').map(p => p.trim()).filter(Boolean);
+    if (parts.length === 0 || parts.length > MAX_SERVICES || !parts.every(p => SLUG_SHAPE.test(p))) return null;
+    return [...new Set(parts)];
+};
+
+type Embeddable = { _id: unknown; name?: string; providerName?: string; publicSlug?: string; providerUserId?: unknown; embedAllowedOrigins?: string[] };
+
+/**
+ * The services behind one widget, in the order asked for. Several services
+ * only combine when they belong to the same business: anything from another
+ * business in the list is dropped, so a slug cannot borrow someone else's box.
+ */
+const findEmbeddables = async (slugParam: unknown): Promise<Embeddable[]> => {
+    const slugs = parseSlugs(slugParam);
+    if (!slugs) return [];
+    const found = await Service.find({ ...EMBEDDABLE_FILTER, publicSlug: { $in: slugs } })
+        .select('_id name providerName publicSlug providerUserId embedAllowedOrigins')
+        .lean<Embeddable[]>();
+    const bySlug = new Map(found.map(sv => [sv.publicSlug, sv]));
+    const ordered = slugs.map(sl => bySlug.get(sl)).filter((sv): sv is Embeddable => !!sv);
+    if (ordered.length === 0) return [];
+    const owner = String(ordered[0].providerUserId);
+    return ordered.filter(sv => String(sv.providerUserId) === owner);
+};
+
+/**
+ * Who may frame this box. Open (any site) unless a service in it is limited
+ * to listed websites; then only those, plus Teraye for the dashboard preview,
+ * so a combined box never shows a limited service somewhere it may not go.
+ */
+const frameAncestorsFor = (services: Embeddable[]) => {
+    const limited = services.map(sv => safeOrigins(sv.embedAllowedOrigins)).filter(list => list.length > 0);
+    if (limited.length === 0) return '*';
+    return [...new Set([...limited.flat(), new URL(PUBLIC_SITE).origin])].join(' ');
 };
 
 /**
@@ -107,16 +139,21 @@ const findEmbeddable = async (slugParam: unknown) => {
  */
 export const getEmbedSummary = async (req: Request, res: Response) => {
     try {
-        const service = await findEmbeddable(req.params.slug);
-        if (!service) return res.status(404).json({ message: 'Not found' });
+        const services = await findEmbeddables(req.params.slug);
+        if (services.length === 0) return res.status(404).json({ message: 'Not found' });
 
-        const summary = await buildSummary(service._id as mongoose.Types.ObjectId);
+        const rows = await Promise.all(services.map(async sv => ({
+            slug: sv.publicSlug,
+            serviceName: sv.name,
+            bookUrl: `${PUBLIC_SITE}/p/${sv.publicSlug}`,
+            ...(await buildSummary(sv._id as mongoose.Types.ObjectId)),
+        })));
         res.set('Cache-Control', 'public, max-age=15');
         res.json({
-            serviceName: service.name,
-            providerName: service.providerName ?? '',
-            bookUrl: `${PUBLIC_SITE}/p/${service.publicSlug}`,
-            ...summary,
+            providerName: services[0].providerName ?? '',
+            services: rows,
+            // Single-service fields kept for frames rendered before the list existed
+            ...(rows.length === 1 && { serviceName: rows[0].serviceName, bookUrl: rows[0].bookUrl, nowServing: rows[0].nowServing, waitingCount: rows[0].waitingCount }),
         });
     } catch (error) {
         console.error('[Embed] summary failed:', error);
@@ -133,14 +170,13 @@ export const getEmbedSummary = async (req: Request, res: Response) => {
  */
 export const getEmbedFrame = async (req: Request, res: Response) => {
     try {
-        const service = await findEmbeddable(req.params.slug);
-        const allowed = safeOrigins(service?.embedAllowedOrigins);
+        const services = await findEmbeddables(req.params.slug);
 
         // X-Frame-Options has no allow-list form, and helmet sets it globally.
         // Left in place it would override the policy below.
         res.removeHeader('X-Frame-Options');
 
-        if (!service) {
+        if (services.length === 0) {
             res.set('Content-Security-Policy', "frame-ancestors 'none'");
             return res.status(404).type('html').send(
                 '<!doctype html><meta charset="utf-8"><title>Unavailable</title>' +
@@ -153,12 +189,7 @@ export const getEmbedFrame = async (req: Request, res: Response) => {
             "style-src 'unsafe-inline'",
             "script-src 'unsafe-inline'",
             "connect-src 'self'",
-            // Any website may show it unless the business listed its own sites.
-            // The frame holds only public queue numbers and a link that opens
-            // in a new tab, so an open default costs little and means pasting
-            // the snippet is enough.
-            // Teraye itself is always allowed, so the dashboard preview works.
-            `frame-ancestors ${allowed.length > 0 ? [...allowed, new URL(PUBLIC_SITE).origin].join(' ') : '*'}`,
+            `frame-ancestors ${frameAncestorsFor(services)}`,
         ].join('; '));
         res.set('Cache-Control', 'public, max-age=60');
         // The theme belongs to the page doing the embedding, not to the
@@ -167,7 +198,13 @@ export const getEmbedFrame = async (req: Request, res: Response) => {
         // opts in to anything else.
         const themeParam = String(req.query.theme ?? 'light');
         const theme: Theme = themeParam === 'dark' || themeParam === 'auto' ? themeParam : 'light';
-        res.type('html').send(renderFrame(service, theme));
+        // The frame reports back under the exact list the page asked for, even
+        // when some of it was dropped (pending, other business), or the page
+        // would not recognise the message and remove the box
+        const requested = (parseSlugs(req.params.slug) ?? []).join(',');
+        res.type('html').send(services.length === 1 && requested === services[0].publicSlug
+            ? renderFrame(services[0], theme)
+            : renderMultiFrame(services, theme, requested));
     } catch (error) {
         console.error('[Embed] frame failed:', error);
         res.status(500).type('html').send('<!doctype html><title>Error</title>');
@@ -185,6 +222,81 @@ const themeCss = (theme: Theme) =>
         : theme === 'auto'
             ? `@media (prefers-color-scheme: dark) { :root { ${DARK_TOKENS} } }`
             : '';
+
+/** One card for several services of the same business: a row each with its own Book button. */
+function renderMultiFrame(services: Embeddable[], theme: Theme = 'light', requested = services.map(sv => String(sv.publicSlug)).join(',')) {
+    const title = escapeHtml(services[0].providerName || services[0].name);
+    const slugList = requested;
+    const rows = services.map((sv, i) => `
+      <div class="row">
+        <div class="info">
+          <div class="svc">${escapeHtml(sv.name)}</div>
+          <div class="nums"><span id="s${i}">—</span> <span class="k">now serving</span> · <span id="w${i}">—</span> <span class="k">waiting</span></div>
+        </div>
+        <a class="book" href="${PUBLIC_SITE}/p/${encodeURIComponent(String(sv.publicSlug))}" target="_blank" rel="noopener">Book</a>
+      </div>`).join('');
+    return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title>
+<style>
+  :root { color-scheme: ${theme === 'auto' ? 'light dark' : theme};
+          --bg:#fff; --fg:#111827; --muted:#6b7280; --line:#e5e7eb; --accent:#047857; }
+  ${themeCss(theme)}
+  * { box-sizing: border-box; }
+  html, body { background:transparent; }
+  body { margin:0; font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--fg); }
+  .card { border:1px solid var(--line); border-radius:14px; padding:14px 16px; background:var(--bg); }
+  .name { font-weight:600; font-size:15px; margin-bottom:4px; }
+  .row { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:0; }
+  .info { flex:1; min-width:0; }
+  .svc { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .nums { font-size:13px; font-variant-numeric:tabular-nums; }
+  .nums span[id] { font-weight:700; }
+  .k { color:var(--muted); font-size:12px; }
+  a.book { flex:none; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;
+           font-size:14px; padding:9px 16px; border-radius:10px; min-height:40px; display:inline-flex; align-items:center; }
+  a.book:hover { filter:brightness(1.08); }
+  .by { text-align:center; margin-top:6px; font-size:11px; color:var(--muted); }
+  .by a { color:inherit; }
+</style></head>
+<body>
+  <div class="card">
+    <div class="name">${title}</div>
+    ${rows}
+    <div class="by">Powered by <a href="${PUBLIC_SITE}" target="_blank" rel="noopener">Teraye</a></div>
+  </div>
+<script>
+(function () {
+  var slug = ${JSON.stringify(slugList)};
+  var card = document.querySelector('.card');
+  function paint(d) {
+    (d.services || []).forEach(function (row, i) {
+      var s = document.getElementById('s' + i), w = document.getElementById('w' + i);
+      if (s) s.textContent = row.nowServing == null ? '—' : '#' + row.nowServing;
+      if (w) w.textContent = row.waitingCount;
+    });
+  }
+  function load() {
+    fetch('/api/embed/' + encodeURIComponent(slug) + '/summary', { credentials: 'omit' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) paint(d); })
+      .catch(function () {});
+  }
+  function reportHeight() {
+    parent.postMessage({ terayeEmbed: 'height', slug: slug,
+      height: Math.ceil(card.getBoundingClientRect().height) }, '*');
+  }
+  load();
+  reportHeight();
+  setInterval(load, 30000);
+  addEventListener('resize', reportHeight);
+  if (window.ResizeObserver) new ResizeObserver(reportHeight).observe(card);
+})();
+</script>
+</body></html>`;
+}
 
 function renderFrame(service: { name?: string; providerName?: string; publicSlug?: string }, theme: Theme = 'light') {
     const title = escapeHtml(service.providerName || service.name);
@@ -276,8 +388,9 @@ function renderFrame(service: { name?: string; providerName?: string; publicSlug
  * decided by frame-ancestors on the frame itself.
  */
 export const getEmbedLoader = async (req: Request, res: Response) => {
-    const slug = String(req.params.slug ?? '');
-    if (!SLUG_SHAPE.test(slug)) {
+    const slugs = parseSlugs(req.params.slug);
+    const slug = slugs ? slugs.join(',') : '';
+    if (!slugs) {
         res.type('js').status(404).send('/* unknown widget */');
         return;
     }
