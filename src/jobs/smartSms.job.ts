@@ -5,6 +5,7 @@ import { sendSmartQueueSMS } from '../services/sms.service.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 import { canSendReminderSms } from '../services/subscription.service.js';
+import { formatTicket } from '../utils/ticket.js';
 
 /**
  * Smart Queue Notification Job
@@ -86,7 +87,7 @@ export const startSmartSmsJob = () => {
 
                     const lang: 'am' | 'en' = user.preferredLanguage || 'am';
                     const queueSpeed = getQueueSpeed(analysis.peopleAhead, analysis.estimatedWaitMin, lang);
-                    const queueNumberFormatted = `#${String(appointment.queueNumber).padStart(3, '0')}`;
+                    const queueNumberFormatted = formatTicket(appointment.queueNumber);
                     const aheadMsg = analysis.peopleAhead > 0 ? `${analysis.peopleAhead}` : '0';
 
                     // ── Notification priority: Telegram first, SMS as fallback ──

@@ -7,6 +7,7 @@ import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { sendTelegramMessage } from './telegram.service.js';
 import { recordNoShow } from './noShow.service.js';
 import { NO_SHOW_GRACE_MINUTES } from '../config/env.js';
+import { formatTicket } from '../utils/ticket.js';
 
 class QueueService {
     async serveAppointment(
@@ -34,11 +35,10 @@ class QueueService {
         try {
             const user = await User.findById(appointment.userId).select('telegramChatId').lean();
             if ((user as any)?.telegramChatId) {
-                const pad = (n: number) => String(n).padStart(3, '0');
                 // Name the window only when there is one; otherwise the number is the call
                 const tgText = appointment.assignedDeskNumber
-                    ? `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue #<b>${pad(appointment.queueNumber)}</b> → Window <b>${appointment.assignedDeskNumber}</b>\nPlease come to window ${appointment.assignedDeskNumber} now.`
-                    : `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue #<b>${pad(appointment.queueNumber)}</b>\nPlease come in now.`;
+                    ? `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue number <b>${formatTicket(appointment.queueNumber)}</b> → Window <b>${appointment.assignedDeskNumber}</b>\nPlease come to window ${appointment.assignedDeskNumber} now.`
+                    : `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue number <b>${formatTicket(appointment.queueNumber)}</b>\nPlease come in now.`;
                 await sendTelegramMessage((user as any).telegramChatId, tgText, 'HTML');
             }
         } catch (err: any) {

@@ -10,6 +10,7 @@ import { sendQueueUpdate } from '../utils/publicQueueBus.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { getUserAgent, logAuditAction, validateServiceAvailability, validateAppointmentId } from '../utils/controllerHelpers.js';
 import { queueService } from '../services/queue.service.js';
+import { nextTicketNumber } from '../services/ticket.service.js';
 import { isCustomerBlockedForProvider } from '../services/noShow.service.js';
 import { canCreateAppointment, getActiveSubscription, isSubscriptionActive } from '../services/subscription.service.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
@@ -19,6 +20,7 @@ import { formatEthiopianDateForSMS, formatEthiopianTimeForSMS } from '../utils/e
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
 import { canSendConfirmationSms } from '../services/subscription.service.js';
+import { formatTicket } from '../utils/ticket.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -255,7 +257,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         const slot = await AppointmentSlot.findOneAndUpdate(
             { serviceId, appointmentDate: daySlotKey },
             {
-                $inc: { bookedCount: 1, lastQueueNumber: 1 },
+                $inc: { bookedCount: 1 },
                 $set: { capacity: maxDayCapacity },
                 $setOnInsert: { createdAt: new Date() },
             },
@@ -277,7 +279,8 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        const queueNumber = slot.lastQueueNumber ?? 1;
+        // One daily counter per business, shared by its services (23456, 23457, ...)
+        const queueNumber = await nextTicketNumber((service as any).providerUserId, ethiopianDateOf(appointmentDate));
 
         const appointment = await Appointment.create({
             userId: req.user.id,
@@ -326,7 +329,6 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                 const user = await User.findById(req.user.id).select('phone telegramChatId preferredLanguage firstName fatherName').lean() as any;
                 if (user?.phone) {
                     const ethiopianDate = formatEthiopianDateForSMS(appointment.appointmentDate);
-                    const pad = (n: number) => String(n).padStart(3, '0');
                     const lang: 'am' | 'en' = user.preferredLanguage || 'am';
 
                     const timeParts = new Intl.DateTimeFormat('en-CA', {
@@ -360,7 +362,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                             '',
                             `📋 <b>${svc.name}</b>`,
                             svc.providerName ? `🏢 ${svc.providerName}` : '',
-                            `🎫 ${queueLabel}: <b>#${pad(queueNumber)}</b>`,
+                            `🎫 ${queueLabel}: <b>${formatTicket(queueNumber)}</b>`,
                             `📅 ${dateLabel}: ${ethiopianDate}`,
                             `🕐 ${timeLabel}: ${ethiopianTime}`,
                             locationText ? `📍 ${locLabel}: ${locationText}${address}` : '',
@@ -400,7 +402,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         res.status(201).json({
             appointment,
             queueNumber,
-            message: `Appointment confirmed. Queue #${String(queueNumber).padStart(3, '0')}.`,
+            message: `Appointment confirmed. Queue number ${formatTicket(queueNumber)}.`,
         });
     } catch (err: any) {
         console.error('[createAppointment] error:', err);
@@ -451,7 +453,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
         const search = typeof q === 'string' ? q.trim().slice(0, 60) : '';
         if (search && req.user.role !== 'CUSTOMER') {
             const escape = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const queueMatch = search.match(/^#?(\d{1,4})$/);
+            const queueMatch = search.match(/^#?(\d{1,5})$/);
             const digits = search.replace(/\D/g, '');
             const words = search.split(/\s+/).filter(Boolean).filter(w => !/^#?\d+$/.test(w));
             const userConditions: any[] = [];
@@ -1153,12 +1155,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        const slotDoc = await AppointmentSlot.findOneAndUpdate(
-            { serviceId: validService._id, appointmentDate: slotDayKey(appointmentDateTime) },
-            { $inc: { lastQueueNumber: 1 } },
-            { upsert: true, new: true }
-        );
-        const queueNumber = slotDoc.lastQueueNumber;
+        const queueNumber = await nextTicketNumber((validService as any).providerUserId, ethiopianDateOf(appointmentDateTime));
 
         const appointment = await Appointment.create({
             userId: citizen._id,
@@ -1230,7 +1227,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 status: appointment.status,
                 bookingReference: appointment._id.toString().slice(-8).toUpperCase(),
             },
-            message: `Appointment booked. Queue #${String(queueNumber).padStart(3, '0')}.`,
+            message: `Appointment booked. Queue number ${formatTicket(queueNumber)}.`,
         });
     } catch (error: any) {
         console.error('[Staff-Assisted Booking] Error:', error);

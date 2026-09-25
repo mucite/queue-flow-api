@@ -114,10 +114,10 @@ export const sendSmartQueueSMS = async (
         // segment of its own.
         am: `ተራ: ተርዎ ቀርቧል
 ${serviceName}
-ተራ #${queueNumber} · ~${estimatedWaitMin}ደቂቃ · ${aheadAm}`,
+ተራ ቁጥር ${queueNumber} · ~${estimatedWaitMin}ደቂቃ · ${aheadAm}`,
         en: `Tera Queue: your turn is near
 ${serviceName}
-Queue #${queueNumber} - approx ${estimatedWaitMin}min - ${aheadEn}`,
+Queue no. ${queueNumber} - approx ${estimatedWaitMin}min - ${aheadEn}`,
     };
 
     return sendSMS(phone, messages[lang], 'smart-queue');
@@ -170,10 +170,10 @@ export const sendBookingConfirmation = async (
         // saving there comes from staying under 70 characters.
         am: `ተራ: ቀጠሮ ተረጋግጧል
 ${serviceName}
-${date} · ተራ ቁጥር #${queueNumber}`,
+${date} · ተራ ቁጥር ${queueNumber}`,
         en: `Tera Queue: booking confirmed
 ${serviceName}
-${date} - Queue #${queueNumber}`,
+${date} - Queue no. ${queueNumber}`,
     };
 
     return sendSMS(phone, messages[lang], 'booking-confirm');

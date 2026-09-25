@@ -67,6 +67,7 @@ const buildQueuePayload = async (serviceIds: string[]) => {
                 status: 1,
                 appointmentDate: 1,
                 assignedDeskNumber: 1,
+                serviceId: 1,
                 userId: {
                     _id: '$user._id',
                     firstName: '$user.firstName',
@@ -79,7 +80,19 @@ const buildQueuePayload = async (serviceIds: string[]) => {
     const serving = list.filter(item => item.status === 'SERVING');
     const waiting = list.filter(item => item.status === 'WAITING');
 
-    return { serving, waiting };
+    // Every service numbers its queue from 1, so a screen showing several needs
+    // to say which service each number belongs to. Order follows the request.
+    const names = await Service.find({ _id: { $in: serviceIds } }).select('name').lean();
+    const nameById = new Map(names.map(sv => [String(sv._id), sv.name]));
+    const services = serviceIds
+        .filter(id => nameById.has(id))
+        .map(id => ({
+            _id: id,
+            name: nameById.get(id),
+            waitingCount: waiting.filter(item => String(item.serviceId) === id).length,
+        }));
+
+    return { serving, waiting, services };
 };
 
 export const getQueue = async (req: Request, res: Response) => {

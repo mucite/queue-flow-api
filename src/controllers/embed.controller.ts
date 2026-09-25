@@ -274,7 +274,7 @@ function renderMultiFrame(services: Embeddable[], theme: Theme = 'light', reques
   function paint(d) {
     (d.services || []).forEach(function (row, i) {
       var s = document.getElementById('s' + i), w = document.getElementById('w' + i);
-      if (s) s.textContent = row.nowServing == null ? '—' : '#' + row.nowServing;
+      if (s) s.textContent = row.nowServing == null ? '—' : String(row.nowServing);
       if (w) w.textContent = row.waitingCount;
     });
   }
@@ -345,14 +345,14 @@ function renderFrame(service: { name?: string; providerName?: string; publicSlug
       <div><div class="n" id="serving">—</div><div class="k">Now serving</div></div>
       <div><div class="n" id="waiting">—</div><div class="k">Waiting</div></div>
     </div>
-    <a class="cta" href="${bookUrl}" target="_blank" rel="noopener">Book your turn</a>
+    <a class="cta" href="${bookUrl}" target="_blank" rel="noopener">Book Appointment</a>
     <div class="by">Powered by <a href="${PUBLIC_SITE}" target="_blank" rel="noopener">Teraye</a></div>
   </div>
 <script>
 (function () {
   var slug = ${JSON.stringify(String(service.publicSlug))};
   function paint(d) {
-    document.getElementById('serving').textContent = d.nowServing == null ? '—' : '#' + d.nowServing;
+    document.getElementById('serving').textContent = d.nowServing == null ? '—' : String(d.nowServing);
     document.getElementById('waiting').textContent = d.waitingCount;
   }
   function load() {
@@ -411,11 +411,11 @@ export const getEmbedLoader = async (req: Request, res: Response) => {
   var theme = attr('data-theme');
   if (theme !== 'dark' && theme !== 'auto') theme = 'light';
   // Where it goes: "inline" (default, where the tag is or inside data-target),
-  // or a floating "Book your turn" button in a bottom corner.
+  // or a floating "Book Appointment" button in a bottom corner.
   var position = attr('data-position');
   var floating = position === 'bottom-right' || position === 'bottom-left';
   var full = attr('data-width') === 'full';
-  var label = attr('data-label') || 'Book your turn';
+  var label = attr('data-label') || 'Book Appointment';
 
   var f = document.createElement('iframe');
   f.src = src + '?theme=' + encodeURIComponent(theme);

@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import Appointment from '../models/Appointment.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
+import { formatTicket } from '../utils/ticket.js';
 
 /**
  * Telegram Daily Reminder Job
@@ -40,10 +41,9 @@ export const startTelegramReminderJob = () => {
 
                 if (!user?.telegramChatId || !service) continue;
 
-                const pad = (n: number) => String(n).padStart(3, '0');
                 const location = [service.subCity, service.woreda].filter(Boolean).join(', ');
 
-                const text = `🌅 <b>Good Morning!</b>\n\nYou have an appointment today.\n\n📋 Service: <b>${service.name}</b>\n📍 Location: ${location}\n🎫 Queue Number: <b>#${pad(appointment.queueNumber)}</b>\n\nHave a great day! 🇪🇹`;
+                const text = `🌅 <b>Good Morning!</b>\n\nYou have an appointment today.\n\n📋 Service: <b>${service.name}</b>\n📍 Location: ${location}\n🎫 Queue number: <b>${formatTicket(appointment.queueNumber)}</b>\n\nHave a great day! 🇪🇹`;
 
                 const sent = await sendTelegramMessage(user.telegramChatId, text, 'HTML');
                 if (sent) {
