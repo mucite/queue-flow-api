@@ -43,7 +43,14 @@ const validateIdFormat = (idType: string, cleanNumber: string): string | null =>
     return null;
 };
 
-const loadProviderScope = async (userId: string) => {
+// The services a business user runs the queue for: a provider owns all of
+// their services, staff only the ones they were assigned.
+const loadProviderScope = async (userId: string, role?: string) => {
+    if (role === 'PROVIDER') {
+        const services = await Service.find({ providerUserId: userId, deletedAt: null }).select('_id').lean();
+        if (services.length === 0) return null;
+        return { serviceIds: services.map(s => s._id) };
+    }
     const user = await User.findById(userId).select('assignedServiceId assignedServiceIds').lean();
     if (!user) return null;
     const serviceIds = Array.isArray(user.assignedServiceIds) && user.assignedServiceIds.length > 0
@@ -70,13 +77,14 @@ const applyProviderScopeToQuery = async (
 
 const validateStaffAppointmentAccess = async (
     paramId: any,
-    staffUserId: string
+    staffUserId: string,
+    role?: string
 ): Promise<{ valid: boolean; appointmentId?: string; errorResponse?: { status: number; json: any } }> => {
     const idValidation = validateAppointmentId(paramId);
     if (!idValidation.valid) return idValidation;
 
     const appointmentId = idValidation.appointmentId!;
-    const hasAccess = await queueService.validateStaffAccess(staffUserId, appointmentId);
+    const hasAccess = await queueService.validateStaffAccess(staffUserId, appointmentId, role);
     if (!hasAccess) {
         return {
             valid: false,
@@ -128,7 +136,7 @@ const validateAndFetchAppointment = async (
  */
 export const createAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const { serviceId, providerName, subCity, woreda, slotInterval, estimatedTravelMinutes, idType, idNumber, idHolderName } = req.body;
+        const { serviceId, slotInterval, estimatedTravelMinutes, idType, idNumber, idHolderName } = req.body;
         // Normalize to ISO string regardless of whether upstream passed a Date or a string,
         // so Mongoose's String schema never falls back to Date.prototype.toString().
         const rawDate = req.body.appointmentDate;
@@ -276,9 +284,11 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
             serviceId,
             appointmentDate,
             queueNumber,
-            providerName: providerName || svc.providerName,
-            subCity: subCity || svc.subCity,
-            woreda: woreda || svc.woreda,
+            // Location always comes from the service: the subcity the customer
+            // filtered by is not necessarily where the service actually is.
+            providerName: svc.providerName,
+            subCity: svc.subCity,
+            woreda: svc.woreda,
             slotInterval: requestedSlotInterval,
             estimatedTravelMinutes: estimatedTravelMinutes ?? 15,
             status: ethiopianDateOf(appointmentDate) === ethiopianDateOf(new Date()) ? 'WAITING' : 'SCHEDULED',
@@ -469,6 +479,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                                 area: { $arrayElemAt: ['$serviceData.area', 0] },
                                 landmark: { $arrayElemAt: ['$serviceData.landmark', 0] },
                                 address: { $arrayElemAt: ['$serviceData.address', 0] },
+                                buildingName: { $arrayElemAt: ['$serviceData.buildingName', 0] },
                                 mapUrl: { $arrayElemAt: ['$serviceData.mapUrl', 0] },
                                 slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
                                 category: { $arrayElemAt: ['$serviceData.category', 0] },
@@ -605,7 +616,7 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
         if (!serviceId) return res.status(400).json({ message: 'serviceId is required' });
 
         if (req.user.role !== 'CUSTOMER') {
-            const scope = await loadProviderScope(req.user.id);
+            const scope = await loadProviderScope(req.user.id, req.user.role);
             if (!scope) return res.status(403).json({ message: 'Provider assignment required' });
             const allowed = scope.serviceIds.some(id => String(id) == String(serviceId));
             if (!allowed) return res.status(403).json({ message: 'Forbidden' });
@@ -624,7 +635,7 @@ export const getAvailability = async (req: AuthRequest, res: Response) => {
 
 export const serveAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
         if (!validation.valid) {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
@@ -650,7 +661,7 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
 
 export const requeueAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
         if (!validation.valid) {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
@@ -663,7 +674,7 @@ export const requeueAppointment = async (req: AuthRequest, res: Response) => {
 
 export const completeAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
         if (!validation.valid) {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
@@ -683,7 +694,7 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
 
 export const missAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
         if (!validation.valid) {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
@@ -707,7 +718,7 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
 
 export const reactivateAppointment = async (req: AuthRequest, res: Response) => {
     try {
-        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id);
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
         if (!validation.valid) {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
@@ -736,11 +747,16 @@ export const releaseAppointment = async (req: AuthRequest, res: Response) => {
     }
     const appointment = validation.appointment!;
 
+    if (req.user.role !== 'ADMIN') {
+        const hasAccess = await queueService.validateStaffAccess(req.user.id, String(appointment._id), req.user.role);
+        if (!hasAccess) return res.status(403).json({ message: 'You do not have access to this appointment' });
+    }
+
     const dayCheck = assertAppointmentIsToday(appointment.appointmentDate);
     if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
 
     appointment.status = 'CANCELLED';
-    appointment.cancelledByRole = 'STAFF';
+    appointment.cancelledByRole = req.user.role === 'PROVIDER' ? 'PROVIDER' : 'STAFF';
     appointment.cancelledAt = new Date();
     appointment.cancellationReason = (req.body && req.body.reason) || 'Released by staff';
     await appointment.save();
@@ -888,6 +904,11 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
 
         // Provider-level walk-in controls. Admins bypass; providers/staff are gated.
         if (req.user.role === 'STAFF' || req.user.role === 'PROVIDER') {
+            const scope = await loadProviderScope(req.user.id, req.user.role);
+            if (!scope || !scope.serviceIds.some(id => String(id) === String(validService._id))) {
+                return res.status(403).json({ error: 'FORBIDDEN', message: 'You can only book walk-ins for your own services' });
+            }
+
             if ((validService as any).walkInBookingEnabled === false) {
                 return res.status(403).json({
                     error: 'WALK_IN_DISABLED',

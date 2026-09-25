@@ -84,7 +84,7 @@ router.patch('/:id/cancel',
 // PATCH /appointments/:id/serve - Serve appointment
 router.patch('/:id/serve',
     auth,
-    role('STAFF'),
+    role('STAFF', 'PROVIDER'),
     validate([validators.mongoId('id')]),
     serveAppointment
 );
@@ -92,7 +92,7 @@ router.patch('/:id/serve',
 // PATCH /appointments/:id/requeue - Requeue appointment
 router.patch('/:id/requeue',
     auth,
-    role('STAFF'),
+    role('STAFF', 'PROVIDER'),
     validate([validators.mongoId('id')]),
     requeueAppointment
 );
@@ -100,7 +100,7 @@ router.patch('/:id/requeue',
 // PATCH /appointments/:id/complete - Complete appointment
 router.patch('/:id/complete',
     auth,
-    role('STAFF'),
+    role('STAFF', 'PROVIDER'),
     validate([validators.mongoId('id')]),
     completeAppointment
 );
@@ -108,7 +108,7 @@ router.patch('/:id/complete',
 // PATCH /appointments/:id/miss - Mark appointment as missed
 router.patch('/:id/miss',
     auth,
-    role('STAFF'),
+    role('STAFF', 'PROVIDER'),
     validate([validators.mongoId('id')]),
     missAppointment
 );
@@ -116,7 +116,7 @@ router.patch('/:id/miss',
 // PATCH /appointments/:id/reactivate - Undo no-show / bring back MISSED or MISSED_TIMEOUT to WAITING
 router.patch('/:id/reactivate',
     auth,
-    role('STAFF'),
+    role('STAFF', 'PROVIDER'),
     validate([
         validators.mongoId('id'),
         body('reason').optional().isString().trim(),
@@ -127,7 +127,7 @@ router.patch('/:id/reactivate',
 // PATCH /appointments/:id/release - Release appointment
 router.patch('/:id/release',
     auth,
-    role('STAFF', 'ADMIN'),
+    role('STAFF', 'PROVIDER', 'ADMIN'),
     validate([validators.mongoId('id')]),
     releaseAppointment
 );

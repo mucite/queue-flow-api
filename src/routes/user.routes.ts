@@ -28,7 +28,7 @@ router.get('/me', auth, getMe);
 // Check if phone number exists (for staff booking)
 router.get('/check-phone',
     auth,
-    role('STAFF', 'ADMIN'),
+    role('STAFF', 'PROVIDER', 'ADMIN'),
     validate([
         query('phone').notEmpty().withMessage('Phone number is required'),
     ]),

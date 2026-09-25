@@ -1,5 +1,6 @@
 import Appointment from '../models/Appointment.js';
 import User from '../models/User.js';
+import Service from '../models/Service.js';
 import NoShowRecord from '../models/NoShowRecord.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { sendQueueUpdate } from '../utils/publicQueueBus.js';
@@ -154,7 +155,14 @@ export class QueueService {
         return appointment;
     }
 
-    async validateStaffAccess(staffUserId: string, appointmentId: string): Promise<boolean> {
+    async validateStaffAccess(staffUserId: string, appointmentId: string, role?: string): Promise<boolean> {
+        if (role === 'PROVIDER') {
+            const appointment = await Appointment.findById(appointmentId).select('serviceId').lean();
+            if (!appointment) return false;
+            const service = await Service.findById(appointment.serviceId).select('providerUserId').lean();
+            return !!service && String(service.providerUserId) === String(staffUserId);
+        }
+
         const [staff, appointment] = await Promise.all([
             User.findById(staffUserId).select('assignedServiceId assignedServiceIds'),
             Appointment.findById(appointmentId).select('serviceId')
