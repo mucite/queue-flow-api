@@ -76,7 +76,6 @@ export const getServices = async (req: Request, res: Response) => {
             query.woreda = woreda;
         }
 
-        let textSearchUsed = false;
         if (searchQuery) {
             const isPhoneSearch = /^\d+$/.test(searchQuery);
 
@@ -107,13 +106,12 @@ export const getServices = async (req: Request, res: Response) => {
 
                 const providerIds = matchingProviders.map(p => p._id);
 
-                const searchConditions: any[] = [
-                    { $text: { $search: searchQuery } }
-                ];
-
-                if (searchQuery.length > 2) {
-                    searchConditions.push({ branch: new RegExp(searchQuery, 'i') });
-                }
+                // Substring match so partial words find results ("dent" -> "Dental").
+                // $text cannot sit in an $or next to unindexed clauses, which made
+                // the planner reject every search longer than two characters.
+                const pattern = new RegExp(searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+                const searchConditions: any[] = ['name', 'providerName', 'branch', 'area', 'landmark', 'address', 'subCity']
+                    .map(field => ({ [field]: pattern }));
 
                 if (providerIds.length > 0) {
                     searchConditions.push({ providerUserId: { $in: providerIds } });
@@ -123,7 +121,6 @@ export const getServices = async (req: Request, res: Response) => {
                     ...query,
                     $or: searchConditions
                 };
-                textSearchUsed = true;
             }
         }
 
@@ -190,7 +187,7 @@ export const getServices = async (req: Request, res: Response) => {
             providerGate: providerGateFingerprint
         })}`;
 
-        const shouldCache = !groupByCategory && !textSearchUsed;
+        const shouldCache = !groupByCategory && !searchQuery;
         if (shouldCache) {
             const cached = await cacheService.getServiceList(cacheKey);
             if (cached) {
@@ -198,10 +195,8 @@ export const getServices = async (req: Request, res: Response) => {
             }
         }
 
-        const projection = textSearchUsed ? { score: { $meta: 'textScore' } } : {};
-        const sortOptions: any = textSearchUsed
-            ? { score: { $meta: 'textScore' }, priority: 1 }
-            : { priority: 1, createdAt: -1 };
+        const projection = {};
+        const sortOptions: any = { priority: 1, createdAt: -1 };
 
         const [services, total] = await Promise.all([
             Service.find(query, projection)
