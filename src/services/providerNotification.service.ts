@@ -4,8 +4,8 @@ import Service from '../models/Service.js';
 import { sendSMS } from './sms.service.js';
 import { sendTelegramMessage } from './telegram.service.js';
 
-export type DecisionKind = 'APPROVED' | 'DECLINED';
-export type DecisionChannel = 'TELEGRAM' | 'SMS';
+type DecisionKind = 'APPROVED' | 'DECLINED';
+type DecisionChannel = 'TELEGRAM' | 'SMS';
 
 /** Give up after this many attempts so a dead phone number stops costing sends. */
 export const MAX_NOTIFY_ATTEMPTS = 6;
@@ -66,7 +66,7 @@ const buildMessages = (kind: DecisionKind, lang: Lang, reason?: string) => {
     };
 };
 
-export interface NotifyResult {
+interface NotifyResult {
     delivered: boolean;
     channel?: DecisionChannel;
     error?: string;

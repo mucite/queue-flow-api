@@ -11,7 +11,7 @@ interface ValidationResult {
     warnings: string[];
 }
 
-export function validateEnv(): ValidationResult {
+function validateEnv(): ValidationResult {
     const errors: string[] = [];
     const warnings: string[] = [];
 

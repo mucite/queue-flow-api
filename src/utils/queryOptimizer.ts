@@ -106,23 +106,3 @@ export const projections = {
         detail: '-__v',
     }
 };
-
-/**
- * Index hints for common queries
- * Use when MongoDB doesn't choose optimal index
- */
-export const indexHints = {
-    // Service queries
-    serviceByLocation: { subCity: 1, woreda: 1, status: 1 },
-    serviceByCategory: { category: 1, status: 1 },
-    serviceByProvider: { providerUserId: 1, deletedAt: 1 },
-
-    // Appointment queries
-    appointmentByUser: { userId: 1, slotTime: -1 },
-    appointmentByService: { serviceId: 1, slotTime: 1 },
-    appointmentByStatus: { status: 1, slotTime: 1 },
-
-    // User queries
-    userByPhone: { phone: 1 },
-    userByRole: { role: 1, isActive: 1 },
-};

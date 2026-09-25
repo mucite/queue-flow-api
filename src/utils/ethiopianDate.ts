@@ -5,13 +5,6 @@
 
 import Kenat from 'kenat';
 
-export interface EthiopianDate {
-    year: number;
-    month: number;
-    day: number;
-    monthName: string;
-}
-
 const ETHIOPIAN_TIMEZONE = 'Africa/Addis_Ababa';
 
 /**
@@ -39,25 +32,9 @@ function parseToEthiopianTimezone(date: Date | string): {
 }
 
 /**
- * Convert Gregorian date to Ethiopian date using Kenat
- */
-export function gregorianToEthiopian(gregorianDate: Date): EthiopianDate {
-    const kenat = new Kenat(gregorianDate);
-    const ethDate = kenat.getEthiopian();
-    const monthName = kenat.format({ lang: 'english' }).split(' ')[1]; // Extract month name
-
-    return {
-        year: ethDate.year,
-        month: ethDate.month,
-        day: ethDate.day,
-        monthName: monthName
-    };
-}
-
-/**
  * Get Ethiopian month name
  */
-export function getEthiopianMonthName(month: number): string {
+function getEthiopianMonthName(month: number): string {
     const monthNames: Record<number, string> = {
         1: 'Meskerem',
         2: 'Tikimt',
@@ -80,7 +57,7 @@ export function getEthiopianMonthName(month: number): string {
  * Convert 24-hour time to Ethiopian time format
  * Ethiopian time: Day starts at 6 AM (0:00), ends at 5:59 AM next day (23:59)
  */
-export function standardToEthiopianTime(hour: number, minute: number): string {
+function standardToEthiopianTime(hour: number, minute: number): string {
     let ethHour: number;
     let period: string;
 

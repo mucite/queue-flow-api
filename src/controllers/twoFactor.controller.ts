@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
 import User from '../models/User.js';
-import { encrypt, decrypt, generateBackupCodes } from '../utils/crypto.js';
+import { encrypt, decrypt } from '../utils/crypto.js';
 import { logSecurityEvent } from '../utils/security.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
@@ -493,97 +493,6 @@ export const verifyTOTP = async (req: Request, res: Response) => {
         });
     } catch (error: any) {
         console.error('Verify TOTP error:', error);
-        return res.status(500).json({ message: 'Verification failed' });
-    }
-};
-
-/**
- * Use Backup Code (Optional - for account recovery)
- * POST /auth/use-backup-code
- */
-export const useBackupCode = async (req: Request, res: Response) => {
-    try {
-        const { tempToken, backupCode } = req.body;
-
-        // Verify temp token
-        const decoded = jwt.verify(tempToken, JWT_SECRET) as any;
-        if (decoded.type !== 'temp') {
-            return res.status(401).json({ message: 'Invalid token' });
-        }
-
-        const user = await User.findById(decoded.userId || decoded.id);
-        if (!user || !user.twoFactorBackupCodes?.length) {
-            return res.status(400).json({ message: 'No backup codes available' });
-        }
-
-        // Check if any backup code matches
-        let matchIndex = -1;
-        for (let i = 0; i < user.twoFactorBackupCodes.length; i++) {
-            const match = await bcrypt.compare(backupCode, user.twoFactorBackupCodes[i]);
-            if (match) {
-                matchIndex = i;
-                break;
-            }
-        }
-
-        if (matchIndex === -1) {
-            await logSecurityEvent({
-                type: 'BACKUP_CODE_FAILED',
-                userId: String(user._id),
-                ip: getClientIp(req),
-                userAgent: req.headers['user-agent'],
-                path: req.originalUrl,
-                method: req.method,
-                message: 'Invalid backup code used',
-                meta: { phone: user.phone }
-            });
-            return res.status(400).json({ message: 'Invalid backup code' });
-        }
-
-        // Remove used backup code
-        user.twoFactorBackupCodes.splice(matchIndex, 1);
-        await user.save();
-
-        // Generate full auth token (short session with backup code)
-        const token = jwt.sign(
-            { id: user._id, role: user.role },
-            JWT_SECRET,
-            { expiresIn: '1h' }
-        );
-
-        res.cookie('qf_token', token, {
-            httpOnly: true,
-            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-            secure: process.env.NODE_ENV === 'production',
-            maxAge: 60 * 60 * 1000, // 1 hour
-            path: '/'
-        });
-
-        void logAudit({
-            userId: user._id,
-            userRole: user.role as any,
-            action: 'LOGIN_WITH_BACKUP_CODE',
-            resource: 'User',
-            resourceId: user._id,
-            details: { phone: user.phone, remainingCodes: user.twoFactorBackupCodes.length },
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent']
-        });
-
-        return res.json({
-            token,
-            role: user.role,
-            user: {
-                id: user._id,
-                phone: user.phone,
-                role: user.role,
-                firstName: user.firstName
-            },
-            remainingBackupCodes: user.twoFactorBackupCodes.length,
-            warning: 'Please set up a new authenticator app immediately'
-        });
-    } catch (error: any) {
-        console.error('Backup code error:', error);
         return res.status(500).json({ message: 'Verification failed' });
     }
 };

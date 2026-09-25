@@ -13,7 +13,7 @@ import Service from '../models/Service.js';
  * approved services ended up live and unlisted.
  */
 
-export const normalizeSlug = (value: string): string => value
+const normalizeSlug = (value: string): string => value
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)+/g, '')

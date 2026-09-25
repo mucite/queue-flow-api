@@ -5,13 +5,12 @@ import {
     setup2FA,
     verify2FASetup,
     verifyTOTP,
-    useBackupCode,
     adminReset2FA
 } from '../controllers/twoFactor.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { createLoginLimiter, createSmsLimiter, createSmsSourceLimiter } from '../middleware/rateLimit.js';
-import { validate, userValidators, validators, businessUserValidators } from '../middleware/validation.js';
+import { validate, validators, businessUserValidators } from '../middleware/validation.js';
 import { validateZod } from '../middleware/zodValidation.js';
 import { userRegistrationSchema, userLoginSchema } from 'queue-validation-shared';
 // TODO: Import businessUserRegistrationSchema from queue-validation-shared when available
@@ -133,14 +132,6 @@ router.post('/verify-totp',
         body('code').isLength({ min: 6, max: 6 }).withMessage('Code must be 6 digits'),
     ]),
     verifyTOTP
-);
-
-router.post('/use-backup-code',
-    validate([
-        body('tempToken').notEmpty().withMessage('Temporary token is required'),
-        body('backupCode').notEmpty().withMessage('Backup code is required'),
-    ]),
-    useBackupCode
 );
 
 router.post('/admin/reset-2fa',

@@ -1,6 +1,6 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export interface IAppointmentSlot extends Document {
+interface IAppointmentSlot extends Document {
     serviceId: Types.ObjectId;
     appointmentDate: string;
     capacity: number;

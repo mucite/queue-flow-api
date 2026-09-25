@@ -178,11 +178,3 @@ ${date} - Queue #${queueNumber}`,
 
     return sendSMS(phone, messages[lang], 'booking-confirm');
 };
-
-export default {
-    sendSMS,
-    sendSmartQueueSMS,
-    generateOTP,
-    sendOTP,
-    sendBookingConfirmation
-};

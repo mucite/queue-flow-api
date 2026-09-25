@@ -223,10 +223,3 @@ export const sanitizeChapaDescription = (text: string): string => {
 export const generateTxRef = (): string => {
     return `tx_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 };
-
-export default {
-    initializePayment,
-    verifyPayment,
-    generateTxRef,
-    sanitizeChapaDescription
-};

@@ -11,8 +11,8 @@
     "test": "jest --runInBand",
     "monitor:redis": "bash scripts/monitor-redis.sh",
     "clear:rate-limits": "bash scripts/clear-rate-limits.sh",
-    "analyze:audits": "ts-node scripts/analyze-audits.ts",
-    "cleanup:audits": "ts-node scripts/cleanup-audits.ts",
+    "analyze:audits": "tsx scripts/analyze-audits.ts",
+    "cleanup:audits": "tsx scripts/cleanup-audits.ts",
     "admin": "tsx src/seed/adminSeed.ts",
     "telegram:setup": "tsx scripts/telegram-setup.ts",
     "backfill:slugs": "tsx scripts/backfill-slugs.ts",
@@ -26,7 +26,6 @@
   },
   "dependencies": {
     "@types/compression": "^1.8.1",
-    "@types/helmet": "^0.0.48",
     "axios": "^1.15.0",
     "bcryptjs": "^3.0.3",
     "compression": "^1.8.1",
@@ -39,7 +38,6 @@
     "ioredis": "^5.10.1",
     "jsonwebtoken": "^9.0.3",
     "kenat": "^3.2.0",
-    "lucide-react": "^1.8.0",
     "mongoose": "^9.4.1",
     "node-cron": "^4.2.1",
     "qrcode": "^1.5.4",
@@ -48,7 +46,6 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",

@@ -202,7 +202,7 @@ export const telegramLinkContact = async (req: Request, res: Response) => {
  */
 export const telegramRequestOTP = async (req: Request, res: Response) => {
     try {
-        const { phone, telegramId, lang = 'am' } = req.body;
+        const { phone, lang = 'am' } = req.body;
         if (!phone || typeof phone !== 'string') {
             return res.status(400).json({ message: 'Phone number is required' });
         }

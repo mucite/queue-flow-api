@@ -1,6 +1,6 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export interface INoShowRecord extends Document {
+interface INoShowRecord extends Document {
     providerId: Types.ObjectId;
     customerId: Types.ObjectId;
     appointmentId: Types.ObjectId;

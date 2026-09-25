@@ -16,7 +16,6 @@ import {
 import { TIERS, TierKey, listTiers, computeBillingAmount } from '../config/tiers.js';
 import { FRONTEND_URL } from '../config/env.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
-import { cacheService } from '../services/cache.service.js';
 
 interface AuthRequest extends Request {
     user?: any;

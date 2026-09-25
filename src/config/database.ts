@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 /**
  * Database configuration with optimized connection pool settings
  */
-export const databaseConfig = {
+const databaseConfig = {
     // Connection pool configuration
     poolSize: parseInt(process.env.DB_POOL_SIZE || '10'),
     maxPoolSize: parseInt(process.env.DB_MAX_POOL_SIZE || '100'),
@@ -75,32 +75,4 @@ export async function connectDatabase(mongoUri: string): Promise<void> {
         console.error('❌ MongoDB connection failed:', error);
         throw error;
     }
-}
-
-/**
- * Gracefully close database connection
- */
-export async function closeDatabaseConnection(): Promise<void> {
-    try {
-        await mongoose.connection.close();
-        console.log('✅ MongoDB connection closed');
-    } catch (error) {
-        console.error('❌ Error closing MongoDB connection:', error);
-        throw error;
-    }
-}
-
-/**
- * Get current connection statistics
- */
-export function getConnectionStats() {
-    const state = mongoose.connection.readyState;
-    const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
-
-    return {
-        state: states[state] || 'unknown',
-        host: mongoose.connection.host,
-        name: mongoose.connection.name,
-        poolSize: databaseConfig.maxPoolSize,
-    };
 }

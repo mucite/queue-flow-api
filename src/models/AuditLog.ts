@@ -24,7 +24,7 @@ export type AuditAction =
 
 export type UserRole = 'CUSTOMER' | 'STAFF' | 'PROVIDER' | 'ADMIN' | 'SYSTEM';
 
-export interface IAuditLog extends Document {
+interface IAuditLog extends Document {
     userId?: Types.ObjectId;
     userRole?: UserRole;
     action: AuditAction;

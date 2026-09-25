@@ -121,11 +121,6 @@ const sendServiceCreatedNotification = (services: any[]): void => {
     });
 };
 
-const getCurrentPeriod = (): string => {
-    const now = new Date();
-    return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-};
-
 // ============================================================================
 // CONTROLLER FUNCTIONS
 // ============================================================================
@@ -764,7 +759,7 @@ export const getMyStaff = async (req: AuthRequest, res: Response) => {
 export const registerProviderStaff = async (req: AuthRequest, res: Response) => {
     try {
         const {
-            firstName, fatherName, grandfatherName, phone, password,
+            firstName, fatherName, grandfatherName, phone,
             serviceId, serviceIds, deskNumber, roleTitle
         } = req.body;
 

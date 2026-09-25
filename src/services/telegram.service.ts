@@ -56,7 +56,7 @@ export function verifyInitData(initData: string): { valid: boolean; data: Record
 }
 
 
-export interface TelegramContact {
+interface TelegramContact {
     userId: string;
     phoneNumber: string;
     firstName?: string;

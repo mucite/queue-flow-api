@@ -1,6 +1,6 @@
 import cron from 'node-cron';
 import Appointment from '../models/Appointment.js';
-import { analyzeQueuePosition, getQueueSpeed, formatQueuePosition } from '../services/smartSms.service.js';
+import { analyzeQueuePosition, getQueueSpeed } from '../services/smartSms.service.js';
 import { sendSmartQueueSMS } from '../services/sms.service.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { formatEthiopianLog } from '../middleware/ethiopianDate.js';

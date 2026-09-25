@@ -1,9 +1,9 @@
 import { Types } from 'mongoose';
 import Service from '../models/Service.js';
 
-export type ApplicationKind = 'PENDING' | 'DECLINED';
+type ApplicationKind = 'PENDING' | 'DECLINED';
 
-export interface ProviderApplicationStatus {
+interface ProviderApplicationStatus {
     kind: ApplicationKind;
     reason?: string;
     services: {

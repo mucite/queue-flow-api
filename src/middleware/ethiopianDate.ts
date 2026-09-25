@@ -25,7 +25,7 @@ interface EthiopianDateFormat {
 /**
  * Convert a Date object to Ethiopian format
  */
-export function toEthiopianFormat(date: Date): EthiopianDateFormat {
+function toEthiopianFormat(date: Date): EthiopianDateFormat {
     // Get Ethiopian timezone Gregorian representation
     const formatter = new Intl.DateTimeFormat('en-US', {
         timeZone: 'Africa/Addis_Ababa',
@@ -37,8 +37,6 @@ export function toEthiopianFormat(date: Date): EthiopianDateFormat {
         second: '2-digit',
         hour12: false
     });
-
-    const gregorianEthTime = formatter.format(date);
 
     // Convert to Ethiopian calendar
     const parts = formatter.formatToParts(date);

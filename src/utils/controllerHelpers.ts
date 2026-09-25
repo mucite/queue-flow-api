@@ -6,7 +6,7 @@ import { logAudit, getClientIp } from './audit.js';
  * @param value Time string in HH:MM format
  * @returns Minutes since midnight, or null if invalid
  */
-export const parseTimeToMinutes = (value?: string): number | null => {
+const parseTimeToMinutes = (value?: string): number | null => {
     if (!value) return null;
     const match = value.match(/^(\d{2}):(\d{2})$/);
     if (!match) return null;

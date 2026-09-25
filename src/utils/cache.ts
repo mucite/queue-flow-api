@@ -12,7 +12,7 @@ export const CACHE_NAMESPACES = {
   STAFF_COUNT: 'staff-count:'
 };
 
-export class CacheService {
+class CacheService {
   private redis = getRedisClient();
 
   async get<T>(key: string): Promise<T | null> {

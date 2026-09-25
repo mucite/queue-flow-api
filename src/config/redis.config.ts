@@ -329,28 +329,3 @@ export async function flushRateLimitKeys(): Promise<number> {
     throw error;
   }
 }
-
-/**
- * Get Redis mode information
- */
-export function getRedisInfo(): {
-  mode: RedisMode;
-  connected: boolean;
-  status: string;
-} {
-  return {
-    mode: getRedisMode(),
-    connected: isRedisAvailable(),
-    status: redisClient ? redisClient.status : 'not initialized'
-  };
-}
-
-export default {
-  getRedisClient,
-  initRedis,
-  closeRedis,
-  isRedisAvailable,
-  checkRedisHealth,
-  flushRateLimitKeys,
-  getRedisInfo
-};

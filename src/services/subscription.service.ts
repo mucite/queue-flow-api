@@ -36,7 +36,7 @@ const applyDueNextTerm = async (sub: ISubscription | null): Promise<ISubscriptio
 };
 
 /** Start every next term that is due. Run before any query that decides who is current. */
-export const applyDueNextTerms = async (): Promise<number> => {
+const applyDueNextTerms = async (): Promise<number> => {
     const due = await Subscription.find({ nextTier: { $exists: true, $ne: null }, currentPeriodEnd: { $lte: new Date() } });
     for (const sub of due) await applyDueNextTerm(sub);
     return due.length;
@@ -230,7 +230,7 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
     return sub;
 };
 
-export interface UsageSnapshot {
+interface UsageSnapshot {
     staffCount: number;
     serviceCount: number;
     branchCount: number;
@@ -269,7 +269,7 @@ export const getUsageSnapshot = async (providerId: ObjectIdLike): Promise<UsageS
     return { staffCount, serviceCount, branchCount, appointmentsThisMonth };
 };
 
-export interface LimitCheck {
+interface LimitCheck {
     allowed: boolean;
     reason?: string;
     current: number;
@@ -311,14 +311,6 @@ export const canAddService = async (providerId: ObjectIdLike): Promise<LimitChec
     const tier = TIERS[sub!.tier as TierKey];
     const usage = await getUsageSnapshot(providerId);
     return check(usage.serviceCount, tier.maxServices, 'Service');
-};
-
-export const canAddBranch = async (providerId: ObjectIdLike): Promise<LimitCheck> => {
-    const sub = await getActiveSubscription(providerId);
-    if (!isSubscriptionActive(sub)) return NO_SUBSCRIPTION;
-    const tier = TIERS[sub!.tier as TierKey];
-    const usage = await getUsageSnapshot(providerId);
-    return check(usage.branchCount, tier.maxBranches, 'Branch');
 };
 
 export const canCreateAppointment = async (providerId: ObjectIdLike): Promise<LimitCheck> => {

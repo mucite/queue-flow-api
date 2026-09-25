@@ -6,7 +6,7 @@
 /**
  * Remove all non-digit characters from phone number
  */
-export const normalizePhone = (value: unknown): string =>
+const normalizePhone = (value: unknown): string =>
     String(value || '').replace(/\D/g, '');
 
 /**

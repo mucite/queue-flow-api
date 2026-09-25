@@ -1,6 +1,6 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export type ServiceCategory =
+type ServiceCategory =
     | 'PASSPORT_IMMIGRATION'
     | 'TRANSPORT_VEHICLES'
     | 'CIVIL_REGISTRATION'
@@ -14,7 +14,7 @@ export type ServiceCategory =
     | 'BEAUTY_SALON'
     | 'OTHER';
 
-export interface IBreakPeriod {
+interface IBreakPeriod {
     startTime: string;
     endTime: string;
     type: 'lunch' | 'coffee' | 'meeting' | 'custom';
@@ -22,7 +22,7 @@ export interface IBreakPeriod {
     daysOfWeek?: number[]; // 0=Sunday, 1=Monday, ..., 6=Saturday
 }
 
-export interface IService extends Document {
+interface IService extends Document {
     name: string;
     subCity: string;
     woreda: string;

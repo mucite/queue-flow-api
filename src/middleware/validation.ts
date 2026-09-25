@@ -123,69 +123,6 @@ export const validators = {
 };
 
 /**
- * Appointment-specific validations
- */
-export const appointmentValidators = {
-    create: [
-        body('serviceId').isMongoId().withMessage('Invalid service ID'),
-        body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
-        body('userId').isMongoId().withMessage('Invalid user ID'),
-        validators.positiveInt('queueNumber'),
-    ],
-
-    updateStatus: [
-        validators.mongoId('id'),
-        validators.enum('status', ['WAITING', 'SERVING', 'COMPLETED', 'MISSED', 'CANCELLED']),
-    ],
-};
-
-/**
- * Service-specific validations
- */
-export const serviceValidators = {
-    create: [
-        validators.string('name', 3, 100),
-        validators.string('providerName', 3, 100),
-        validators.optionalString('description', 1000),
-        validators.enum('category', [
-            'PASSPORT_IMMIGRATION',
-            'TRANSPORT_VEHICLES',
-            'CIVIL_REGISTRATION',
-            'TAX_REVENUE',
-            'MAJOR_HOSPITALS',
-            'BUSINESS_TRADE',
-            'BANKING_FINANCE',
-            'EMBASSY_CONSULAR',
-            'LEGAL_NOTARY',
-            'LAND_PROPERTY',
-            'BEAUTY_SALON',
-            'OTHER',
-        ]),
-        validators.positiveInt('slotInterval'),
-        validators.positiveInt('deskCount'),
-    ],
-};
-
-/**
- * User-specific validations
- */
-export const userValidators = {
-    register: [
-        validators.string('firstName', 2, 50),
-        validators.string('fatherName', 2, 50),
-        validators.ethiopianPhone,
-        body('password')
-            .isLength({ min: 4 })
-            .withMessage('Password must be at least 4 characters'),
-    ],
-
-    login: [
-        validators.ethiopianPhone,
-        body('password').notEmpty().withMessage('Password is required'),
-    ],
-};
-
-/**
  * Business user-specific validations (staff, admin, provider)
  * Stricter password requirements: minimum 6 characters with at least one letter and one number
  */
@@ -205,43 +142,4 @@ export const businessUserValidators = {
         validators.ethiopianPhone,
         body('password').notEmpty().withMessage('Password is required'),
     ],
-};
-
-/**
- * Payment-specific validations
- */
-export const paymentValidators = {
-    initialize: [
-        validators.amount('amount'),
-        body('appointmentId').isMongoId().withMessage('Invalid appointment ID'),
-        validators.string('firstName', 2, 50),
-        validators.string('lastName', 2, 50),
-        validators.email,
-    ],
-};
-
-/**
- * Sanitization utilities
- */
-export const sanitize = {
-    /**
-     * Remove HTML tags and trim whitespace
-     */
-    html: (text: string): string => {
-        return text.replace(/<[^>]*>/g, '').trim();
-    },
-
-    /**
-     * Remove potentially dangerous characters for file paths
-     */
-    filePath: (path: string): string => {
-        return path.replace(/[^a-zA-Z0-9_\-.\/]/g, '');
-    },
-
-    /**
-     * Sanitize phone number to standard format
-     */
-    phone: (phone: string): string => {
-        return phone.replace(/\D/g, ''); // Remove non-digits
-    },
 };

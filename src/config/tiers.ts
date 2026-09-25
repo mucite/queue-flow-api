@@ -1,6 +1,6 @@
 export type TierKey = 'STARTER' | 'GROWTH' | 'PRO' | 'ENTERPRISE';
 
-export interface TierLimits {
+interface TierLimits {
     maxStaff: number;
     maxServices: number;
     maxBranches: number;
@@ -21,10 +21,10 @@ export interface Tier extends TierLimits {
     target: string;
 }
 
-export const UNLIMITED = -1;
+const UNLIMITED = -1;
 
 /** Prepay discount by number of months (1 = no discount) */
-export const BILLING_DISCOUNTS: Record<number, number> = {
+const BILLING_DISCOUNTS: Record<number, number> = {
     3:  0,
     6:  0.15,
     12: 0.20,
@@ -100,6 +100,4 @@ export const TIERS: Record<TierKey, Tier> = {
 };
 
 export const isUnlimited = (n: number) => n === UNLIMITED;
-export const getTier = (key: TierKey): Tier => TIERS[key];
 export const listTiers = (): Tier[] => [TIERS.STARTER, TIERS.GROWTH, TIERS.PRO];
-export const listAllTiers = (): Tier[] => [TIERS.STARTER, TIERS.GROWTH, TIERS.PRO, TIERS.ENTERPRISE];

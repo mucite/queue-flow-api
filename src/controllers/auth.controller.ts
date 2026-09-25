@@ -417,8 +417,6 @@ export const registerStaff = async (req: Request, res: Response) => {
 };
 
 export const logout = async (req: Request, res: Response) => {
-    const user = (req as any).user;
-
     // Blacklist the current token so it can't be replayed even if the cookie is captured
     const headerToken = req.headers.authorization?.split(' ')[1];
     const cookieHeader = req.headers.cookie || '';

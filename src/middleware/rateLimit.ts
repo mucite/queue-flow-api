@@ -258,26 +258,6 @@ export const createApiLimiter = () => {
 };
 
 /**
- * Strict rate limiter for sensitive operations (password reset, etc)
- */
-export const createStrictLimiter = () => createRateLimiter({
-    windowMs: 60 * 60 * 1000, // 1-hour window
-    max: 5, // Only 5 attempts per hour
-    blockMs: 60 * 60 * 1000, // Block for 1 hour
-    keyPrefix: 'strict',
-    onLimit: req => {
-        void logSecurityEvent({
-            type: 'STRICT_RATE_LIMIT',
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent'],
-            path: req.originalUrl,
-            method: req.method,
-            message: 'Strict rate limit exceeded'
-        });
-    }
-});
-
-/**
  * Guards the endpoints that actually send an SMS.
  *
  * Keyed on the PHONE, not on ip:phone like the login limiter. Every SMS costs

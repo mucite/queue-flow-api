@@ -1,6 +1,6 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export interface INoShowPolicy extends Document {
+interface INoShowPolicy extends Document {
     providerId: Types.ObjectId;
     graceMinutes: number;
     warnAtCount: number;

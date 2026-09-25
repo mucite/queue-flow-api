@@ -1,6 +1,6 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export interface ICustomerBlock extends Document {
+interface ICustomerBlock extends Document {
     providerId: Types.ObjectId;
     customerId: Types.ObjectId;
     blockedAt: Date;

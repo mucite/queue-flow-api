@@ -42,7 +42,7 @@ const getClientIp = (req: Request): string => {
     return req.ip || req.socket?.remoteAddress || 'unknown';
 };
 
-export const maintenanceMode = (req: Request, res: Response, next: NextFunction) => {
+const maintenanceMode = (req: Request, res: Response, next: NextFunction) => {
     // Skip if maintenance mode is not enabled
     if (!isMaintenanceMode()) {
         return next();

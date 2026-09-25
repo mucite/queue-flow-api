@@ -11,8 +11,7 @@ import Service from '../models/Service.js';
  */
 
 const SMART_SMS_MIN_WAIT = parseInt(process.env.SMART_SMS_MIN_WAIT || '30'); // minutes
-const SMART_SMS_MAX_WAIT = parseInt(process.env.SMART_SMS_MAX_WAIT || '45'); // minutes
-const FALLBACK_HOURS = parseInt(process.env.SMART_SMS_FALLBACK_HOURS || '2'); // hours
+const SMART_SMS_MAX_WAIT = parseInt(process.env.SMART_SMS_MAX_WAIT || '45'); // hours
 
 interface QueueAnalysis {
     shouldSend: boolean;
@@ -112,25 +111,4 @@ export const getQueueSpeed = (peopleAhead: number, estimatedWaitMin: number, lan
     } else {
         return lang === 'en' ? '🐢 The queue is moving very slowly' : '🐢 ተራው በዝግታ እየሄደ ነው';
     }
-};
-
-/**
- * Format queue position message
- */
-export const formatQueuePosition = (
-    peopleAhead: number,
-    estimatedWaitMin: number
-): string => {
-    if (peopleAhead === 0) {
-        return 'You\'re next in line!';
-    }
-
-    const plural = peopleAhead === 1 ? 'person' : 'people';
-    return `${peopleAhead} ${plural} ahead • ~${estimatedWaitMin} min wait`;
-};
-
-export default {
-    analyzeQueuePosition,
-    getQueueSpeed,
-    formatQueuePosition
 };

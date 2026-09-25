@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { canAddStaff, canAddService, canCreateAppointment, getTierForProvider } from '../services/subscription.service.js';
+import { canAddStaff, canAddService, getTierForProvider } from '../services/subscription.service.js';
 import { isUnlimited } from '../config/tiers.js';
 import Service from '../models/Service.js';
 
@@ -61,29 +61,6 @@ export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: 
         next();
     } catch (err: any) {
         console.error('[TierLimit] branch check failed:', err.message);
-        next();
-    }
-};
-
-export const enforceAppointmentLimitByService = async (req: AuthRequest, res: Response, next: NextFunction) => {
-    try {
-        const serviceId = req.body?.serviceId || req.params?.serviceId;
-        if (!serviceId) return next();
-        const { default: Service } = await import('../models/Service.js');
-        const service = await Service.findById(serviceId).select('providerUserId').lean();
-        if (!service?.providerUserId) return next();
-        const check = await canCreateAppointment(String(service.providerUserId));
-        if (!check.allowed) {
-            return res.status(403).json({
-                error: 'TIER_LIMIT_REACHED',
-                message: 'This business has reached its monthly appointment limit. Please try again next month.',
-                current: check.current,
-                limit: check.limit,
-            });
-        }
-        next();
-    } catch (err: any) {
-        console.error('[TierLimit] appointment check failed:', err.message);
         next();
     }
 };

@@ -8,7 +8,7 @@ import { sendTelegramMessage } from './telegram.service.js';
 import { recordNoShow } from './noShow.service.js';
 import { NO_SHOW_GRACE_MINUTES } from '../config/env.js';
 
-export class QueueService {
+class QueueService {
     async serveAppointment(
         appointmentId: string,
         _staffUserId: string,

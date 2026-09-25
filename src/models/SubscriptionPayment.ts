@@ -1,9 +1,9 @@
 import { Schema, model, Document, Types } from 'mongoose';
 import type { TierKey } from '../config/tiers.js';
 
-export type SubscriptionPaymentStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
+type SubscriptionPaymentStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
 
-export interface ISubscriptionPayment extends Document {
+interface ISubscriptionPayment extends Document {
     providerId: Types.ObjectId;
     subscriptionId?: Types.ObjectId;
     tier: TierKey;

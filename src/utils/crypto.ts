@@ -64,27 +64,3 @@ export function decrypt(encryptedData: string): string {
 
     return decrypted;
 }
-
-/**
- * Generate a random encryption key (32 bytes)
- * Use this to generate a new key for ENCRYPTION_KEY environment variable
- * @returns 64-character hex string
- */
-export function generateEncryptionKey(): string {
-    return crypto.randomBytes(32).toString('hex');
-}
-
-/**
- * Generate backup codes for 2FA recovery
- * @param count - Number of backup codes to generate (default: 10)
- * @returns Array of backup code strings
- */
-export function generateBackupCodes(count = 10): string[] {
-    const codes: string[] = [];
-    for (let i = 0; i < count; i++) {
-        // Generate 8-character alphanumeric code
-        const code = crypto.randomBytes(4).toString('hex').toUpperCase();
-        codes.push(code);
-    }
-    return codes;
-}

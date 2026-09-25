@@ -10,7 +10,7 @@ import { getRedisClient } from '../config/redis.config.js';
  * 4. Graceful degradation - fall back to MongoDB if Redis fails
  */
 
-export class CacheService {
+class CacheService {
     private redis = getRedisClient();
     private isRedisAvailable = false;
     private connectionChecked = false;

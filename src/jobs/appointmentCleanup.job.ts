@@ -17,7 +17,7 @@ import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
 const CANCELLED_RETENTION_DAYS = 30; // Keep cancelled appointments for 30 days
 const COMPLETED_RETENTION_DAYS = 90; // Keep completed/missed for 90 days (dispute period)
 
-export const cleanupOldAppointments = async () => {
+const cleanupOldAppointments = async () => {
     try {
         const now = new Date();
         const timestamp = formatEthiopianLog(now);

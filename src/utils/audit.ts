@@ -112,35 +112,3 @@ const normalizeIp = (ip: string): string => {
     }
     return ip;
 };
-
-/**
- * Log an audit event from an Express request
- */
-export const logAuditFromRequest = async (
-    req: Request,
-    action: AuditAction,
-    options?: {
-        resource?: string;
-        resourceId?: string | Types.ObjectId;
-        details?: Record<string, any>;
-        status?: 'SUCCESS' | 'FAILED';
-        errorMessage?: string;
-        force?: boolean;
-    }
-): Promise<void> => {
-    const user = (req as any).user;
-
-    await logAudit({
-        userId: user?.id,
-        userRole: user?.role,
-        action,
-        resource: options?.resource,
-        resourceId: options?.resourceId,
-        details: options?.details,
-        status: options?.status,
-        errorMessage: options?.errorMessage,
-        ip: getClientIp(req),
-        userAgent: req.headers['user-agent'],
-        force: options?.force
-    });
-};

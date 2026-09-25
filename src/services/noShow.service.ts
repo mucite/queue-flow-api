@@ -9,7 +9,7 @@ import { sendTelegramMessage } from './telegram.service.js';
 
 type ObjectIdLike = Types.ObjectId | string;
 
-export interface NoShowResult {
+interface NoShowResult {
     recorded: boolean;
     count: number;
     warned: boolean;
@@ -45,7 +45,6 @@ export const recordNoShow = async (appointmentId: ObjectIdLike, source: 'AUTO_TI
         });
     } catch (err: any) {
         if (err.code !== 11000) throw err;
-        const existing = await NoShowRecord.findOne({ appointmentId: appointment._id }).lean();
         const count = await countActiveNoShowsInWindow(providerId, customerId, 90);
         return { recorded: false, count, warned: false, blocked: !!(await findActiveBlock(providerId, customerId)) };
     }
@@ -101,7 +100,7 @@ export const recordNoShow = async (appointmentId: ObjectIdLike, source: 'AUTO_TI
     return { recorded: true, count, warned, blocked, blockedUntil };
 };
 
-export const countActiveNoShowsInWindow = async (
+const countActiveNoShowsInWindow = async (
     providerId: ObjectIdLike,
     customerId: ObjectIdLike,
     windowDays: number
@@ -115,7 +114,7 @@ export const countActiveNoShowsInWindow = async (
     });
 };
 
-export const findActiveBlock = async (providerId: ObjectIdLike, customerId: ObjectIdLike) => {
+const findActiveBlock = async (providerId: ObjectIdLike, customerId: ObjectIdLike) => {
     return CustomerBlock.findOne({
         providerId,
         customerId,

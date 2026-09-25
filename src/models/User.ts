@@ -1,6 +1,6 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
-export interface IUser extends Document {
+interface IUser extends Document {
     firstName: string;
     fatherName: string;
     grandfatherName?: string;
