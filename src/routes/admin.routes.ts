@@ -4,7 +4,8 @@ import role from '../middleware/role.js';
 import {
     triggerTimeoutCheck,
     getAllProviders,
-    retrieveOTP
+    retrieveOTP,
+    getAttentionCounts
 } from '../controllers/admin.controller.js';
 import {
     activateService,
@@ -21,6 +22,9 @@ const router = Router();
 router.post('/timeout/trigger', auth, role('ADMIN'), triggerTimeoutCheck);
 
 router.get('/providers/all', auth, role('ADMIN'), getAllProviders);
+
+// Badge counts for the admin menu and bell
+router.get('/attention', auth, role('ADMIN'), getAttentionCounts);
 
 router.post('/retrieve-otp',
     auth,

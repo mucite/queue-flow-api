@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
 import { triggerAppointmentTimeoutCheck } from '../jobs/appointmentTimeoutJob.js';
 import User from '../models/User.js';
+import Service from '../models/Service.js';
+import Subscription from '../models/Subscription.js';
+import SecurityEvent from '../models/SecurityEvent.js';
 import OTP from '../models/OTP.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
@@ -116,5 +119,36 @@ export const retrieveOTP = async (req: AuthRequest, res: Response) => {
     } catch (error: any) {
         console.error('[ADMIN OTP] Error retrieving OTP:', error);
         res.status(500).json({ message: 'Failed to retrieve verification code' });
+    }
+};
+
+/**
+ * Counts for the admin menu badges and bell: things waiting on an admin.
+ *
+ * Pending approvals use the same filter as the approval list, so the badge and
+ * the list always agree. Security events have no "seen" flag, so the client
+ * sends when it last opened the Security page and gets only newer ones
+ * (capped at 7 days back, so a first visit is not a wall of history).
+ */
+export const getAttentionCounts = async (req: Request, res: Response) => {
+    try {
+        const now = Date.now();
+        const weekAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
+        const sinceParam = typeof req.query.securitySince === 'string' ? new Date(req.query.securitySince) : null;
+        const securitySince = sinceParam && !isNaN(sinceParam.getTime()) && sinceParam > weekAgo ? sinceParam : weekAgo;
+
+        const [pendingApprovals, endingSoon, securityEvents] = await Promise.all([
+            Service.countDocuments({ status: 'PENDING', deletedAt: null }),
+            Subscription.countDocuments({
+                status: 'ACTIVE',
+                currentPeriodEnd: { $gt: new Date(now), $lte: new Date(now + 7 * 24 * 60 * 60 * 1000) },
+                nextTier: { $exists: false },
+            }),
+            SecurityEvent.countDocuments({ createdAt: { $gt: securitySince } }),
+        ]);
+
+        res.json({ pendingApprovals, endingSoon, securityEvents });
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
     }
 };
