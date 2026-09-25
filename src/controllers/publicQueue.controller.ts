@@ -82,7 +82,7 @@ const buildQueuePayload = async (serviceIds: string[]) => {
 
     // Every service numbers its queue from 1, so a screen showing several needs
     // to say which service each number belongs to. Order follows the request.
-    const names = await Service.find({ _id: { $in: serviceIds } }).select('name').lean();
+    const names = await Service.find({ _id: { $in: serviceIds } }).select('name providerName').lean();
     const nameById = new Map(names.map(sv => [String(sv._id), sv.name]));
     const services = serviceIds
         .filter(id => nameById.has(id))
@@ -92,7 +92,10 @@ const buildQueuePayload = async (serviceIds: string[]) => {
             waitingCount: waiting.filter(item => String(item.serviceId) === id).length,
         }));
 
-    return { serving, waiting, services };
+    // Business name for the screen's header
+    const business = names.find(sv => sv.providerName)?.providerName ?? '';
+
+    return { serving, waiting, services, business };
 };
 
 export const getQueue = async (req: Request, res: Response) => {
