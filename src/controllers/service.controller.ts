@@ -128,6 +128,10 @@ export const getServices = async (req: Request, res: Response) => {
         if (groupByCategory) {
             const grouped = await Service.aggregate([
                 { $match: query },
+                // Customers pick by business ("which salon?"), so every card needs
+                // the provider's name; fall back to the account's business name for
+                // services saved without one.
+                { $lookup: { from: 'users', localField: 'providerUserId', foreignField: '_id', as: 'providerData', pipeline: [{ $project: { businessName: 1 } }] } },
                 {
                     $group: {
                         _id: '$category',
@@ -135,7 +139,16 @@ export const getServices = async (req: Request, res: Response) => {
                             $push: {
                                 _id: '$_id',
                                 name: '$name',
+                                providerName: {
+                                    $cond: [
+                                        { $gt: [{ $strLenCP: { $trim: { input: { $ifNull: ['$providerName', ''] } } } }, 0] },
+                                        '$providerName',
+                                        { $arrayElemAt: ['$providerData.businessName', 0] },
+                                    ],
+                                },
+                                category: '$category',
                                 branch: '$branch',
+                                buildingName: '$buildingName',
                                 subCity: '$subCity',
                                 woreda: '$woreda',
                                 address: '$address',
@@ -150,7 +163,9 @@ export const getServices = async (req: Request, res: Response) => {
                                 endTime: '$endTime',
                                 breakPeriods: '$breakPeriods',
                                 priority: '$priority',
-                                isActive: '$isActive'
+                                isActive: '$isActive',
+                                requireIdVerification: '$requireIdVerification',
+                                acceptedIdTypes: '$acceptedIdTypes'
                             }
                         },
                         count: { $sum: 1 }
