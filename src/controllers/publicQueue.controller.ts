@@ -82,13 +82,16 @@ const buildQueuePayload = async (serviceIds: string[]) => {
 
     // Every service numbers its queue from 1, so a screen showing several needs
     // to say which service each number belongs to. Order follows the request.
-    const names = await Service.find({ _id: { $in: serviceIds } }).select('name providerName').lean();
-    const nameById = new Map(names.map(sv => [String(sv._id), sv.name]));
+    // The category lets the screen use the sector's own words: a clinic calls
+    // you to a room, a salon to a chair, a bank to a window.
+    const names = await Service.find({ _id: { $in: serviceIds } }).select('name providerName category').lean();
+    const byId = new Map(names.map(sv => [String(sv._id), sv]));
     const services = serviceIds
-        .filter(id => nameById.has(id))
+        .filter(id => byId.has(id))
         .map(id => ({
             _id: id,
-            name: nameById.get(id),
+            name: byId.get(id)!.name,
+            category: byId.get(id)!.category ?? 'OTHER',
             waitingCount: waiting.filter(item => String(item.serviceId) === id).length,
         }));
 
