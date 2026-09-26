@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { generateTempPassword } from '../utils/tempPassword.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
+import { CATEGORY_VALUES, type ServiceCategory } from '../config/categories.js';
 import { buildUniqueSlug } from '../utils/slug.js';
 import Appointment from '../models/Appointment.js';
 import { sendToRole } from '../utils/eventBus.js';
@@ -18,21 +19,6 @@ import { logAuditAction, validateServiceHours as validateServiceHoursHelper } fr
 // ============================================================================
 
 const DEFAULT_AVAILABLE_DAYS = [1, 2, 3, 4, 5, 6];
-
-const VALID_CATEGORIES = [
-    'PASSPORT_IMMIGRATION',
-    'TRANSPORT_VEHICLES',
-    'CIVIL_REGISTRATION',
-    'TAX_REVENUE',
-    'MAJOR_HOSPITALS',
-    'BUSINESS_TRADE',
-    'BANKING_FINANCE',
-    'EMBASSY_CONSULAR',
-    'LEGAL_NOTARY',
-    'LAND_PROPERTY',
-    'BEAUTY_SALON',
-    'OTHER'
-] as const;
 
 const ETHIOPIAN_PHONE_REGEX = /^(09|07)\d{8}$/;
 
@@ -62,7 +48,7 @@ const validateLicenseNumber = (licenseNumber: string): { valid: boolean; message
 };
 
 const validateCategory = (category: string): { valid: boolean; message?: string } => {
-    if (!VALID_CATEGORIES.includes(category as any)) {
+    if (!CATEGORY_VALUES.includes(category as ServiceCategory)) {
         return { valid: false, message: 'Invalid service category' };
     }
     return { valid: true };

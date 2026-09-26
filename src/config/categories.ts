@@ -1,0 +1,31 @@
+/**
+ * Service sectors a business can list under.
+ *
+ * Broad sectors rather than specific offices: a provider should find their
+ * place in one glance, and a customer browsing in Addis thinks "I need a
+ * clinic" or "I need the bank", not "Civil Registration". Ordered by how much
+ * queueing each sector sees in Ethiopia, which is also the order the booking
+ * page shows them in.
+ *
+ * The web client keeps a matching list (src/data/categories.ts) for icons and
+ * Amharic labels; add a sector to both.
+ */
+export const SERVICE_CATEGORIES = [
+    { value: 'HEALTH', icon: '🏥', label: 'Health & Clinics' },
+    { value: 'GOVERNMENT', icon: '🏛️', label: 'Government Offices' },
+    { value: 'BANKING', icon: '🏦', label: 'Banking & Finance' },
+    { value: 'TELECOM_UTILITIES', icon: '📱', label: 'Telecom & Utilities' },
+    { value: 'TRANSPORT', icon: '🚗', label: 'Transport & Vehicles' },
+    { value: 'BEAUTY', icon: '💇', label: 'Beauty & Personal Care' },
+    { value: 'EDUCATION', icon: '🎓', label: 'Education' },
+    { value: 'LEGAL', icon: '⚖️', label: 'Legal & Notary' },
+    { value: 'EMBASSY', icon: '🌍', label: 'Embassies & Visas' },
+    { value: 'OTHER', icon: '📦', label: 'Other Services' },
+] as const;
+
+export type ServiceCategory = typeof SERVICE_CATEGORIES[number]['value'];
+
+export const CATEGORY_VALUES: ServiceCategory[] = SERVICE_CATEGORIES.map(c => c.value);
+
+export const CATEGORY_LABELS: Record<string, { icon: string; label: string }> =
+    Object.fromEntries(SERVICE_CATEGORIES.map(c => [c.value, { icon: c.icon, label: c.label }]));

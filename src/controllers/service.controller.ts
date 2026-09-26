@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import Service from '../models/Service.js';
+import { CATEGORY_LABELS } from '../config/categories.js';
 import Appointment from '../models/Appointment.js';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
@@ -434,24 +435,9 @@ export const getServiceCategories = async (req: Request, res: Response) => {
             { $sort: { count: -1 } }
         ]);
 
-        const categoryLabels: Record<string, { icon: string; label: string }> = {
-            'PASSPORT_IMMIGRATION': { icon: '📘', label: 'Passport & Immigration' },
-            'TRANSPORT_VEHICLES': { icon: '🚗', label: 'Transport & Vehicles' },
-            'CIVIL_REGISTRATION': { icon: '📋', label: 'Birth & Legal Documents' },
-            'TAX_REVENUE': { icon: '💼', label: 'Tax & Revenue' },
-            'MAJOR_HOSPITALS': { icon: '🏥', label: 'Major Hospitals' },
-            'BUSINESS_TRADE': { icon: '💰', label: 'Business & Trade' },
-            'BANKING_FINANCE': { icon: '🏦', label: 'Banking & Finance' },
-            'EMBASSY_CONSULAR': { icon: '🌍', label: 'Embassy Services' },
-            'LEGAL_NOTARY': { icon: '⚖️', label: 'Legal & Notary' },
-            'LAND_PROPERTY': { icon: '🏘️', label: 'Land & Property' },
-            'BEAUTY_SALON': { icon: '💇', label: 'Hair Salon & Barbers' },
-            'OTHER': { icon: '📦', label: 'Other Services' }
-        };
-
         const categoriesWithLabels = categories.map(cat => ({
             category: cat._id,
-            ...categoryLabels[cat._id] || { icon: '📦', label: cat._id },
+            ...CATEGORY_LABELS[cat._id] || { icon: '📦', label: cat._id },
             count: cat.count,
             avgBookingFee: Math.round(cat.avgBookingFee),
             totalCapacity: cat.totalCapacity

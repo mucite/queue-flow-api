@@ -1,18 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
-
-type ServiceCategory =
-    | 'PASSPORT_IMMIGRATION'
-    | 'TRANSPORT_VEHICLES'
-    | 'CIVIL_REGISTRATION'
-    | 'TAX_REVENUE'
-    | 'MAJOR_HOSPITALS'
-    | 'BUSINESS_TRADE'
-    | 'BANKING_FINANCE'
-    | 'EMBASSY_CONSULAR'
-    | 'LEGAL_NOTARY'
-    | 'LAND_PROPERTY'
-    | 'BEAUTY_SALON'
-    | 'OTHER';
+import { CATEGORY_VALUES, type ServiceCategory } from '../config/categories.js';
 
 interface IBreakPeriod {
     startTime: string;
@@ -92,20 +79,7 @@ const ServiceSchema = new Schema<IService>({
     // Phased rollout fields
     category: {
         type: String,
-        enum: [
-            'PASSPORT_IMMIGRATION',
-            'TRANSPORT_VEHICLES',
-            'CIVIL_REGISTRATION',
-            'TAX_REVENUE',
-            'MAJOR_HOSPITALS',
-            'BUSINESS_TRADE',
-            'BANKING_FINANCE',
-            'EMBASSY_CONSULAR',
-            'LEGAL_NOTARY',
-            'LAND_PROPERTY',
-            'BEAUTY_SALON',
-            'OTHER'
-        ]
+        enum: CATEGORY_VALUES
     },
     priority: { type: Number, enum: [1, 2, 3], default: 3 },
     isActive: { type: Boolean, default: true },

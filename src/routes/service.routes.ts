@@ -8,6 +8,7 @@ import {
     setServiceFrozen,
     deleteService
 } from '../controllers/service.controller.js';
+import { CATEGORY_VALUES } from '../config/categories.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
@@ -57,20 +58,7 @@ router.patch('/:id',
         body('name').optional().isString().isLength({ min: 3, max: 100 }).withMessage('Name must be 3-100 characters'),
         body('description').optional().isString().isLength({ max: 1000 }).withMessage('Description max 1000 characters'),
         body('status').optional().isIn(['PENDING', 'ACTIVE', 'DECLINED']).withMessage('Invalid status'),
-        body('category').optional().isIn([
-            'PASSPORT_IMMIGRATION',
-            'TRANSPORT_VEHICLES',
-            'CIVIL_REGISTRATION',
-            'TAX_REVENUE',
-            'MAJOR_HOSPITALS',
-            'BUSINESS_TRADE',
-            'BANKING_FINANCE',
-            'EMBASSY_CONSULAR',
-            'LEGAL_NOTARY',
-            'LAND_PROPERTY',
-            'BEAUTY_SALON',
-            'OTHER',
-        ]).withMessage('Invalid category'),
+        body('category').optional().isIn(CATEGORY_VALUES).withMessage('Invalid category'),
         body('slotInterval').optional().isInt({ min: 5, max: 120 }).withMessage('slotInterval must be 5-120 minutes'),
         body('deskCount').optional().isInt({ min: 1, max: 50 }).withMessage('deskCount must be 1-50'),
     ]),
