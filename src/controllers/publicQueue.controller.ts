@@ -42,7 +42,9 @@ const buildQueuePayload = async (serviceIds: string[]) => {
     const startOfDay = new Date(`${today}T00:00:00.000+03:00`).toISOString();
     const endOfDay = new Date(`${today}T23:59:59.999+03:00`).toISOString();
 
-    // Use aggregation with $lookup to avoid N+1 query (1 query instead of 101 for 100 appointments)
+    // Public and unauthenticated, so it carries no customer details: the
+    // screen only shows numbers. Staff see names through their own
+    // authenticated queue endpoint.
     const list = await Appointment.aggregate([
         {
             $match: {
@@ -53,26 +55,12 @@ const buildQueuePayload = async (serviceIds: string[]) => {
         },
         { $sort: { appointmentDate: 1, queueNumber: 1 } },
         {
-            $lookup: {
-                from: 'users',
-                localField: 'userId',
-                foreignField: '_id',
-                as: 'user'
-            }
-        },
-        { $unwind: { path: '$user', preserveNullAndEmptyArrays: true } },
-        {
             $project: {
                 queueNumber: 1,
                 status: 1,
                 appointmentDate: 1,
                 assignedDeskNumber: 1,
-                serviceId: 1,
-                userId: {
-                    _id: '$user._id',
-                    firstName: '$user.firstName',
-                    fatherName: '$user.fatherName'
-                }
+                serviceId: 1
             }
         }
     ]);
