@@ -762,6 +762,9 @@ export const changeOwnPassword = async (req: any, res: Response) => {
         user.mustChangePassword = false;
         await user.save();
 
+        // The change ends every other session; keep this one signed in.
+        issueSession(res, user);
+
         void logAudit({
             userId: user._id,
             userRole: user.role as any,

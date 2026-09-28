@@ -338,7 +338,7 @@ class CacheService {
     // Caches user active/role/deletedAt status to avoid a DB hit on every authenticated request.
     // TTL: 60 seconds — short enough that deactivations take effect quickly.
 
-    async getUserStatus(userId: string): Promise<{ isActive: boolean; role: string; deletedAt: Date | null } | null> {
+    async getUserStatus(userId: string): Promise<{ isActive: boolean; role: string; deletedAt: Date | null; passwordChangedAt?: Date | null } | null> {
         const key = `user:${userId}:status`;
         return this.safeExecute(
             async () => {
@@ -350,7 +350,7 @@ class CacheService {
         );
     }
 
-    async setUserStatus(userId: string, data: { isActive: boolean; role: string; deletedAt: Date | null }): Promise<void> {
+    async setUserStatus(userId: string, data: { isActive: boolean; role: string; deletedAt: Date | null; passwordChangedAt?: Date | null }): Promise<void> {
         const key = `user:${userId}:status`;
         return this.safeExecute(
             async () => { await this.redis.setex(key, 60, JSON.stringify(data)); },

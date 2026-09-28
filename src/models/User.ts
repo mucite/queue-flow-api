@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from 'mongoose';
+import { cacheService } from '../services/cache.service.js';
 
 interface IUser extends Document {
     firstName: string;
@@ -11,6 +12,8 @@ interface IUser extends Document {
     role: 'ADMIN' | 'STAFF' | 'CUSTOMER' | 'PROVIDER';
     /** Set when a password was issued for someone rather than chosen by them. */
     mustChangePassword?: boolean;
+    /** Sessions issued before this are rejected. Absent until the first change. */
+    passwordChangedAt?: Date;
     assignedServiceId?: Types.ObjectId;
     assignedServiceIds?: Types.ObjectId[];
     assignedSubCity?: string;
@@ -74,6 +77,7 @@ const UserSchema = new Schema<IUser>({
     profilePicture: { type: String },
     role: { type: String, enum: ['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'], default: 'CUSTOMER' },
     mustChangePassword: { type: Boolean, default: false },
+    passwordChangedAt: { type: Date },
     assignedServiceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     assignedServiceIds: [{ type: Schema.Types.ObjectId, ref: 'Service' }],
     assignedSubCity: { type: String },
@@ -139,5 +143,24 @@ UserSchema.index(
         name: 'user_text_search'
     }
 );
+
+// Any password change on an existing account ends the sessions issued before it.
+// Accounts that never changed their password have no value, so their sessions
+// are untouched.
+UserSchema.pre('save', function () {
+    if (!this.isNew && this.isModified('password')) {
+        this.passwordChangedAt = new Date();
+        this.$locals.passwordChanged = true;
+    }
+});
+
+// The auth middleware caches passwordChangedAt for 60s; drop it so old sessions
+// stop working immediately rather than up to a minute later.
+UserSchema.post('save', async function () {
+    if (this.$locals.passwordChanged) {
+        delete this.$locals.passwordChanged;
+        await cacheService.invalidateUserStatus(String(this._id));
+    }
+});
 
 export default model<IUser>('User', UserSchema);

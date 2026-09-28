@@ -55,23 +55,31 @@ export default async (req: AuthRequest, res: Response, next: NextFunction) => {
         let userIsActive: boolean;
         let userRole: string;
         let userDeletedAt: Date | null;
+        let passwordChangedAt: Date | null;
 
         if (cached) {
             userIsActive = cached.isActive;
             userRole = cached.role;
             userDeletedAt = cached.deletedAt;
+            passwordChangedAt = cached.passwordChangedAt ?? null;
         } else {
             // Cache miss — fetch from database and populate cache
-            const user = await User.findById(req.user.id).select('isActive deletedAt role').lean();
+            const user = await User.findById(req.user.id).select('isActive deletedAt role passwordChangedAt').lean();
             if (!user) return res.status(401).json({ message: 'Unauthorized' });
             userIsActive = user.isActive ?? true;
             userRole = user.role;
             userDeletedAt = user.deletedAt ?? null;
-            cacheService.setUserStatus(req.user.id, { isActive: userIsActive, role: userRole, deletedAt: userDeletedAt }); // fire-and-forget
+            passwordChangedAt = user.passwordChangedAt ?? null;
+            cacheService.setUserStatus(req.user.id, { isActive: userIsActive, role: userRole, deletedAt: userDeletedAt, passwordChangedAt }); // fire-and-forget
         }
 
         if (userDeletedAt) {
             return res.status(401).json({ message: 'Unauthorized' });
+        }
+        // Sessions issued before the latest password change are no longer valid.
+        // Compared in whole seconds, since iat has no sub-second precision.
+        if (passwordChangedAt && req.user.iat < Math.floor(new Date(passwordChangedAt).getTime() / 1000)) {
+            return res.status(401).json({ message: 'Session expired. Please log in again.' });
         }
         if (userIsActive === false) {
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
