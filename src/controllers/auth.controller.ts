@@ -11,6 +11,7 @@ import {getClientIp, logAudit} from '../utils/audit.js';
 import {buildFlexibleRegex, buildPhoneCandidates, normalizeEthiopianPhone} from '../utils/phoneUtils.js';
 import {generateOTP, sendOTP} from '../services/sms.service.js';
 import { cacheService } from '../services/cache.service.js';
+import { issueSession } from '../utils/session.js';
 
 const JWT_SECRET = process.env.JWT_SECRET!;
 
@@ -296,18 +297,23 @@ export const login = async (req: Request, res: Response) => {
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
 
-        const isCustomer = user.role === 'CUSTOMER';
-        const tokenExpiry = isCustomer ? '7d' : '2h';
-        const cookieMaxAge = isCustomer ? 7 * 24 * 60 * 60 * 1000 : 2 * 60 * 60 * 1000;
+        let token: string;
+        if (user.role === 'PROVIDER') {
+            token = issueSession(res, user);
+        } else {
+            const isCustomer = user.role === 'CUSTOMER';
+            const tokenExpiry = isCustomer ? '7d' : '2h';
+            const cookieMaxAge = isCustomer ? 7 * 24 * 60 * 60 * 1000 : 2 * 60 * 60 * 1000;
 
-        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: tokenExpiry });
-        res.cookie('qf_token', token, {
-            httpOnly: true,
-            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-            secure: process.env.NODE_ENV === 'production',
-            maxAge: cookieMaxAge,
-            path: '/'
-        });
+            token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: tokenExpiry });
+            res.cookie('qf_token', token, {
+                httpOnly: true,
+                sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+                secure: process.env.NODE_ENV === 'production',
+                maxAge: cookieMaxAge,
+                path: '/'
+            });
+        }
 
         // Non-blocking audit log (fire-and-forget for better performance)
         void logAudit({

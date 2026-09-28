@@ -45,6 +45,7 @@ app.use(cors({
         }
     },
     credentials: true,
+    exposedHeaders: ['X-Session-Token'],
 }));
 app.use(express.json({
     limit: '10mb',

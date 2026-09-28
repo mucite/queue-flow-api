@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { issueSession } from '../utils/session.js';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
 import User from '../models/User.js';
@@ -16,6 +17,8 @@ const JWT_SECRET = process.env.JWT_SECRET!;
  * Helper: Generate auth token and set cookie for successful 2FA verification
  */
 const generateTokenAndSetCookie = (res: Response, user: any): string => {
+    if (user.role === 'PROVIDER') return issueSession(res, user);
+
     const tokenExpiry = user.role === 'ADMIN' ? '1h' : '8h';
     const token = jwt.sign(
         { id: user._id, role: user.role },

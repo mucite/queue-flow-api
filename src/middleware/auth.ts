@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import User from '../models/User.js';
 import { cacheService } from '../services/cache.service.js';
+import { renewSessionIfDue } from '../utils/session.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -78,6 +79,8 @@ export default async (req: AuthRequest, res: Response, next: NextFunction) => {
 
         req.user.role = userRole;
         req.user.isActive = userIsActive;
+
+        renewSessionIfDue(res, req.user, userRole);
 
         next();
     } catch(err) {
