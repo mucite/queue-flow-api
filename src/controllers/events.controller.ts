@@ -1,8 +1,10 @@
 import { Request, Response } from 'express';
 import { addClient, removeClient } from '../utils/eventBus.js';
+import { verifySession } from '../utils/session.js';
 
 interface AuthRequest extends Request {
     user?: any;
+    sessionToken?: string;
 }
 
 export const connectEvents = async (req: AuthRequest, res: Response) => {
@@ -36,10 +38,29 @@ export const connectEvents = async (req: AuthRequest, res: Response) => {
         safeWrite('event: connected\n');
         safeWrite(`data: ${JSON.stringify({ ok: true })}\n\n`);
 
-        const heartbeatId = setInterval(() => {
+        // Each heartbeat also re-checks the token this connection opened with. When
+        // it is no longer valid the stream is closed rather than flagged as logged
+        // out: the browser reconnects with its current cookie, so a session that
+        // was renewed in the meantime carries on, and a revoked one (logout,
+        // password change, deactivation) is refused with a 401 on reconnect.
+        let checking = false;
+        const heartbeatId = setInterval(async () => {
             if (!safeWrite(': keep-alive\n\n')) {
                 clearInterval(heartbeatId);
                 removeClient(clientId);
+                return;
+            }
+            if (checking || !req.sessionToken) return;
+            checking = true;
+            try {
+                const session = await verifySession(req.sessionToken);
+                if (!session.ok) {
+                    clearInterval(heartbeatId);
+                    removeClient(clientId);
+                    res.end();
+                }
+            } finally {
+                checking = false;
             }
         }, 25000);
 
