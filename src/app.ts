@@ -45,8 +45,16 @@ app.use(cors({
         }
     },
     credentials: true,
-    exposedHeaders: ['X-Session-Token'],
+    exposedHeaders: ['X-Session-Token', 'X-Server-Time'],
 }));
+
+// The server's clock on every response. TVs and counter PCs often run with
+// the wrong time, so they measure how long ago a number was called against
+// this instead of against their own clock.
+app.use((_req, res, next) => {
+    res.setHeader('X-Server-Time', String(Date.now()));
+    next();
+});
 app.use(express.json({
     limit: '10mb',
     verify: (req: any, _res, buf) => { req.rawBody = buf; }
