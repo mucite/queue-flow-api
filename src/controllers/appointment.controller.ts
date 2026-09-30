@@ -338,7 +338,7 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                     }).formatToParts(new Date(appointment.appointmentDate));
                     const hh = timeParts.find(p => p.type === 'hour')?.value ?? '00';
                     const mm = timeParts.find(p => p.type === 'minute')?.value ?? '00';
-                    const ethiopianTime = formatEthiopianTimeForSMS(`${hh}:${mm}`);
+                    const ethiopianTime = formatEthiopianTimeForSMS(`${hh}:${mm}`, lang);
 
                     const woredaText = appointment.woreda || svc.woreda;
                     const locationParts = [

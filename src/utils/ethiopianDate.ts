@@ -54,33 +54,22 @@ function getEthiopianMonthName(month: number): string {
 }
 
 /**
- * Convert 24-hour time to Ethiopian time format
- * Ethiopian time: Day starts at 6 AM (0:00), ends at 5:59 AM next day (23:59)
+ * Clock time for a message, in the reader's language.
+ *
+ * Amharic readers get the Ethiopian clock, which starts counting at 6 AM:
+ * 18:00 is "12:00 ከሌሊቱ", 07:30 is "1:30 ከቀኑ". The hour runs 1-12, never 0;
+ * this used to subtract 18 from 18:00 and print "0:00". English readers get
+ * the 12-hour clock they would read anywhere else, "6:00 PM". Both match what
+ * the app shows (formatEthiopianTimeWithPeriod on the frontend).
  */
-function standardToEthiopianTime(hour: number, minute: number): string {
-    let ethHour: number;
-    let period: string;
-
-    if (hour >= 0 && hour < 6) {
-        // 12 AM - 5:59 AM = Night (6:00-11:59 night)
-        ethHour = hour + 6;
-        period = 'night';
-    } else if (hour >= 6 && hour < 12) {
-        // 6 AM - 11:59 AM = Morning (0:00-5:59 morning)
-        ethHour = hour - 6;
-        period = 'morning';
-    } else if (hour >= 12 && hour < 18) {
-        // 12 PM - 5:59 PM = Afternoon (6:00-11:59 afternoon)
-        ethHour = hour - 6;
-        period = 'afternoon';
-    } else {
-        // 6 PM - 11:59 PM = Night (0:00-5:59 night)
-        ethHour = hour - 18;
-        period = 'night';
+function formatClockTime(hour: number, minute: number, lang: 'am' | 'en'): string {
+    const mm = String(minute).padStart(2, '0');
+    if (lang === 'am') {
+        const ethHour = (hour + 18) % 24; // 06:00 is hour 0 of the Ethiopian day
+        const period = ethHour < 12 ? 'ከቀኑ' : 'ከሌሊቱ';
+        return `${ethHour % 12 || 12}:${mm} ${period}`;
     }
-
-    const ethMinute = String(minute).padStart(2, '0');
-    return `${ethHour}:${ethMinute} ${period}`;
+    return `${hour % 12 || 12}:${mm} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
 /**
@@ -103,11 +92,12 @@ export function formatEthiopianDateForSMS(gregorianDate: Date | string): string 
 }
 
 /**
- * Format Ethiopian time for SMS (from HH:MM 24-hour format)
+ * Format a time for a message (from HH:MM, 24-hour, Addis Ababa time)
  */
-export function formatEthiopianTimeForSMS(timeString: string): string {
+export function formatEthiopianTimeForSMS(timeString: string, lang: 'am' | 'en' = 'en'): string {
     const [hourStr, minuteStr] = timeString.split(':');
-    const hour = parseInt(hourStr, 10);
+    // Intl can render midnight as "24" with hour12: false.
+    const hour = parseInt(hourStr, 10) % 24;
     const minute = parseInt(minuteStr, 10);
-    return standardToEthiopianTime(hour, minute);
+    return formatClockTime(hour, minute, lang);
 }
