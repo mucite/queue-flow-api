@@ -24,7 +24,7 @@ interface IService extends Document {
 
     slotInterval?: number;
     deskCount?: number;
-    /** Own name for each desk, by number (index 0 = desk 1), e.g. "204"; blank shows the number */
+    /** Own short label for each desk, by number (index 0 = desk 1), e.g. "204"; blank shows the number */
     deskLabels?: string[];
     dailyCapacity?: number; // Auto-calculated from deskCount + hours + slotInterval
     status?: 'PENDING' | 'ACTIVE' | 'DECLINED';

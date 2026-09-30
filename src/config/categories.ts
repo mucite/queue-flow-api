@@ -47,12 +47,15 @@ export const callPoint = (category?: string | null) => (category && CALL_POINTS[
 /** What a desk is called: its own name ("204") when the provider gave one, else its number. */
 export const deskName = (labels: string[] | null | undefined, desk: number) => labels?.[desk - 1]?.trim() || String(desk);
 
+/** A room's own name is a short label, "204" or "B2", not a description. */
+export const DESK_LABEL_MAX = 8;
+
 /**
- * One name per desk, trimmed and cut to fit a TV line, as long as the desk
+ * One name per desk, trimmed and cut to a short label, as long as the desk
  * count. Empty when none is named, so the numbers show.
  */
 export const cleanDeskLabels = (raw: unknown, count: number): string[] => {
     const list = Array.isArray(raw) ? raw : [];
-    const labels = Array.from({ length: count }, (_, i) => String(list[i] ?? '').trim().slice(0, 24));
+    const labels = Array.from({ length: count }, (_, i) => String(list[i] ?? '').trim().slice(0, DESK_LABEL_MAX).trim());
     return labels.some(Boolean) ? labels : [];
 };
