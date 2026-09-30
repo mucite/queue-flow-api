@@ -410,6 +410,40 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
     }
 };
 
+/**
+ * Where a customer stands in today's line, for their own active bookings:
+ * how many are ahead of them and which numbers are being served now. Only
+ * numbers, never other customers' details; the queue screen shows the same.
+ * People who stepped away are out of the line, so not counted as ahead.
+ */
+const attachQueueInfo = async (items: any[]) => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Addis_Ababa' }).format(new Date());
+    const dayStart = new Date(`${today}T00:00:00.000+03:00`).toISOString();
+    const dayEnd = new Date(`${today}T23:59:59.999+03:00`).toISOString();
+    const isToday = (d: string) => d >= dayStart && d <= dayEnd;
+    const active = items.filter(a => ['SCHEDULED', 'WAITING', 'SERVING'].includes(a.status) && a.serviceId?._id && isToday(a.appointmentDate));
+    const serviceIds = [...new Set(active.map(a => String(a.serviceId._id)))];
+    await Promise.all(serviceIds.map(async id => {
+        const [line, serving] = await Promise.all([
+            Appointment.find({
+                serviceId: id,
+                status: { $in: ['SCHEDULED', 'WAITING'] },
+                appointmentDate: { $gte: dayStart, $lte: dayEnd },
+                onHoldSince: { $exists: false },
+            }).select('queueNumber').lean(),
+            Appointment.find({ serviceId: id, status: 'SERVING', appointmentDate: { $gte: dayStart, $lte: dayEnd } })
+                .select('queueNumber').sort({ calledAt: -1 }).limit(3).lean(),
+        ]);
+        for (const a of active.filter(x => String(x.serviceId._id) === id)) {
+            a.queueInfo = {
+                ahead: a.status === 'SERVING' || a.onHoldSince ? 0 : line.filter(l => l.queueNumber < a.queueNumber).length,
+                nowServing: serving.map(sv => sv.queueNumber),
+            };
+        }
+    }));
+    return items;
+};
+
 export const getAllAppointments = async (req: AuthRequest, res: Response) => {
     try {
         const { serviceId, date, activeOnly, page, limit, status, startDate, endDate, q } = req.query;
@@ -548,6 +582,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                 ]),
                 Appointment.countDocuments(query),
             ]);
+            if (req.user.role === 'CUSTOMER') await attachQueueInfo(items);
             return res.json({ items, total, page: normalizedPage, limit: normalizedLimit });
         }
 
@@ -556,6 +591,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
             { $sort: { appointmentDate: -1 } },
             ...baseAggregation,
         ]);
+        if (req.user.role === 'CUSTOMER') await attachQueueInfo(list);
         res.json(list);
     } catch (error: any) {
         res.status(500).json({ message: error.message });
