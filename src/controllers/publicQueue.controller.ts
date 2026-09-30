@@ -79,7 +79,7 @@ const buildQueuePayload = async (serviceIds: string[]) => {
     // to say which service each number belongs to. Order follows the request.
     // The category lets the screen use the sector's own words: a clinic calls
     // you to a room, a salon to a chair, a bank to a window.
-    const names = await Service.find({ _id: { $in: serviceIds } }).select('name providerName category').lean();
+    const names = await Service.find({ _id: { $in: serviceIds } }).select('name providerName category deskLabels').lean();
     const byId = new Map(names.map(sv => [String(sv._id), sv]));
     const services = serviceIds
         .filter(id => byId.has(id))
@@ -87,6 +87,8 @@ const buildQueuePayload = async (serviceIds: string[]) => {
             _id: id,
             name: byId.get(id)!.name,
             category: byId.get(id)!.category ?? 'OTHER',
+            // Own room or chair names, by desk number; the screen shows these
+            deskLabels: (byId.get(id)! as any).deskLabels ?? [],
             waitingCount: waiting.filter(item => String(item.serviceId) === id).length,
         }));
 

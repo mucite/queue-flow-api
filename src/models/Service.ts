@@ -24,6 +24,8 @@ interface IService extends Document {
 
     slotInterval?: number;
     deskCount?: number;
+    /** Own name for each desk, by number (index 0 = desk 1), e.g. "204"; blank shows the number */
+    deskLabels?: string[];
     dailyCapacity?: number; // Auto-calculated from deskCount + hours + slotInterval
     status?: 'PENDING' | 'ACTIVE' | 'DECLINED';
     providerUserId?: Types.ObjectId;
@@ -88,6 +90,7 @@ const ServiceSchema = new Schema<IService>({
 
     slotInterval: { type: Number, default: 30 },
     deskCount: { type: Number, default: 1 },
+    deskLabels: { type: [String], default: undefined },
     dailyCapacity: { type: Number },
     status: { type: String, enum: ['PENDING', 'ACTIVE', 'DECLINED'], default: 'PENDING' },
     providerUserId: { type: Schema.Types.ObjectId, ref: 'User' },

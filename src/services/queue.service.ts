@@ -8,7 +8,7 @@ import { sendTelegramMessage } from './telegram.service.js';
 import { recordNoShow } from './noShow.service.js';
 import { NO_SHOW_GRACE_MINUTES } from '../config/env.js';
 import { formatTicket } from '../utils/ticket.js';
-import { callPoint } from '../config/categories.js';
+import { callPoint, deskName } from '../config/categories.js';
 
 class QueueService {
     async serveAppointment(
@@ -38,10 +38,10 @@ class QueueService {
             if ((user as any)?.telegramChatId) {
                 // Name the place only when there is one, the sector's way (room,
                 // chair, office, window); otherwise the number is the call
-                const svc = await Service.findById(appointment.serviceId).select('category').lean();
+                const svc = await Service.findById(appointment.serviceId).select('category deskLabels').lean();
                 const point = callPoint((svc as any)?.category);
                 const n = formatTicket(appointment.queueNumber);
-                const desk = appointment.assignedDeskNumber;
+                const desk = appointment.assignedDeskNumber ? deskName((svc as any)?.deskLabels, appointment.assignedDeskNumber) : undefined;
                 const Word = point.en.charAt(0).toUpperCase() + point.en.slice(1);
                 const tgText = (user as any).preferredLanguage === 'am'
                     ? (desk

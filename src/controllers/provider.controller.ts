@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { generateTempPassword } from '../utils/tempPassword.js';
 import User from '../models/User.js';
 import Service from '../models/Service.js';
-import { CATEGORY_VALUES, type ServiceCategory } from '../config/categories.js';
+import { CATEGORY_VALUES, cleanDeskLabels, type ServiceCategory } from '../config/categories.js';
 import { buildUniqueSlug } from '../utils/slug.js';
 import Appointment from '../models/Appointment.js';
 import { sendToRole } from '../utils/eventBus.js';
@@ -339,7 +339,7 @@ export const updateMyProfile = async (req: AuthRequest, res: Response) => {
 export const createProviderService = async (req: AuthRequest, res: Response) => {
     try {
         const {
-            name, category, subCity, woreda, branch, deskCount, slotInterval,
+            name, category, subCity, woreda, branch, deskCount, deskLabels, slotInterval,
             walkInBookingEnabled, maxWalkInsPerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes
@@ -395,6 +395,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             woreda: (typeof woreda === 'string' && woreda.trim()) || provider.providerWoreda,
             providerName: provider.businessName,
             deskCount: Number(deskCount) || 1,
+            deskLabels: cleanDeskLabels(deskLabels, Number(deskCount) || 1),
             slotInterval: Number(slotInterval) || 30,
             status: 'PENDING',
             providerUserId: req.user.id,
@@ -440,7 +441,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
         }
 
         const {
-            name, subCity, woreda, branch, deskCount, slotInterval,
+            name, subCity, woreda, branch, deskCount, deskLabels, slotInterval,
             walkInBookingEnabled, maxWalkInsPerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes, embedAllowedOrigins
@@ -490,6 +491,10 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
                 return res.status(400).json({ message: 'Invalid desk count' });
             }
             service.deskCount = count;
+        }
+        // Room or chair names follow the desk count: extra ones go with the desks
+        if (deskLabels !== undefined || deskCount) {
+            service.deskLabels = cleanDeskLabels(deskLabels ?? service.deskLabels, service.deskCount || 1);
         }
 
         // Update slot interval
@@ -557,7 +562,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         await logProviderAudit(
             req.user.id, 'SERVICE_UPDATE', 'Service', service._id,
-            { name: service.name, changes: { name, subCity, woreda, deskCount, slotInterval } },
+            { name: service.name, changes: { name, subCity, woreda, deskCount, deskLabels, slotInterval } },
             req
         );
 

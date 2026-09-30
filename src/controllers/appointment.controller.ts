@@ -21,7 +21,7 @@ import { sendTelegramMessage } from '../services/telegram.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
 import { canSendConfirmationSms } from '../services/subscription.service.js';
 import { formatTicket } from '../utils/ticket.js';
-import { callPoint } from '../config/categories.js';
+import { callPoint, deskName } from '../config/categories.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -549,6 +549,7 @@ export const getAllAppointments = async (req: AuthRequest, res: Response) => {
                                 mapUrl: { $arrayElemAt: ['$serviceData.mapUrl', 0] },
                                 slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
                                 category: { $arrayElemAt: ['$serviceData.category', 0] },
+                                deskLabels: { $arrayElemAt: ['$serviceData.deskLabels', 0] },
                             },
                             else: null,
                         },
@@ -658,6 +659,8 @@ export const todayAppointments = async (req: AuthRequest, res: Response) => {
                         woreda: { $arrayElemAt: ['$serviceData.woreda', 0] },
                         slotInterval: { $arrayElemAt: ['$serviceData.slotInterval', 0] },
                         category: { $arrayElemAt: ['$serviceData.category', 0] },
+                        deskCount: { $arrayElemAt: ['$serviceData.deskCount', 0] },
+                        deskLabels: { $arrayElemAt: ['$serviceData.deskLabels', 0] },
                     },
                     userId: {
                         _id: { $arrayElemAt: ['$userData._id', 0] },
@@ -722,21 +725,23 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
         }
 
         // Every call names a place, so the TV can say which room or window:
-        // a one-desk service calls to desk 1. Staff serve at the window
-        // assigned to them; a provider names one per serve, and desk 1 when
-        // they don't (a provider working alone). Only staff with no window
-        // assigned call without one.
-        const svc = await Service.findById(appt.serviceId).select('deskCount category').lean();
+        // a one-desk service calls to desk 1. Two ways of working share this:
+        // at a bank each window's own staff member calls to their window,
+        // while at a clinic or salon a receptionist (staff with no window,
+        // or the provider) sends each person to a room or chair they pick.
+        // A provider who picks none is working alone, at desk 1.
+        const svc = await Service.findById(appt.serviceId).select('deskCount deskLabels category').lean();
         const desks = (svc as any)?.deskCount || 1;
+        const requested = Number(req.body?.deskNumber);
+        const picked = Number.isInteger(requested) && requested >= 1 && requested <= desks ? requested : undefined;
         let deskNumber: number | undefined;
         if (desks === 1) {
             deskNumber = 1;
         } else if (req.user.role === 'PROVIDER') {
-            const requested = Number(req.body?.deskNumber);
-            deskNumber = Number.isInteger(requested) && requested >= 1 && requested <= desks ? requested : 1;
+            deskNumber = picked ?? 1;
         } else {
             const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
-            deskNumber = staff?.assignedDeskNumber;
+            deskNumber = staff?.assignedDeskNumber ?? picked;
         }
         // One number at a window at a time. A second call would leave the first
         // on the TV with nobody to finish it, so staff finish (or send back)
@@ -753,7 +758,7 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
             }).select('queueNumber').lean();
             if (current) {
                 return res.status(409).json({
-                    message: `Number ${formatTicket(current.queueNumber)} is still being served${deskNumber ? ` at ${callPoint((svc as any)?.category).en} ${deskNumber}` : ''}. Complete it first.`,
+                    message: `Number ${formatTicket(current.queueNumber)} is still being served${deskNumber ? ` at ${callPoint((svc as any)?.category).en} ${deskName((svc as any)?.deskLabels, deskNumber)}` : ''}. Complete it first.`,
                     code: 'WINDOW_BUSY',
                 });
             }
