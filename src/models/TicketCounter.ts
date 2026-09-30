@@ -5,7 +5,7 @@ import { Schema, model, Types } from 'mongoose';
  * draws from it, so a number is never repeated across services on the same
  * day and one TV screen can show them all without confusion.
  */
-export interface ITicketCounter {
+interface ITicketCounter {
     providerId: Types.ObjectId;
     day: string; // YYYY-MM-DD in Addis Ababa
     last: number;

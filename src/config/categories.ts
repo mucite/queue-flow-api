@@ -10,7 +10,7 @@
  * The web client keeps a matching list (src/data/categories.ts) for icons and
  * Amharic labels; add a sector to both.
  */
-export const SERVICE_CATEGORIES = [
+const SERVICE_CATEGORIES = [
     { value: 'HEALTH', icon: '🏥', label: 'Health & Clinics' },
     { value: 'GOVERNMENT', icon: '🏛️', label: 'Government Offices' },
     { value: 'BANKING', icon: '🏦', label: 'Banking & Finance' },

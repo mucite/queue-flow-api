@@ -23,7 +23,7 @@ const SLIDING_ROLES = new Set(['PROVIDER']);
 // Renew at most once a day to avoid re-signing on every request.
 const RENEW_AFTER = 1 * DAY;
 
-export const sessionTtl = (role: string) => SESSION_TTL[role] ?? 2 * HOUR;
+const sessionTtl = (role: string) => SESSION_TTL[role] ?? 2 * HOUR;
 
 export const issueSession = (res: Response, user: { _id: unknown; role: string }): string => {
     const ttl = sessionTtl(user.role);
