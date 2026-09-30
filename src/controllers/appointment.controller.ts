@@ -721,20 +721,22 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
             return res.status(409).json({ message: `Booked for ${time}. They can be called from then.`, code: 'NOT_YET_DUE' });
         }
 
-        // A window number only means something when the service has more than
-        // one desk; a one-chair barber just calls the number. Staff serve at the
-        // window assigned to them, a provider may name one per serve.
+        // Every call names a place, so the TV can say which room or window:
+        // a one-desk service calls to desk 1. Staff serve at the window
+        // assigned to them; a provider names one per serve, and desk 1 when
+        // they don't (a provider working alone). Only staff with no window
+        // assigned call without one.
         const svc = await Service.findById(appt.serviceId).select('deskCount category').lean();
         const desks = (svc as any)?.deskCount || 1;
         let deskNumber: number | undefined;
-        if (desks > 1) {
-            if (req.user.role === 'PROVIDER') {
-                const requested = Number(req.body?.deskNumber);
-                if (Number.isInteger(requested) && requested >= 1 && requested <= desks) deskNumber = requested;
-            } else {
-                const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
-                deskNumber = staff?.assignedDeskNumber;
-            }
+        if (desks === 1) {
+            deskNumber = 1;
+        } else if (req.user.role === 'PROVIDER') {
+            const requested = Number(req.body?.deskNumber);
+            deskNumber = Number.isInteger(requested) && requested >= 1 && requested <= desks ? requested : 1;
+        } else {
+            const staff = await User.findById(req.user.id).select('assignedDeskNumber').lean();
+            deskNumber = staff?.assignedDeskNumber;
         }
         // One number at a window at a time. A second call would leave the first
         // on the TV with nobody to finish it, so staff finish (or send back)
@@ -745,7 +747,9 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
                 serviceId: appt.serviceId,
                 status: 'SERVING',
                 _id: { $ne: appointmentId },
-                ...(deskNumber ? { assignedDeskNumber: deskNumber } : {}),
+                // One desk: anyone serving is at it, including calls made
+                // before numbers were given to one-desk services
+                ...(deskNumber && desks > 1 ? { assignedDeskNumber: deskNumber } : {}),
             }).select('queueNumber').lean();
             if (current) {
                 return res.status(409).json({
