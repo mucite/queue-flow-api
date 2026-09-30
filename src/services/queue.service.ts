@@ -15,7 +15,7 @@ class QueueService {
         _staffUserId: string,
         deskNumber?: number
     ): Promise<any> {
-        const updateData: any = { status: 'SERVING' };
+        const updateData: any = { status: 'SERVING', calledAt: new Date(), $unset: { arrivedAt: 1, onHoldSince: 1 } };
         if (deskNumber) updateData.assignedDeskNumber = deskNumber;
 
         const appointment = await Appointment.findOneAndUpdate(
@@ -45,6 +45,50 @@ class QueueService {
             console.error('[Queue TG] Serve notification error:', err.message);
         }
 
+        return appointment;
+    }
+
+    /**
+     * The called customer came up to the counter. Only a number being served
+     * can arrive; marking it twice keeps the first time.
+     */
+    async markArrived(appointmentId: string): Promise<any> {
+        const appointment = await Appointment.findOneAndUpdate(
+            { _id: appointmentId, status: 'SERVING', arrivedAt: { $exists: false } },
+            { arrivedAt: new Date() },
+            { returnDocument: 'after', runValidators: true }
+        );
+
+        if (!appointment) {
+            const existing = await Appointment.findById(appointmentId);
+            if (!existing) throw new Error('Appointment not found');
+            if (existing.status === 'SERVING') return existing;
+            throw new Error(`Cannot mark arrived with status: ${existing.status}`);
+        }
+
+        sendQueueUpdate(String(appointment.serviceId));
+        return appointment;
+    }
+
+    /**
+     * The customer steps away mid-visit and will be back (a clinic sends them
+     * for a blood test). Off the TV and out of the line until staff call them
+     * back, which they do by serving them directly.
+     */
+    async holdAppointment(appointmentId: string): Promise<any> {
+        const appointment = await Appointment.findOneAndUpdate(
+            { _id: appointmentId, status: { $in: ['WAITING', 'SERVING'] } },
+            { status: 'WAITING', onHoldSince: new Date(), $unset: { assignedDeskNumber: 1, calledAt: 1, arrivedAt: 1 } },
+            { returnDocument: 'after', runValidators: true }
+        );
+
+        if (!appointment) {
+            const existing = await Appointment.findById(appointmentId);
+            if (!existing) throw new Error('Appointment not found');
+            throw new Error(`Cannot put on hold with status: ${existing.status}`);
+        }
+
+        sendQueueUpdate(String(appointment.serviceId));
         return appointment;
     }
 
@@ -104,7 +148,7 @@ class QueueService {
     async requeueAppointment(appointmentId: string): Promise<any> {
         const appointment = await Appointment.findOneAndUpdate(
             { _id: appointmentId, status: { $in: ['WAITING', 'SERVING'] } },
-            { status: 'WAITING', $unset: { assignedDeskNumber: 1 } },
+            { status: 'WAITING', rejoinedAt: new Date(), $unset: { assignedDeskNumber: 1, calledAt: 1, arrivedAt: 1, onHoldSince: 1 } },
             { returnDocument: 'after', runValidators: true }
         );
 
@@ -124,7 +168,8 @@ class QueueService {
             {
                 status: 'WAITING',
                 noShowRecorded: false,
-                $unset: { cancelledByRole: 1, cancelledAt: 1, assignedDeskNumber: 1 },
+                rejoinedAt: new Date(),
+                $unset: { cancelledByRole: 1, cancelledAt: 1, assignedDeskNumber: 1, calledAt: 1, arrivedAt: 1, onHoldSince: 1 },
             },
             { returnDocument: 'after', runValidators: true }
         );

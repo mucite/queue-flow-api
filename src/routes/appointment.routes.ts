@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createAppointment, todayAppointments, serveAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking } from '../controllers/appointment.controller.js';
+import { createAppointment, todayAppointments, serveAppointment, markArrived, holdAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking } from '../controllers/appointment.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
@@ -94,6 +94,22 @@ router.patch('/:id/serve',
         body('deskNumber').optional({ values: 'null' }).isInt({ min: 1, max: 99 }).withMessage('deskNumber must be a positive number'),
     ]),
     serveAppointment
+);
+
+// PATCH /appointments/:id/arrived - The called customer came up
+router.patch('/:id/arrived',
+    auth,
+    role('STAFF', 'PROVIDER'),
+    validate([validators.mongoId('id')]),
+    markArrived
+);
+
+// PATCH /appointments/:id/hold - Stepped away (e.g. for a test), call back later
+router.patch('/:id/hold',
+    auth,
+    role('STAFF', 'PROVIDER'),
+    validate([validators.mongoId('id')]),
+    holdAppointment
 );
 
 // PATCH /appointments/:id/requeue - Requeue appointment

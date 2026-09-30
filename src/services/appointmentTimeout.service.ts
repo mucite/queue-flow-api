@@ -13,11 +13,31 @@ interface TimeoutStats {
 export const processAppointmentTimeouts = async (): Promise<TimeoutStats> => {
     const cutoff = new Date(Date.now() - NO_SHOW_MARK_AFTER_MINUTES * 60 * 1000).toISOString();
 
-    const expired = await Appointment.find({
+    const candidates = await Appointment.find({
         status: { $in: ['WAITING', 'SCHEDULED'] },
         appointmentDate: { $lt: cutoff },
         noShowRecorded: { $ne: true },
+        // Came in and stepped away (sent for a test): not a no-show
+        onHoldSince: { $exists: false },
     }).lean();
+
+    // A busy day runs late, and people wait in the room past their time. Only
+    // count someone as gone once the queue has passed them: staff called a
+    // higher number after this person's time had come (or after they came
+    // back into the line). Call next always takes
+    // the lowest number that is due, so that only happens when they were
+    // skipped. Earlier days are over either way.
+    const addisDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Addis_Ababa' }).format(new Date(iso));
+    const today = addisDay(new Date().toISOString());
+    const passed = await Promise.all(candidates.map(a =>
+        addisDay(a.appointmentDate) !== today ||
+        Appointment.exists({
+            serviceId: a.serviceId,
+            queueNumber: { $gt: a.queueNumber },
+            calledAt: { $gt: new Date(Math.max(Date.parse(a.appointmentDate), a.rejoinedAt ? new Date(a.rejoinedAt).getTime() : 0)) },
+        }).then(Boolean)
+    ));
+    const expired = candidates.filter((_, i) => passed[i]);
 
     if (expired.length === 0) {
         return { missedCount: 0, blockedCount: 0, warnedCount: 0 };

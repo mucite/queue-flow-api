@@ -60,13 +60,20 @@ const buildQueuePayload = async (serviceIds: string[]) => {
                 status: 1,
                 appointmentDate: 1,
                 assignedDeskNumber: 1,
-                serviceId: 1
+                serviceId: 1,
+                // Plain ISO strings (null when unset), so the response
+                // middleware leaves them alone instead of expanding each
+                // Date into { iso, ethiopian }. The screen only compares times.
+                calledAt: { $dateToString: { date: '$calledAt' } },
+                arrivedAt: { $dateToString: { date: '$arrivedAt' } },
+                onHold: { $gt: ['$onHoldSince', null] }
             }
         }
     ]);
 
     const serving = list.filter(item => item.status === 'SERVING');
-    const waiting = list.filter(item => item.status === 'WAITING');
+    // Someone away for a test isn't in the line the room sees
+    const waiting = list.filter(item => item.status === 'WAITING' && !item.onHold).map(({ onHold, ...item }) => item);
 
     // Every service numbers its queue from 1, so a screen showing several needs
     // to say which service each number belongs to. Order follows the request.

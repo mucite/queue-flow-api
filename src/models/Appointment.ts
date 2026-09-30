@@ -13,6 +13,16 @@ interface IAppointment extends Document {
     woreda?: string;
     slotInterval?: number;
     assignedDeskNumber?: number;
+    // When staff called the number, and when they confirmed the customer came
+    // up. The queue screen turns a call red while it has no arrivedAt.
+    calledAt?: Date;
+    arrivedAt?: Date;
+    // Stepped away mid-visit (e.g. sent for a blood test) and coming back.
+    // Still WAITING, but out of the line: not called next, not timed out.
+    onHoldSince?: Date;
+    // Back in the line after being sent back, returning from a test or an
+    // undone no-show. Calls before this don't count as passing them over.
+    rejoinedAt?: Date;
     cancellationReason?: string;
     cancelledByRole?: 'CUSTOMER' | 'PROVIDER' | 'ADMIN' | 'SYSTEM' | 'STAFF';
     cancelledAt?: Date;
@@ -45,6 +55,10 @@ const AppointmentSchema = new Schema<IAppointment>({
     woreda: String,
     slotInterval: Number,
     assignedDeskNumber: { type: Number },
+    calledAt: { type: Date },
+    arrivedAt: { type: Date },
+    onHoldSince: { type: Date },
+    rejoinedAt: { type: Date },
     cancellationReason: { type: String },
     cancelledByRole: { type: String, enum: ['CUSTOMER', 'PROVIDER', 'ADMIN', 'SYSTEM', 'STAFF'] },
     cancelledAt: { type: Date },

@@ -676,6 +676,14 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
         const dayCheck = assertAppointmentIsToday(appt.appointmentDate);
         if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
 
+        // Called at the booked time or later, never before: someone booked for
+        // 11:00 may not be here yet. A queue running late is fine.
+        const dueAt = new Date(appt.appointmentDate);
+        if (dueAt.getTime() > Date.now()) {
+            const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Addis_Ababa', hour: '2-digit', minute: '2-digit' }).format(dueAt);
+            return res.status(409).json({ message: `Booked for ${time}. They can be called from then.`, code: 'NOT_YET_DUE' });
+        }
+
         // A window number only means something when the service has more than
         // one desk; a one-chair barber just calls the number. Staff serve at the
         // window assigned to them, a provider may name one per serve.
@@ -691,6 +699,24 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
                 deskNumber = staff?.assignedDeskNumber;
             }
         }
+        // One number at a window at a time. A second call would leave the first
+        // on the TV with nobody to finish it, so staff finish (or send back)
+        // the current one first; Complete with auto-next does that in one tap.
+        // A multi-desk service served without a window named is left alone.
+        if (deskNumber || desks === 1) {
+            const current = await Appointment.findOne({
+                serviceId: appt.serviceId,
+                status: 'SERVING',
+                _id: { $ne: appointmentId },
+                ...(deskNumber ? { assignedDeskNumber: deskNumber } : {}),
+            }).select('queueNumber').lean();
+            if (current) {
+                return res.status(409).json({
+                    message: `Number ${formatTicket(current.queueNumber)} is still being served${deskNumber ? ` at window ${deskNumber}` : ''}. Complete it first.`,
+                    code: 'WINDOW_BUSY',
+                });
+            }
+        }
         const updated = await queueService.serveAppointment(appointmentId, req.user.id, deskNumber);
 
         const [service] = await Promise.all([
@@ -699,6 +725,34 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
         ]);
         if (service) invalidateProviderCaches(String(service.providerUserId));
 
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
+    }
+};
+
+export const markArrived = async (req: AuthRequest, res: Response) => {
+    try {
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
+        }
+        const updated = await queueService.markArrived(validation.appointmentId!);
+        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_ARRIVED', 'Appointment', updated._id);
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
+    }
+};
+
+export const holdAppointment = async (req: AuthRequest, res: Response) => {
+    try {
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
+        }
+        const updated = await queueService.holdAppointment(validation.appointmentId!);
+        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_HOLD', 'Appointment', updated._id);
         res.json(updated);
     } catch (error: any) {
         res.status(400).json({ message: error.message });
