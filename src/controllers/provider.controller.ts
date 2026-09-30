@@ -733,7 +733,7 @@ export const getMyStaff = async (req: AuthRequest, res: Response) => {
             ]
         })
             .populate('assignedServiceId', 'name subCity woreda')
-            .populate('assignedServiceIds', 'name subCity woreda')
+            .populate('assignedServiceIds', 'name subCity woreda category')
             .select(STAFF_SELECT_FIELDS)
             .lean();
         res.json(staff);
@@ -1013,7 +1013,7 @@ export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
 
         const updated = await User.findById(staff._id)
             .populate('assignedServiceId', 'name subCity woreda')
-            .populate('assignedServiceIds', 'name subCity woreda')
+            .populate('assignedServiceIds', 'name subCity woreda category')
             .select(STAFF_SELECT_FIELDS);
 
         res.json(updated);

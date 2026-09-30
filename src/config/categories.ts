@@ -29,3 +29,17 @@ export const CATEGORY_VALUES: ServiceCategory[] = SERVICE_CATEGORIES.map(c => c.
 
 export const CATEGORY_LABELS: Record<string, { icon: string; label: string }> =
     Object.fromEntries(SERVICE_CATEGORIES.map(c => [c.value, { icon: c.icon, label: c.label }]));
+
+/**
+ * What each sector calls the place a number is sent to, matching the web
+ * client's callPoint: a patient goes to room 3, a salon client to chair 3,
+ * a student to office 3, everyone else to window 3.
+ */
+const WINDOW = { en: 'window', am: 'መስኮት', amVerb: 'ይሂዱ' };
+const ROOM = { en: 'room', am: 'ክፍል', amVerb: 'ይግቡ' };
+const CHAIR = { en: 'chair', am: 'ወንበር', amVerb: 'ይሂዱ' };
+const OFFICE = { en: 'office', am: 'ቢሮ', amVerb: 'ይግቡ' };
+const CALL_POINTS: Record<string, { en: string; am: string; amVerb: string }> = {
+    HEALTH: ROOM, BEAUTY: CHAIR, EDUCATION: OFFICE, LEGAL: OFFICE,
+};
+export const callPoint = (category?: string | null) => (category && CALL_POINTS[category]) || WINDOW;

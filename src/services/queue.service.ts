@@ -8,6 +8,7 @@ import { sendTelegramMessage } from './telegram.service.js';
 import { recordNoShow } from './noShow.service.js';
 import { NO_SHOW_GRACE_MINUTES } from '../config/env.js';
 import { formatTicket } from '../utils/ticket.js';
+import { callPoint } from '../config/categories.js';
 
 class QueueService {
     async serveAppointment(
@@ -33,12 +34,22 @@ class QueueService {
         sendQueueUpdate(String(appointment.serviceId));
 
         try {
-            const user = await User.findById(appointment.userId).select('telegramChatId').lean();
+            const user = await User.findById(appointment.userId).select('telegramChatId preferredLanguage').lean();
             if ((user as any)?.telegramChatId) {
-                // Name the window only when there is one; otherwise the number is the call
-                const tgText = appointment.assignedDeskNumber
-                    ? `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue number <b>${formatTicket(appointment.queueNumber)}</b> → Window <b>${appointment.assignedDeskNumber}</b>\nPlease come to window ${appointment.assignedDeskNumber} now.`
-                    : `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue number <b>${formatTicket(appointment.queueNumber)}</b>\nPlease come in now.`;
+                // Name the place only when there is one, the sector's way (room,
+                // chair, office, window); otherwise the number is the call
+                const svc = await Service.findById(appointment.serviceId).select('category').lean();
+                const point = callPoint((svc as any)?.category);
+                const n = formatTicket(appointment.queueNumber);
+                const desk = appointment.assignedDeskNumber;
+                const Word = point.en.charAt(0).toUpperCase() + point.en.slice(1);
+                const tgText = (user as any).preferredLanguage === 'am'
+                    ? (desk
+                        ? `🔔 <b>ተራዎ ደርሷል!</b>\n\n🎫 የወረፋ ቁጥር <b>${n}</b> → <b>${point.am} ${desk}</b>\nአሁን ወደ ${point.am} ${desk} ${point.amVerb}።`
+                        : `🔔 <b>ተራዎ ደርሷል!</b>\n\n🎫 የወረፋ ቁጥር <b>${n}</b>\nእባክዎ አሁን ይቅረቡ።`)
+                    : (desk
+                        ? `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue number <b>${n}</b> → ${Word} <b>${desk}</b>\nPlease go to ${point.en} ${desk} now.`
+                        : `🔔 <b>It's Your Turn!</b>\n\n🎫 Queue number <b>${n}</b>\nPlease come in now.`);
                 await sendTelegramMessage((user as any).telegramChatId, tgText, 'HTML');
             }
         } catch (err: any) {

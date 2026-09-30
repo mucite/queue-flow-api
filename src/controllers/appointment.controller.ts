@@ -21,6 +21,7 @@ import { sendTelegramMessage } from '../services/telegram.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
 import { canSendConfirmationSms } from '../services/subscription.service.js';
 import { formatTicket } from '../utils/ticket.js';
+import { callPoint } from '../config/categories.js';
 
 interface AuthRequest extends Request { user?: any }
 
@@ -723,7 +724,7 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
         // A window number only means something when the service has more than
         // one desk; a one-chair barber just calls the number. Staff serve at the
         // window assigned to them, a provider may name one per serve.
-        const svc = await Service.findById(appt.serviceId).select('deskCount').lean();
+        const svc = await Service.findById(appt.serviceId).select('deskCount category').lean();
         const desks = (svc as any)?.deskCount || 1;
         let deskNumber: number | undefined;
         if (desks > 1) {
@@ -748,7 +749,7 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
             }).select('queueNumber').lean();
             if (current) {
                 return res.status(409).json({
-                    message: `Number ${formatTicket(current.queueNumber)} is still being served${deskNumber ? ` at window ${deskNumber}` : ''}. Complete it first.`,
+                    message: `Number ${formatTicket(current.queueNumber)} is still being served${deskNumber ? ` at ${callPoint((svc as any)?.category).en} ${deskNumber}` : ''}. Complete it first.`,
                     code: 'WINDOW_BUSY',
                 });
             }
