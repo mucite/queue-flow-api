@@ -12,3 +12,4 @@ tests
 .idea
 coverage
 *.log
+cloudflare

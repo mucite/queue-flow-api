@@ -16,6 +16,7 @@ import {
 import { TIERS, TierKey, listTiers, computeBillingAmount } from '../config/tiers.js';
 import { FRONTEND_URL } from '../config/env.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
+import { notifyOwner } from '../services/ownerMail.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -269,6 +270,17 @@ async function finalizeSubscriptionPayment(payment: any) {
         details: { tier: payment.tier, months: payment.months, amount: payment.amount },
         status: 'SUCCESS',
     });
+
+    void User.findById(payment.providerId).select('businessName phone').lean()
+        .then(provider => notifyOwner(`Payment: ${payment.amount} ETB from ${provider?.businessName || 'a provider'}`, [
+            `${provider?.businessName || 'A provider'} paid ${payment.amount} ETB.`,
+            '',
+            `Plan: ${payment.tier} for ${payment.months} month${payment.months === 1 ? '' : 's'}`,
+            `Phone: ${provider?.phone || '-'}`,
+            `Chapa reference: ${payment.chapaReference}`,
+            `Active until: ${sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toISOString().slice(0, 10) : '-'}`,
+        ]))
+        .catch(err => console.error('[owner-mail] payment notice failed:', err));
 }
 
 export const adminListSubscriptions = async (_req: AuthRequest, res: Response) => {

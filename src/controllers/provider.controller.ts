@@ -12,6 +12,7 @@ import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { notifyProviderApplicationReceived } from '../services/providerNotification.service.js';
+import { notifyOwner } from '../services/ownerMail.service.js';
 import { logAuditAction, validateServiceHours as validateServiceHoursHelper } from '../utils/controllerHelpers.js';
 
 // ============================================================================
@@ -235,6 +236,18 @@ export const registerProvider = async (req: Request, res: Response) => {
         void notifyProviderApplicationReceived(provider._id)
             .then(r => { if (!r.delivered) console.warn(`[provider-pending] not delivered to ${provider._id}: ${r.error}`); })
             .catch(err => console.error('[provider-pending] notify failed:', err));
+
+        void notifyOwner(`New provider: ${businessName}`, [
+            `${String(businessName).trim()} signed up and is waiting for approval.`,
+            '',
+            `Owner: ${[firstName, fatherName].filter(Boolean).join(' ')}`,
+            `Phone: ${normalizedPhone}`,
+            ...(email ? [`Email: ${email}`] : []),
+            `Category: ${category || 'OTHER'}`,
+            `Sub-city: ${subCity}`,
+            `Services: ${services.join(', ')}`,
+            ...(validTier ? [`Wants plan: ${validTier}`] : []),
+        ]);
 
         // Audit log
         await logProviderAudit(

@@ -1,0 +1,17 @@
+name = "teraye-owner-mail"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+
+# Mail can only go to this address: it must be a verified destination under
+# Email Routing on the sender's zone.
+[[send_email]]
+name = "MAIL"
+destination_address = "musie.kebede.gizaw@gmail.com"
+
+[vars]
+# Any address on a zone with Email Routing enabled
+FROM_ADDRESS = "notify@teraye.com"
+TO_ADDRESS = "musie.kebede.gizaw@gmail.com"
+
+# Secret, shared with the API's OWNER_MAIL_SECRET:
+#   wrangler secret put SHARED_SECRET
