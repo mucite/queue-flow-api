@@ -16,7 +16,7 @@ import {
 import { TIERS, TierKey, listTiers, computeBillingAmount } from '../config/tiers.js';
 import { FRONTEND_URL } from '../config/env.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
-import { notifyOwner } from '../services/ownerMail.service.js';
+import { notifyOwner, ADMIN_URL } from '../services/ownerMail.service.js';
 
 interface AuthRequest extends Request {
     user?: any;
@@ -272,14 +272,23 @@ async function finalizeSubscriptionPayment(payment: any) {
     });
 
     void User.findById(payment.providerId).select('businessName phone').lean()
-        .then(provider => notifyOwner(`Payment: ${payment.amount} ETB from ${provider?.businessName || 'a provider'}`, [
-            `${provider?.businessName || 'A provider'} paid ${payment.amount} ETB.`,
-            '',
-            `Plan: ${payment.tier} for ${payment.months} month${payment.months === 1 ? '' : 's'}`,
-            `Phone: ${provider?.phone || '-'}`,
-            `Chapa reference: ${payment.chapaReference}`,
-            `Active until: ${sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toISOString().slice(0, 10) : '-'}`,
-        ]))
+        .then(provider => {
+            const name = provider?.businessName || 'A provider';
+            return notifyOwner({
+                subject: `Payment: ${payment.amount} ETB from ${name}`,
+                title: `${payment.amount} ETB received`,
+                intro: `${name} paid for the ${payment.tier} plan through Chapa.`,
+                rows: [
+                    ['Business', name],
+                    ['Amount', `${payment.amount} ETB`],
+                    ['Plan', `${payment.tier}, ${payment.months} month${payment.months === 1 ? '' : 's'}`],
+                    ['Active until', sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toISOString().slice(0, 10) : '-'],
+                    ['Phone', provider?.phone || '-'],
+                    ['Chapa reference', String(payment.chapaReference)],
+                ],
+                action: { label: 'View subscriptions', url: `${ADMIN_URL}/subscriptions` },
+            });
+        })
         .catch(err => console.error('[owner-mail] payment notice failed:', err));
 }
 

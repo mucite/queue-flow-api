@@ -12,7 +12,7 @@ import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { notifyProviderApplicationReceived } from '../services/providerNotification.service.js';
-import { notifyOwner } from '../services/ownerMail.service.js';
+import { notifyOwner, ADMIN_URL } from '../services/ownerMail.service.js';
 import { logAuditAction, validateServiceHours as validateServiceHoursHelper } from '../utils/controllerHelpers.js';
 
 // ============================================================================
@@ -237,17 +237,23 @@ export const registerProvider = async (req: Request, res: Response) => {
             .then(r => { if (!r.delivered) console.warn(`[provider-pending] not delivered to ${provider._id}: ${r.error}`); })
             .catch(err => console.error('[provider-pending] notify failed:', err));
 
-        void notifyOwner(`New provider: ${businessName}`, [
-            `${String(businessName).trim()} signed up and is waiting for approval.`,
-            '',
-            `Owner: ${[firstName, fatherName].filter(Boolean).join(' ')}`,
-            `Phone: ${normalizedPhone}`,
-            ...(email ? [`Email: ${email}`] : []),
-            `Category: ${category || 'OTHER'}`,
-            `Sub-city: ${subCity}`,
-            `Services: ${services.join(', ')}`,
-            ...(validTier ? [`Wants plan: ${validTier}`] : []),
-        ]);
+        const name = String(businessName).trim();
+        void notifyOwner({
+            subject: `New provider: ${name}`,
+            title: 'New provider signed up',
+            intro: `${name} registered and is waiting for your approval.`,
+            rows: [
+                ['Business', name],
+                ['Owner', [firstName, fatherName].filter(Boolean).join(' ') || '-'],
+                ['Phone', normalizedPhone],
+                ...(email ? [['Email', String(email)] as [string, string]] : []),
+                ['Category', category || 'OTHER'],
+                ['Sub-city', String(subCity)],
+                ['Services', services.join(', ')],
+                ...(validTier ? [['Wants plan', validTier] as [string, string]] : []),
+            ],
+            action: { label: 'Review application', url: `${ADMIN_URL}/providers` },
+        });
 
         // Audit log
         await logProviderAudit(
