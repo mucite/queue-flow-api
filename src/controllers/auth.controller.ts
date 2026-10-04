@@ -24,22 +24,13 @@ export const quickRegister = async (req: Request, res: Response) => {
 
         const normalizedPhone = normalizeEthiopianPhone(phone);
         const existingUser = await User.findOne({ phone: normalizedPhone });
+        // An existing number is told to sign in — never handed a session. This used to sign the caller
+        // in as whoever owned the number, with that account's role, on nothing but the phone number:
+        // anyone who knew an admin's or a provider's phone could become them.
         if (existingUser) {
-            const token = jwt.sign({ id: existingUser._id, role: existingUser.role }, JWT_SECRET, { expiresIn: '2h' });
-            res.cookie('qf_token', token, {
-                httpOnly: true,
-                sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-                secure: process.env.NODE_ENV === 'production',
-                maxAge: 2 * 60 * 60 * 1000,
-                path: '/'
-            });
-
-            return res.status(200).json({
-                token,
-                userId: existingUser._id,
-                role: existingUser.role,
-                message: 'Welcome back!',
-                phoneVerified: existingUser.phoneVerified || false
+            return res.status(409).json({
+                error: 'PHONE_REGISTERED',
+                message: 'This phone number is already registered. Please sign in.'
             });
         }
 
