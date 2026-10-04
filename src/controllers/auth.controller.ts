@@ -251,20 +251,14 @@ export const login = async (req: Request, res: Response) => {
             if (!['ADMIN', 'STAFF', 'CUSTOMER', 'PROVIDER'].includes(normalizedRole)) {
                 return res.status(400).json({ message: 'Invalid role' });
             }
-            if (user.role !== normalizedRole) {
-                // Provide specific message based on role mismatch
-                let message = 'Wrong account type. ';
-                if (normalizedRole === 'CUSTOMER' && user.role !== 'CUSTOMER') {
-                    message += 'Use business login instead.';
-                } else if (normalizedRole !== 'CUSTOMER' && user.role === 'CUSTOMER') {
-                    message += 'Use customer login instead.';
-                } else if (user.role === 'PROVIDER') {
-                    message += 'Providers must use the business login page.';
-                } else {
-                    message += 'Please use the correct login page.';
-                }
-                return res.status(400).json({ message });
-            }
+        }
+
+        // This endpoint is customer-only. Business accounts must go through
+        // /auth/business-login, which is where the 2FA gate lives — signing
+        // them in here (with or without a role in the body) let an admin's
+        // password alone open a session, skipping the authenticator entirely.
+        if (user.role !== 'CUSTOMER') {
+            return res.status(400).json({ message: 'Wrong account type. Use business login instead.' });
         }
 
         // Frozen (declined) and pending accounts are both refused, but only once
@@ -284,36 +278,17 @@ export const login = async (req: Request, res: Response) => {
 
         // Check isActive AFTER role validation
         if (user.isActive === false) {
-            // Provide specific message for providers waiting approval
-            if (user.role === 'PROVIDER') {
-                // The status payload lets the client show where the application
-                // stands instead of only an error string.
-                return res.status(403).json({
-                    error: 'PROVIDER_PENDING',
-                    message: 'Your provider registration is pending admin approval. You will be notified once approved.',
-                    providerStatus: await buildProviderApplicationStatus(String(user._id), 'PENDING')
-                });
-            }
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
 
-        let token: string;
-        if (user.role === 'PROVIDER') {
-            token = issueSession(res, user);
-        } else {
-            const isCustomer = user.role === 'CUSTOMER';
-            const tokenExpiry = isCustomer ? '7d' : '2h';
-            const cookieMaxAge = isCustomer ? 7 * 24 * 60 * 60 * 1000 : 2 * 60 * 60 * 1000;
-
-            token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: tokenExpiry });
-            res.cookie('qf_token', token, {
-                httpOnly: true,
-                sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-                secure: process.env.NODE_ENV === 'production',
-                maxAge: cookieMaxAge,
-                path: '/'
-            });
-        }
+        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
+        res.cookie('qf_token', token, {
+            httpOnly: true,
+            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            maxAge: 7 * 24 * 60 * 60 * 1000,
+            path: '/'
+        });
 
         // Non-blocking audit log (fire-and-forget for better performance)
         void logAudit({

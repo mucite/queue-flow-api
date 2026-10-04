@@ -180,12 +180,13 @@ export const adminLogin = async (req: Request, res: Response) => {
             userAgent: req.headers['user-agent']
         });
 
-        // Staff sign in without 2FA. They work a counter, often on a shared
-        // device, and hold far less than a provider or admin — every action they
-        // can take is scoped to services their provider assigned them. Requiring
-        // an authenticator app there buys little and reliably ends in a shared
-        // phone or a locked-out shift.
-        if (user.role === 'STAFF' && !(user.twoFactorEnabled && user.twoFactorSecret)) {
+        // Staff and providers sign in without 2FA; only admins must enroll.
+        // Staff work a counter, often on a shared device, and every action they
+        // can take is scoped to services their provider assigned them. Providers
+        // run their own queue day to day, and forcing an authenticator on them
+        // was more fatigue than protection. Either one who has already enrolled
+        // keeps being challenged below.
+        if ((user.role === 'STAFF' || user.role === 'PROVIDER') && !(user.twoFactorEnabled && user.twoFactorSecret)) {
             const token = generateTokenAndSetCookie(res, user);
             void logAudit({
                 userId: user._id,
