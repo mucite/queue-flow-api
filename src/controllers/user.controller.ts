@@ -263,24 +263,14 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
 
         const [users, total] = await Promise.all([
             User.find(query)
-                .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt twoFactorEnabled twoFactorSecret')
+                .select('firstName fatherName phone role businessName licenseNumber isActive isFrozen frozenReason createdAt deletedAt')
                 .skip(skip)
                 .limit(limit)
                 .lean(),
             User.countDocuments(query)
         ]);
 
-        // Report 2FA the way login decides it: enabled only with a secret behind
-        // it. The flag alone can be left true without a secret (legacy/manual
-        // records), or stored as the string "false", which .lean() hands back
-        // uncast and truthy — both showed "2FA enabled" for users login treats
-        // as not set up. The secret itself never leaves the server.
-        const items = users.map(({ twoFactorSecret, ...u }: any) => ({
-            ...u,
-            twoFactorEnabled: u.twoFactorEnabled === true && !!twoFactorSecret,
-        }));
-
-        res.json({ items, total, page, limit });
+        res.json({ items: users, total, page, limit });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }

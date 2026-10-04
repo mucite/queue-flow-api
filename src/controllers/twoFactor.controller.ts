@@ -180,13 +180,12 @@ export const adminLogin = async (req: Request, res: Response) => {
             userAgent: req.headers['user-agent']
         });
 
-        // Staff and providers sign in without 2FA; only admins must enroll.
-        // Staff work a counter, often on a shared device, and every action they
-        // can take is scoped to services their provider assigned them. Providers
-        // run their own queue day to day, and forcing an authenticator on them
-        // was more fatigue than protection. Either one who has already enrolled
-        // keeps being challenged below.
-        if ((user.role === 'STAFF' || user.role === 'PROVIDER') && !(user.twoFactorEnabled && user.twoFactorSecret)) {
+        // 2FA is for admins only. Staff work a counter, often on a shared
+        // device, and every action they can take is scoped to services their
+        // provider assigned them. Providers run their own queue day to day, and
+        // an authenticator on them was more fatigue than protection. A secret
+        // left over from when they were asked to enroll is ignored.
+        if (user.role !== 'ADMIN') {
             const token = generateTokenAndSetCookie(res, user);
             void logAudit({
                 userId: user._id,
@@ -498,87 +497,5 @@ export const verifyTOTP = async (req: Request, res: Response) => {
     } catch (error: any) {
         console.error('Verify TOTP error:', error);
         return res.status(500).json({ message: 'Verification failed' });
-    }
-};
-
-/**
- * Admin Reset 2FA (ADMIN ONLY)
- * Resets 2FA for a user who is completely locked out
- * POST /auth/admin/reset-2fa
- */
-export const adminReset2FA = async (req: Request, res: Response) => {
-    try {
-        const { userId } = req.body;
-        const adminUser = (req as any).user;
-
-        // Verify admin role
-        if (!adminUser || adminUser.role !== 'ADMIN') {
-            return res.status(403).json({ message: 'Admin access required' });
-        }
-
-        // Find target user
-        const targetUser = await User.findById(userId);
-        if (!targetUser) {
-            return res.status(404).json({ message: 'User not found' });
-        }
-
-        // Don't allow resetting 2FA for another ADMIN (security measure)
-        if (targetUser.role === 'ADMIN') {
-            return res.status(403).json({
-                message: 'Cannot reset 2FA for admin accounts. Contact system administrator.'
-            });
-        }
-
-        // Reset 2FA settings
-        targetUser.twoFactorSecret = undefined;
-        targetUser.twoFactorEnabled = false;
-        targetUser.twoFactorBackupCodes = [];
-        await targetUser.save();
-
-        // Log audit trail
-        void logAudit({
-            userId: adminUser.id,
-            userRole: 'ADMIN',
-            action: '2FA_RESET_BY_ADMIN',
-            resource: 'User',
-            resourceId: targetUser._id,
-            details: {
-                targetUserPhone: targetUser.phone,
-                targetUserRole: targetUser.role,
-                adminPhone: adminUser.phone,
-                reason: 'Admin reset - user locked out'
-            },
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent']
-        });
-
-        await logSecurityEvent({
-            type: '2FA_RESET',
-            userId: String(targetUser._id),
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent'],
-            path: req.originalUrl,
-            method: req.method,
-            message: '2FA reset by admin',
-            meta: {
-                adminId: String(adminUser.id),
-                targetPhone: targetUser.phone
-            }
-        });
-
-        return res.json({
-            message: '2FA has been reset successfully',
-            user: {
-                id: targetUser._id,
-                phone: targetUser.phone,
-                role: targetUser.role,
-                firstName: targetUser.firstName,
-                twoFactorEnabled: false
-            },
-            note: 'User will be required to set up 2FA again on next login'
-        });
-    } catch (error: any) {
-        console.error('Admin reset 2FA error:', error);
-        return res.status(500).json({ message: 'Failed to reset 2FA' });
     }
 };

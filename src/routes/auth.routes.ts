@@ -4,8 +4,7 @@ import {
     adminLogin,
     setup2FA,
     verify2FASetup,
-    verifyTOTP,
-    adminReset2FA
+    verifyTOTP
 } from '../controllers/twoFactor.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
@@ -132,15 +131,6 @@ router.post('/verify-totp',
         body('code').isLength({ min: 6, max: 6 }).withMessage('Code must be 6 digits'),
     ]),
     verifyTOTP
-);
-
-router.post('/admin/reset-2fa',
-    auth,
-    role('ADMIN'),
-    validate([
-        body('userId').isMongoId().withMessage('Invalid user ID'),
-    ]),
-    adminReset2FA
 );
 
 export default router;
