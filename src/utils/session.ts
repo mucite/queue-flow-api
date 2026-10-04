@@ -7,21 +7,25 @@ import { cacheService } from '../services/cache.service.js';
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 
-// Session lifetime per role, in seconds. Providers get a long sliding session so
-// they stay signed in on their own device; admins stay short-lived.
+// Session lifetime per role, in seconds — how long a session may sit unused. Every role slides
+// (below), so these are idle limits, not hard cutoffs. They were hard cutoffs for everyone but
+// providers — admin 1h, staff 8h, customer 7d — so closing the browser, or coming back the next
+// day, meant signing in again. Admins, who can reach every provider, keep the shortest window.
 const SESSION_TTL: Record<string, number> = {
-    ADMIN: 1 * HOUR,
-    STAFF: 8 * HOUR,
+    ADMIN: 1 * DAY,
+    STAFF: 30 * DAY,
     PROVIDER: 30 * DAY,
-    CUSTOMER: 7 * DAY,
+    CUSTOMER: 30 * DAY,
 };
 
 // Roles whose session is renewed on activity, so it only ends after
 // SESSION_TTL of inactivity (or an explicit logout / deactivation).
-const SLIDING_ROLES = new Set(['PROVIDER']);
+const SLIDING_ROLES = new Set(['ADMIN', 'STAFF', 'PROVIDER', 'CUSTOMER']);
 
-// Renew at most once a day to avoid re-signing on every request.
+// Renew at most once a day to avoid re-signing on every request — or at half the lifetime, for a
+// session shorter than two days (an admin's day would otherwise renew on every request).
 const RENEW_AFTER = 1 * DAY;
+const renewAfter = (ttl: number) => Math.min(RENEW_AFTER, Math.floor(ttl / 2));
 
 const sessionTtl = (role: string) => SESSION_TTL[role] ?? 2 * HOUR;
 
@@ -46,7 +50,7 @@ export const issueSession = (res: Response, user: { _id: unknown; role: string }
 export const renewSessionIfDue = (res: Response, payload: { id: string; exp?: number }, role: string) => {
     if (!SLIDING_ROLES.has(role) || !payload.exp) return;
     const remaining = payload.exp - Math.floor(Date.now() / 1000);
-    if (remaining > sessionTtl(role) - RENEW_AFTER) return;
+    if (remaining > sessionTtl(role) - renewAfter(sessionTtl(role))) return;
     issueSession(res, { _id: payload.id, role });
 };
 

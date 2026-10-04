@@ -16,26 +16,10 @@ const JWT_SECRET = process.env.JWT_SECRET!;
 /**
  * Helper: Generate auth token and set cookie for successful 2FA verification
  */
-const generateTokenAndSetCookie = (res: Response, user: any): string => {
-    if (user.role === 'PROVIDER') return issueSession(res, user);
-
-    const tokenExpiry = user.role === 'ADMIN' ? '1h' : '8h';
-    const token = jwt.sign(
-        { id: user._id, role: user.role },
-        JWT_SECRET,
-        { expiresIn: tokenExpiry }
-    );
-
-    res.cookie('qf_token', token, {
-        httpOnly: true,
-        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: user.role === 'ADMIN' ? 60 * 60 * 1000 : 8 * 60 * 60 * 1000,
-        path: '/'
-    });
-
-    return token;
-};
+// Every role through issueSession, which renews while the session is used. Staff and admins had a
+// fixed 8h / 1h token here, so coming back the next day — or an hour later, for an admin — meant
+// signing in again.
+const generateTokenAndSetCookie = (res: Response, user: any): string => issueSession(res, user);
 
 // In-memory store for temporary 2FA setup secrets (replace with Redis in production)
 const setupSecrets = new Map<string, { secret: string, expiry: number }>();

@@ -44,14 +44,8 @@ export const quickRegister = async (req: Request, res: Response) => {
             verificationStatus: 'NONE'
         });
 
-        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '2h' });
-        res.cookie('qf_token', token, {
-            httpOnly: true,
-            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-            secure: process.env.NODE_ENV === 'production',
-            maxAge: 2 * 60 * 60 * 1000,
-            path: '/'
-        });
+        // The same session every other login issues — renewed while used, see utils/session.
+        const token = issueSession(res, user);
 
         void logAudit({
             userId: user._id,
@@ -272,14 +266,9 @@ export const login = async (req: Request, res: Response) => {
             return res.status(403).json({ message: 'Account deactivated. Contact support.' });
         }
 
-        const token = jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
-        res.cookie('qf_token', token, {
-            httpOnly: true,
-            sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-            secure: process.env.NODE_ENV === 'production',
-            maxAge: 7 * 24 * 60 * 60 * 1000,
-            path: '/'
-        });
+        // A renewing session, like every other login (utils/session). This was a fixed 7-day token, so
+        // even a customer who used the app daily was signed out a week after signing in.
+        const token = issueSession(res, user);
 
         // Non-blocking audit log (fire-and-forget for better performance)
         void logAudit({
