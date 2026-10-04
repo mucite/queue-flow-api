@@ -854,11 +854,10 @@ export const upgradeToOnline = async (req: Request, res: Response) => {
         user.phoneVerifiedAt = new Date();
         await user.save();
 
-        const token = jwt.sign(
-            { id: user._id.toString(), role: user.role },
-            process.env.JWT_SECRET || 'default-secret-key',
-            { expiresIn: '30d' }
-        );
+        // The same renewing session as every other login, signed with the real secret. This fell back
+        // to a hardcoded 'default-secret-key' when JWT_SECRET was unset — a secret anyone can read here,
+        // and so a token anyone could forge.
+        const token = issueSession(res, user);
 
         res.status(200).json({
             message: 'Account upgraded successfully! You can now book online.',
