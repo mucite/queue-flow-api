@@ -23,6 +23,8 @@ interface IUser extends Document {
     providerSubCity?: string;
     providerWoreda?: string;
     businessName?: string;
+    // Secret in the ticket kiosk's link: whoever has it can print tickets
+    ticketKioskToken?: string;
     licenseNumber?: string;
     address?: string;
     buildingName?: string;
@@ -87,6 +89,7 @@ const UserSchema = new Schema<IUser>({
     providerSubCity: { type: String },
     providerWoreda: { type: String },
     businessName: { type: String },
+    ticketKioskToken: { type: String, unique: true, sparse: true },
     licenseNumber: { type: String, unique: true, sparse: true },
     address: { type: String },
     buildingName: { type: String },

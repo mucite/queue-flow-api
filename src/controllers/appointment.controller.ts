@@ -29,7 +29,6 @@ interface AuthRequest extends Request { user?: any }
 // widening to string[], which Mongoose's typed filters reject in $in.
 const UNCOMPLETED_STATUSES = ['SCHEDULED', 'WAITING', 'SERVING'] as const;
 const GLOBAL_ACTIVE_BOOKING_LIMIT = 5;
-const WALK_IN_DAILY_CAP_PER_STAFF = 20;
 
 const normalizeIdNumber = (raw?: string) =>
     typeof raw === 'string' ? raw.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
@@ -711,15 +710,17 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
         const appointmentId = validation.appointmentId!;
-        const appt = await Appointment.findById(appointmentId).select('appointmentDate serviceId').lean();
+        const appt = await Appointment.findById(appointmentId).select('appointmentDate serviceId bookingType').lean();
         if (!appt) return res.status(404).json({ message: 'Appointment not found' });
         const dayCheck = assertAppointmentIsToday(appt.appointmentDate);
         if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
 
         // Called at the booked time or later, never before: someone booked for
-        // 11:00 may not be here yet. A queue running late is fine.
+        // 11:00 may not be here yet. A queue running late is fine. A kiosk
+        // ticket's time is only an estimate and its holder is already here,
+        // so it can be called as soon as a desk is free.
         const dueAt = new Date(appt.appointmentDate);
-        if (dueAt.getTime() > Date.now()) {
+        if (appt.bookingType !== 'WALK_IN' && dueAt.getTime() > Date.now()) {
             const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Addis_Ababa', hour: '2-digit', minute: '2-digit' }).format(dueAt);
             return res.status(409).json({ message: `Booked for ${time}. They can be called from then.`, code: 'NOT_YET_DUE' });
         }
@@ -1003,7 +1004,8 @@ export const cancelAppointment = async (req: AuthRequest, res: Response) => {
 };
 
 /**
- * Staff-assisted booking: STAFF/PROVIDER books on behalf of a walk-in citizen.
+ * Staff-assisted booking: STAFF/PROVIDER books a later day on behalf of a citizen.
+ * Today is walk-in tickets only (walkInTicket.service).
  */
 export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
     try {
@@ -1048,42 +1050,11 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         }
         const validService = service!;
 
-        // Provider-level walk-in controls. Admins bypass; providers/staff are gated.
+        // Staff and providers book only for the services they run
         if (req.user.role === 'STAFF' || req.user.role === 'PROVIDER') {
             const scope = await loadProviderScope(req.user.id, req.user.role);
             if (!scope || !scope.serviceIds.some(id => String(id) === String(validService._id))) {
-                return res.status(403).json({ error: 'FORBIDDEN', message: 'You can only book walk-ins for your own services' });
-            }
-
-            if ((validService as any).walkInBookingEnabled === false) {
-                return res.status(403).json({
-                    error: 'WALK_IN_DISABLED',
-                    message: 'Walk-in booking is disabled for this service. Ask the citizen to book online.',
-                });
-            }
-
-            const configuredCap = (validService as any).maxWalkInsPerDay;
-            const cap = typeof configuredCap === 'number' && Number.isFinite(configuredCap)
-                ? configuredCap
-                : WALK_IN_DAILY_CAP_PER_STAFF;
-
-            if (cap > 0) {
-                const todayDay = ethiopianDateOf(new Date());
-                const todayStart = new Date(`${todayDay}T00:00:00.000+03:00`).toISOString();
-                const todayEnd = new Date(`${todayDay}T23:59:59.999+03:00`).toISOString();
-                const walkInsToday = await Appointment.countDocuments({
-                    assistedByStaff: req.user.id,
-                    serviceId: validService._id,
-                    createdAt: { $gte: new Date(todayStart), $lte: new Date(todayEnd) },
-                });
-                if (walkInsToday >= cap) {
-                    return res.status(429).json({
-                        error: 'WALK_IN_CAP_REACHED',
-                        message: `Daily walk-in limit reached (${cap}). Ask the citizen to book online.`,
-                        limit: cap,
-                        current: walkInsToday,
-                    });
-                }
+                return res.status(403).json({ error: 'FORBIDDEN', message: 'You can only book for your own services' });
             }
         }
 
@@ -1105,6 +1076,14 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         }
         if (appointmentDateTime < new Date()) {
             return res.status(400).json({ error: 'Cannot book appointments in the past' });
+        }
+        // Someone here today takes a ticket (kiosk, or Print ticket on the
+        // staff screen); booking by hand is for a later day
+        if (ethiopianDateOf(appointmentDateTime) <= ethiopianDateOf(new Date())) {
+            return res.status(400).json({
+                error: 'TODAY_USE_TICKET',
+                message: 'For today, give a walk-in ticket instead. Appointments by hand are for a later day.',
+            });
         }
 
         if (validService.providerUserId) {
