@@ -1266,6 +1266,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         }
 
         const queueNumber = await nextTicketNumber((validService as any).providerUserId, ethiopianDateOf(appointmentDateTime));
+        // Booked today at the desk: the customer is here and has the number on
+        // paper, so no "your turn is near" SMS or Telegram for them
+        const walkInToday = ethiopianDateOf(appointmentDateTime) === ethiopianDateOf(new Date());
 
         const appointment = await Appointment.create({
             userId: citizen._id,
@@ -1273,9 +1276,10 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             appointmentDate: appointmentDateTime.toISOString(),
             appointmentTime,
             queueNumber,
-            status: ethiopianDateOf(appointmentDateTime) === ethiopianDateOf(new Date()) ? 'WAITING' : 'SCHEDULED',
+            status: walkInToday ? 'WAITING' : 'SCHEDULED',
             bookingType: 'APPOINTMENT',
             assistedByStaff: req.user.id,
+            smartSmsSent: walkInToday,
             needsAssistance: Boolean(needsAssistance),
             providerName: validService.providerName,
             subCity: validService.subCity,
