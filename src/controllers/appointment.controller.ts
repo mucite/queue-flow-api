@@ -1128,10 +1128,20 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
 
         let citizen = await User.findOne({ phone: normalizedPhone });
         if (!citizen) {
+            // A new customer's account needs their name; an existing one is
+            // found by phone and keeps the name it has
+            const firstName = typeof citizenFirstName === 'string' ? citizenFirstName.trim() : '';
+            const fatherName = typeof citizenFatherName === 'string' ? citizenFatherName.trim() : '';
+            if (!firstName || !fatherName) {
+                return res.status(400).json({
+                    error: 'NAME_REQUIRED',
+                    message: 'First name and father name are required for a new customer.',
+                });
+            }
             try {
                 citizen = await User.create({
-                    firstName: citizenFirstName || 'Citizen',
-                    fatherName: citizenFatherName || '',
+                    firstName,
+                    fatherName,
                     phone: normalizedPhone,
                     role: 'CUSTOMER',
                     phoneVerified: true,
