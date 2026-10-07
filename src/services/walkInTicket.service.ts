@@ -16,17 +16,25 @@ import { invalidateProviderCaches } from '../utils/providerQueries.js';
  * share the day's capacity and the online calendar sees the time as taken.
  * When no slot is left before closing, no ticket is printed: better to say so
  * at the door than to hand out a number that will not be served today.
+ *
+ * Nor are numbers handed out for hours ahead: someone taking a pile of early
+ * numbers at opening to sell to the people behind them would otherwise empty
+ * the day. A ticket is for roughly the next two hours; past that the kiosk
+ * says when to come back.
  */
 
 const TZ = 'Africa/Addis_Ababa';
 const ACTIVE = ['SCHEDULED', 'WAITING', 'SERVING'] as const;
+// How far ahead of now a kiosk ticket may be called
+const MAX_AHEAD_MIN = 120;
 
 export type TicketRefusal =
     | 'KIOSK_DISABLED'   // the business switched kiosk tickets off for this service
     | 'UNAVAILABLE'      // service not active, subscription lapsed or monthly limit hit
     | 'CLOSED_TODAY'     // not a working day
     | 'DAY_FULL'         // no slot left before closing
-    | 'QUOTA_REACHED';   // the service's own daily kiosk-ticket limit
+    | 'QUOTA_REACHED'    // the service's own daily kiosk-ticket limit
+    | 'COME_BACK_LATER'; // the next free time is too far ahead; see retryAt
 
 export interface TicketEstimate {
     ok: true;
@@ -40,7 +48,7 @@ export interface IssuedTicket extends TicketEstimate {
     queueNumber: number;
 }
 
-type Refused = { ok: false; reason: TicketRefusal };
+type Refused = { ok: false; reason: TicketRefusal; retryAt?: string };
 
 const addisDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d);
 
@@ -129,6 +137,9 @@ export const estimateWalkIn = async (service: any): Promise<TicketEstimate | Ref
         const at = Math.ceil(Math.max(slot, earliest) / 5) * 5;
         if (at >= slot + interval) continue;
         if (at >= closeAt) break;
+        if (at - nowMin > MAX_AHEAD_MIN) {
+            return { ok: false, reason: 'COME_BACK_LATER', retryAt: hhmm(Math.ceil((at - MAX_AHEAD_MIN) / 5) * 5) };
+        }
 
         const ahead = times.filter(({ min, a }) => a.status === 'WAITING' && !a.onHoldSince && min <= at).length;
         return { ok: true, at: new Date(`${day}T${hhmm(at)}:00.000+03:00`), time: hhmm(at), ahead };

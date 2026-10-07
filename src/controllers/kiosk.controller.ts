@@ -16,6 +16,7 @@ const REFUSAL_STATUS: Record<TicketRefusal, number> = {
     CLOSED_TODAY: 409,
     DAY_FULL: 409,
     QUOTA_REACHED: 409,
+    COME_BACK_LATER: 409,
 };
 
 const newToken = () => crypto.randomBytes(24).toString('base64url');
@@ -55,6 +56,7 @@ export const getKiosk = async (req: Request, res: Response) => {
                 category: sv.category,
                 available: est.ok,
                 reason: est.ok ? undefined : est.reason,
+                retryAt: est.ok ? undefined : est.retryAt,
                 nextTime: est.ok ? est.time : undefined,
                 waiting: est.ok ? est.ahead : undefined,
             };
@@ -81,7 +83,7 @@ export const issueKioskTicket = async (req: Request, res: Response) => {
         if (!service) return res.status(404).json({ error: 'INVALID_SERVICE' });
 
         const result = await issueWalkInTicket(service);
-        if (!result.ok) return res.status(REFUSAL_STATUS[result.reason]).json({ error: result.reason });
+        if (!result.ok) return res.status(REFUSAL_STATUS[result.reason]).json({ error: result.reason, retryAt: result.retryAt });
 
         void logAudit({
             userId: provider._id,
