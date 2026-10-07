@@ -34,8 +34,6 @@ export const recordNoShow = async (appointmentId: ObjectIdLike, source: 'AUTO_TI
 
     const providerId = service.providerUserId;
     const customerId = appointment.userId;
-    // A walk-in ticket has no person behind it to count against
-    if (!customerId) return { recorded: false, count: 0, warned: false, blocked: false };
 
     try {
         await NoShowRecord.create({

@@ -8,8 +8,7 @@ import { body, query } from 'express-validator';
 
 const router = Router();
 
-// POST /appointments/staff-assisted - Staff books a future appointment for a citizen (no payment).
-// Today is walk-in tickets only, from the kiosk.
+// POST /appointments/staff-assisted - Staff books appointment for citizen (no payment)
 router.post('/staff-assisted',
     auth,
     role('STAFF', 'ADMIN', 'PROVIDER'),

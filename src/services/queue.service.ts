@@ -116,7 +116,7 @@ class QueueService {
             throw new Error(`Cannot complete appointment with status: ${existing.status}`);
         }
 
-        if (appointment.userId) await User.findByIdAndUpdate(appointment.userId, { $inc: { completedAppointments: 1 } });
+        await User.findByIdAndUpdate(appointment.userId, { $inc: { completedAppointments: 1 } });
         sendQueueUpdate(String(appointment.serviceId));
         return appointment;
     }
@@ -125,9 +125,7 @@ class QueueService {
         const appt = await Appointment.findById(appointmentId);
         if (!appt) throw new Error('Appointment not found');
 
-        // A kiosk ticket can be called before its estimated time, so its grace
-        // runs from the call
-        const appointmentTime = new Date(appt.bookingType === 'WALK_IN' && appt.calledAt ? appt.calledAt : appt.appointmentDate).getTime();
+        const appointmentTime = new Date(appt.appointmentDate).getTime();
         const graceMs = NO_SHOW_GRACE_MINUTES * 60 * 1000;
         if (Number.isFinite(appointmentTime) && Date.now() < appointmentTime + graceMs) {
             throw new Error(`Cannot mark as missed until ${NO_SHOW_GRACE_MINUTES} minutes after the appointment time`);
@@ -205,7 +203,7 @@ class QueueService {
         );
 
         if (record) {
-            if (appointment.userId) await User.findByIdAndUpdate(appointment.userId, { $inc: { missedAppointments: -1 } });
+            await User.findByIdAndUpdate(appointment.userId, { $inc: { missedAppointments: -1 } });
         }
 
         sendToUser(String(appointment.userId), 'appointment-reactivated', {
