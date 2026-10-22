@@ -47,10 +47,11 @@ services:
         value: https://teraye.com/api/webhooks/chapa
       - key: SMS_ENABLED
         value: "true"
-      # "true" while another copy of the API still runs the scheduled jobs
-      # against the same database; set to "false" at cutover
+      # The scheduled jobs (reminders, no-shows, renewals) run here. Set to
+      # "true" only while another copy of the API runs them against the same
+      # database, e.g. when moving hosts again
       - key: CRON_DISABLED
-        value: "true"
+        value: "false"
       # Secrets, set in the dashboard (Encrypt), not here:
       #   MONGO_URI  JWT_SECRET  ENCRYPTION_KEY
       #   CHAPA_SECRET_KEY  CHAPA_WEBHOOK_SECRET  CHAPA_RETURN_URL
