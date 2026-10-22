@@ -34,6 +34,25 @@ export function getRedisClient(): any {
     return redisClient;
   }
 
+  // Running without Redis (one instance, nothing worth paying a cache for):
+  // a stand-in that is never 'ready', so every caller takes the fallback it
+  // already has (in-memory rate limits, uncached reads), and that never opens
+  // a connection, so nothing retries against a server that isn't there.
+  if (process.env.REDIS_DISABLED === 'true') {
+    const disabled = () => Promise.reject(new Error('Redis disabled (REDIS_DISABLED=true)'));
+    redisClient = new Proxy({ status: 'end' }, {
+      get: (target: any, prop) => {
+        if (prop in target) return target[prop];
+        if (prop === 'then') return undefined; // not a promise
+        if (prop === 'on' || prop === 'once' || prop === 'off' || prop === 'removeListener') return () => redisClient;
+        if (prop === 'quit' || prop === 'disconnect') return () => Promise.resolve();
+        return disabled;
+      },
+    });
+    console.log('[Redis] Disabled (REDIS_DISABLED=true) — using in-memory fallbacks');
+    return redisClient;
+  }
+
   const mode = getRedisMode();
 
   switch (mode) {

@@ -1,9 +1,11 @@
 # DigitalOcean App Platform spec for the Teraye API.
 #
-# Before creating the app, create the Valkey cluster it binds to
-# (Databases -> Create -> Valkey, Frankfurt, name "teraye-redis").
-# Then: Apps -> Create App -> import this spec, and add every secret listed at
-# the bottom under Settings -> Environment Variables (tick "Encrypt").
+# Apps -> Create App -> import this spec, and add every secret listed at the
+# bottom under Settings -> Environment Variables (tick "Encrypt").
+#
+# Sized for the lowest bill: the $5 instance (the API uses ~65 MB) and no
+# Redis. With one instance the in-memory fallbacks do the same job; add a
+# managed Valkey and REDIS_URL back if this ever runs on more than one.
 #
 # ENCRYPTION_KEY and JWT_SECRET must be the values the API already uses: the
 # first decrypts stored 2FA secrets, the second keeps people signed in.
@@ -19,7 +21,7 @@ services:
       deploy_on_push: true
     dockerfile_path: Dockerfile
     http_port: 5000
-    instance_size_slug: apps-s-1vcpu-1gb
+    instance_size_slug: apps-s-1vcpu-0.5gb
     # Exactly one: the reminder, no-show and subscription cron jobs run inside
     # the process, and a second instance would run each of them twice
     instance_count: 1
@@ -30,8 +32,11 @@ services:
         value: production
       - key: PORT
         value: "5000"
-      - key: REDIS_URL
-        value: ${teraye-redis.DATABASE_URL}
+      - key: REDIS_DISABLED
+        value: "true"
+      # Leave room under the 512 MB instance
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
       - key: FRONTEND_URL
         value: https://teraye.com
       - key: CORS_ORIGIN
@@ -54,8 +59,3 @@ services:
       #   TURNSTILE_SECRET_KEY  OWNER_MAIL_URL  OWNER_MAIL_SECRET  CRON_SECRET
       # plus any other variable the current deployment has set.
 
-databases:
-  - name: teraye-redis
-    engine: VALKEY
-    production: true
-    cluster_name: teraye-redis
