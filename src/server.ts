@@ -72,6 +72,14 @@ validateAndLogEnv();
             };
             console.log(`[Audit] Mode: ${auditMode} - logging ${modeDescriptions[auditMode]}`);
 
+            // A second copy of the API against the same database (a new host
+            // being brought up next to the old one) must not run these too:
+            // every reminder SMS would go out twice
+            if (process.env.CRON_DISABLED === 'true') {
+                console.log('[Cron Job] CRON_DISABLED=true — scheduled jobs not started on this instance');
+                return;
+            }
+
             startAppointmentTimeoutJob();
             console.log('[Cron Job] Appointment timeout job started (runs every 15 minutes)');
 
