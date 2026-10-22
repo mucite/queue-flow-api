@@ -48,6 +48,7 @@ interface IUser extends Document {
     missedAppointments: number;
     isAssistedUser: boolean;
     isWalkInPlaceholder?: boolean;
+    approvalNoticeServiceId?: Types.ObjectId;
     telegramId?: string;
     /**
      * Whether the owner ever chose this password.
@@ -118,6 +119,10 @@ const UserSchema = new Schema<IUser>({
     // only by the patient name on their appointment. Never logs in, never
     // gets SMS, never collects no-shows.
     isWalkInPlaceholder: { type: Boolean, default: false },
+    // The service whose approval carried the one 'your account is approved'
+    // message to this provider. Approval is per service, but the message is
+    // about the account: a clinic with four services got it four times.
+    approvalNoticeServiceId: { type: Schema.Types.ObjectId, ref: 'Service' },
     telegramId: { type: String },
     // Absent on every account that predates this, which is correct: they all
     // set their own password at registration.

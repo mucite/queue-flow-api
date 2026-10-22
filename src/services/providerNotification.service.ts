@@ -5,7 +5,7 @@ import { sendSMS } from './sms.service.js';
 import { sendTelegramMessage } from './telegram.service.js';
 
 type DecisionKind = 'APPROVED' | 'DECLINED';
-type DecisionChannel = 'TELEGRAM' | 'SMS';
+type DecisionChannel = 'TELEGRAM' | 'SMS' | 'COVERED';
 
 /** Give up after this many attempts so a dead phone number stops costing sends. */
 export const MAX_NOTIFY_ATTEMPTS = 6;
@@ -111,6 +111,31 @@ export const notifyProviderDecision = async (opts: {
 
     if (!provider) {
         return recordAttempt({ delivered: false, error: 'provider user not found' });
+    }
+
+    // One approval message per business, however many services are approved.
+    // The first service to claim the provider sends it (and keeps the claim,
+    // so the retry job can resend that same one if it fails); every other
+    // service is recorded as covered. Atomic, so approving four services in a
+    // row still sends once. Declines stay per service: each has its own reason.
+    if (kind === 'APPROVED') {
+        // Businesses approved before this rule have no claim yet, only the
+        // services that were told; those count as having had the message
+        const toldBefore = await Service.exists({
+            providerUserId,
+            _id: { $ne: serviceId },
+            'decisionNotify.kind': 'APPROVED',
+            'decisionNotify.channel': { $in: ['TELEGRAM', 'SMS'] },
+            'decisionNotify.notifiedAt': { $ne: null },
+        });
+        if (toldBefore) return recordAttempt({ delivered: true, channel: 'COVERED' });
+
+        const claimed = await User.findOneAndUpdate(
+            { _id: providerUserId, approvalNoticeServiceId: { $in: [null, serviceId] } },
+            { $set: { approvalNoticeServiceId: serviceId } },
+            { returnDocument: 'after' }
+        ).select('_id').lean();
+        if (!claimed) return recordAttempt({ delivered: true, channel: 'COVERED' });
     }
 
     const lang: Lang = (provider as any).preferredLanguage === 'en' ? 'en' : 'am';

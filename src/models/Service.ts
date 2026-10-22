@@ -64,7 +64,9 @@ interface IService extends Document {
         reason?: string;
         attempts?: number;
         notifiedAt?: Date;
-        channel?: 'TELEGRAM' | 'SMS';
+        // COVERED: another service of the same business already carried the
+        // 'your account is approved' message, so this one sent nothing
+        channel?: 'TELEGRAM' | 'SMS' | 'COVERED';
         lastAttemptAt?: Date;
         lastError?: string;
     };
@@ -137,7 +139,7 @@ const ServiceSchema = new Schema<IService>({
         reason: { type: String },
         attempts: { type: Number, default: 0 },
         notifiedAt: { type: Date },
-        channel: { type: String, enum: ['TELEGRAM', 'SMS'] },
+        channel: { type: String, enum: ['TELEGRAM', 'SMS', 'COVERED'] },
         lastAttemptAt: { type: Date },
         lastError: { type: String }
     },
