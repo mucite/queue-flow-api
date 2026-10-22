@@ -1017,8 +1017,11 @@ export const updateProviderStaff = async (req: AuthRequest, res: Response) => {
             activeServiceIds = staff.assignedServiceIds;
         }
 
-        // Update desk number — reuse already-fetched services when possible
-        if (deskNumber) {
+        // Update desk number — reuse already-fetched services when possible.
+        // null or '' clears it: the staff member then picks a room per call.
+        if (deskNumber === null || deskNumber === '') {
+            staff.assignedDeskNumber = undefined;
+        } else if (deskNumber) {
             const servicesForDesk = assignedServices.length > 0
                 ? assignedServices
                 : await Service.find({ _id: { $in: activeServiceIds } }).select('deskCount');
