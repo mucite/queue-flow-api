@@ -5,15 +5,21 @@
  * run — which is why it is a script rather than something the server does at
  * boot. Re-running it is safe; every call overwrites what was there.
  *
- *   railway run npx tsx scripts/telegram-setup.ts
- *   railway run npx tsx scripts/telegram-setup.ts --webhook
+ * Run locally with the production variables loaded (the bot token, and for
+ * --webhook the webhook secret), e.g. from the env file kept outside the repo:
+ *
+ *   set -a; . ~/.config/teraye/api.env; set +a
+ *   npx tsx scripts/telegram-setup.ts
+ *   npx tsx scripts/telegram-setup.ts --webhook
  */
 
 import 'dotenv/config';
 import { setMyCommands, setChatMenuButton, setWebhook } from '../src/services/telegram.service.js';
 
 const MINI_APP_URL = process.env.TELEGRAM_MINI_APP_URL || 'https://teraye.com/tg';
-const API_ORIGIN = process.env.PUBLIC_API_ORIGIN || 'https://queue-flow-api-production.up.railway.app';
+// Through the site's /api rewrite, so the bot follows the domain wherever the
+// API is hosted
+const API_ORIGIN = process.env.PUBLIC_API_ORIGIN || 'https://teraye.com';
 
 const EN = [
     { command: 'start', description: 'Book an appointment and skip the queue' },

@@ -3,7 +3,7 @@
  *
  * SAFETY: refuses to run unless CONFIRM_WIPE=yes is set.
  *
- * Usage (Railway shell):
+ * Usage (with the target database's MONGO_URI loaded):
  *   CONFIRM_WIPE=yes tsx src/seed/wipeAll.ts
  *
  * After wiping, create the first admin:
