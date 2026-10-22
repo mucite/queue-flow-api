@@ -80,6 +80,22 @@ const previousCardNumber = async (userId: any, providerUserId: any, patientName?
     return last?.cardNumber;
 };
 
+// The stand-in account for this business's walk-ins who have no phone
+const walkInPlaceholder = (providerUserId: any) =>
+    User.findOneAndUpdate(
+        { phone: `walkin-${providerUserId ?? 'none'}` },
+        {
+            $setOnInsert: {
+                firstName: 'Walk-in',
+                fatherName: '(no phone)',
+                role: 'CUSTOMER',
+                isAssistedUser: true,
+                isWalkInPlaceholder: true,
+            },
+        },
+        { upsert: true, returnDocument: 'after' }
+    );
+
 // The services a business user runs the queue for: a provider owns all of
 // their services, staff only the ones they were assigned.
 const loadProviderScope = async (userId: string, role?: string) => {
@@ -293,6 +309,25 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         });
         if (existingBookings >= maxDayCapacity) {
             return res.status(400).json({ message: 'This day is fully booked. Please select another date.', messageAm: 'ይህ ቀን ተሞልቷል። ሌላ ቀን ይምረጡ።' });
+        }
+
+        // A clinic keeps part of the day for people who walk in: past this many
+        // online bookings, the rest are given out at the desk
+        const onlineCap = Number(svc.maxOnlinePerDay) || 0;
+        if (onlineCap > 0) {
+            const onlineToday = await Appointment.countDocuments({
+                serviceId,
+                appointmentDate: { $gte: dayStart, $lt: dayEnd },
+                assistedByStaff: { $exists: false },
+                status: { $ne: 'CANCELLED' },
+            });
+            if (onlineToday >= onlineCap) {
+                return res.status(400).json({
+                    error: 'ONLINE_CAP_REACHED',
+                    message: 'Online booking for this day is full. Please choose another day, or come in and get a number at the desk.',
+                    messageAm: 'የዚህ ቀን የኦንላይን ቀጠሮ ተሞልቷል። ሌላ ቀን ይምረጡ ወይም በአካል መጥተው ተራ ይያዙ።',
+                });
+            }
         }
 
         const daySlotKey = slotDayKey(appointmentDate);
@@ -1075,18 +1110,24 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             needsAssistance,
         } = req.body;
         const patientName = cleanText(req.body.patientName, 80);
+        // Elderly or rural patients often have no phone: they are booked by
+        // name alone and keep the paper ticket
+        const noPhone = req.body.noPhone === true;
         const staffCardNumber = cleanText(req.body.cardNumber, 40);
         const priority: Priority | undefined = PRIORITIES.includes(req.body.priority) ? req.body.priority : undefined;
 
         const appointmentDate = String(rawAppointmentDate || '');
-        if (!citizenPhone || !serviceId || !appointmentDate || !appointmentTime) {
+        if (noPhone && !patientName) {
+            return res.status(400).json({ error: 'PATIENT_NAME_REQUIRED', message: "Patient's name is required when there is no phone." });
+        }
+        if ((!noPhone && !citizenPhone) || !serviceId || !appointmentDate || !appointmentTime) {
             return res.status(400).json({
                 error: 'Missing required fields: citizenPhone, serviceId, appointmentDate, appointmentTime',
             });
         }
 
-        const normalizedPhone = normalizeEthiopianPhone(citizenPhone);
-        if (!/^0[97]\d{8}$/.test(normalizedPhone)) {
+        const normalizedPhone = noPhone ? '' : normalizeEthiopianPhone(citizenPhone);
+        if (!noPhone && !/^0[97]\d{8}$/.test(normalizedPhone)) {
             return res.status(400).json({
                 error: 'Invalid phone number',
                 message: 'Phone number must be 10 digits starting with 09 or 07',
@@ -1203,7 +1244,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             assistedIdHolderName = holder;
         }
 
-        let citizen = await User.findOne({ phone: normalizedPhone });
+        let citizen = noPhone
+            ? await walkInPlaceholder(validService.providerUserId)
+            : await User.findOne({ phone: normalizedPhone });
         if (!citizen) {
             // A new customer's account needs their name; an existing one is
             // found by phone and keeps the name it has
@@ -1248,7 +1291,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        if (validService.providerUserId) {
+        if (validService.providerUserId && !noPhone) {
             const blocked = await isCustomerBlockedForProvider(String(validService.providerUserId), citizen._id);
             if (blocked && !forceBook) {
                 return res.status(403).json({
@@ -1266,7 +1309,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             createdAt: { $gte: ninetyDaysAgo },
         });
 
-        if (recentNoShows >= 3 && !forceBook) {
+        if (!noPhone && recentNoShows >= 3 && !forceBook) {
             return res.status(400).json({
                 error: 'NO_SHOW_WARNING',
                 message: `⚠️ This citizen has ${recentNoShows} no-shows in the past 3 months.`,
@@ -1401,8 +1444,8 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                 appointmentTime,
                 service: validService.name,
                 citizen: {
-                    name: `${citizen.firstName} ${citizen.fatherName}`,
-                    phone: normalizedPhone,
+                    name: noPhone ? patientName : `${citizen.firstName} ${citizen.fatherName}`,
+                    phone: normalizedPhone || null,
                 },
                 patientName: appointment.patientName ?? null,
                 cardNumber: appointment.cardNumber ?? null,

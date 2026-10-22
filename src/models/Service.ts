@@ -46,6 +46,7 @@ interface IService extends Document {
 
     walkInBookingEnabled?: boolean; // when false, staff cannot create walk-in assisted bookings
     maxWalkInsPerDay?: number; // 0 = unlimited, N = cap daily walk-in assisted bookings per staff
+    maxOnlinePerDay?: number; // unset/0 = no cap; N = online bookings per day, the rest kept for walk-ins
 
     // Scam / fraud prevention — per-service opt-in ID binding
     requireIdVerification?: boolean;
@@ -118,6 +119,7 @@ const ServiceSchema = new Schema<IService>({
 
     walkInBookingEnabled: { type: Boolean, default: true },
     maxWalkInsPerDay: { type: Number, min: 0 },
+    maxOnlinePerDay: { type: Number, min: 0 },
 
     requireIdVerification: { type: Boolean, default: false },
     acceptedIdTypes: {

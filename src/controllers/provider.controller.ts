@@ -359,7 +359,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
     try {
         const {
             name, category, subCity, woreda, branch, deskCount, deskLabels, slotInterval,
-            walkInBookingEnabled, maxWalkInsPerDay, address, area, landmark, mapUrl,
+            walkInBookingEnabled, maxWalkInsPerDay, maxOnlinePerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes
         } = req.body;
@@ -429,6 +429,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             breakPeriods: Array.isArray(breakPeriods) ? breakPeriods : [],
             walkInBookingEnabled: walkInBookingEnabled === undefined ? true : Boolean(walkInBookingEnabled),
             ...(maxWalkInsPerDay != null && maxWalkInsPerDay !== '' && { maxWalkInsPerDay: Number(maxWalkInsPerDay) }),
+            ...(maxOnlinePerDay != null && maxOnlinePerDay !== '' && Number(maxOnlinePerDay) >= 0 && { maxOnlinePerDay: Number(maxOnlinePerDay) }),
             requireIdVerification: Boolean(requireIdVerification),
             acceptedIdTypes: (requireIdVerification && Array.isArray(acceptedIdTypes))
                 ? acceptedIdTypes.filter((t: string) => ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'].includes(t))
@@ -461,7 +462,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         const {
             name, subCity, woreda, branch, deskCount, deskLabels, slotInterval,
-            walkInBookingEnabled, maxWalkInsPerDay, address, area, landmark, mapUrl,
+            walkInBookingEnabled, maxWalkInsPerDay, maxOnlinePerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes, embedAllowedOrigins
         } = req.body;
@@ -561,6 +562,16 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
             } else {
                 const cap = Number(maxWalkInsPerDay);
                 if (Number.isFinite(cap) && cap >= 0) service.maxWalkInsPerDay = cap;
+            }
+        }
+
+        // Online booking daily cap (empty string or null = no cap)
+        if (maxOnlinePerDay !== undefined) {
+            if (maxOnlinePerDay === '' || maxOnlinePerDay === null) {
+                service.maxOnlinePerDay = undefined;
+            } else {
+                const cap = Number(maxOnlinePerDay);
+                if (Number.isFinite(cap) && cap >= 0) service.maxOnlinePerDay = cap;
             }
         }
 

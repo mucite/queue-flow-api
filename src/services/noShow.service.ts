@@ -35,6 +35,11 @@ export const recordNoShow = async (appointmentId: ObjectIdLike, source: 'AUTO_TI
     const providerId = service.providerUserId;
     const customerId = appointment.userId;
 
+    // The shared no-phone walk-in stands for many different people; counting
+    // their no-shows together would end up blocking every one of them
+    const customer = await User.findById(customerId).select('isWalkInPlaceholder').lean();
+    if (customer?.isWalkInPlaceholder) return { recorded: false, count: 0, warned: false, blocked: false };
+
     try {
         await NoShowRecord.create({
             providerId,

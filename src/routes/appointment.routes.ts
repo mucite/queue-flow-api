@@ -13,7 +13,9 @@ router.post('/staff-assisted',
     auth,
     role('STAFF', 'ADMIN', 'PROVIDER'),
     validate([
+        body('noPhone').optional().isBoolean(),
         body('citizenPhone')
+            .if((_value: unknown, { req }: any) => req.body.noPhone !== true)
             .matches(/^0[79]\d{8}$/)
             .withMessage('Invalid Ethiopian phone number. Format: 09xxxxxxxx or 07xxxxxxxx'),
         body('citizenFirstName').optional().isString().trim(),

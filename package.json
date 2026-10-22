@@ -17,7 +17,8 @@
     "telegram:setup": "tsx scripts/telegram-setup.ts",
     "backfill:slugs": "tsx scripts/backfill-slugs.ts",
     "release:deleted-identifiers": "tsx scripts/release-deleted-identifiers.ts",
-    "clear:non-admin-2fa": "tsx scripts/clear-non-admin-2fa.ts"
+    "clear:non-admin-2fa": "tsx scripts/clear-non-admin-2fa.ts",
+    "demo:clinic": "tsx scripts/seed-demo-clinic.ts"
   },
   "keywords": [],
   "author": "",

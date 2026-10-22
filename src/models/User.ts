@@ -47,6 +47,7 @@ interface IUser extends Document {
     completedAppointments: number;
     missedAppointments: number;
     isAssistedUser: boolean;
+    isWalkInPlaceholder?: boolean;
     telegramId?: string;
     /**
      * Whether the owner ever chose this password.
@@ -113,6 +114,10 @@ const UserSchema = new Schema<IUser>({
     completedAppointments: { type: Number, default: 0 },
     missedAppointments: { type: Number, default: 0 },
     isAssistedUser: { type: Boolean, default: false },
+    // One per business: stands in for walk-ins with no phone, who are known
+    // only by the patient name on their appointment. Never logs in, never
+    // gets SMS, never collects no-shows.
+    isWalkInPlaceholder: { type: Boolean, default: false },
     telegramId: { type: String },
     // Absent on every account that predates this, which is correct: they all
     // set their own password at registration.

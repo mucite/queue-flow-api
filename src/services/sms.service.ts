@@ -11,6 +11,12 @@ const SMS_ENABLED = process.env.SMS_ENABLED === 'true';
 export const sendSMS = async (to: string, message: string, context?: string): Promise<boolean> => {
     const tag = context ? `[SMS:${context}]` : '[SMS]';
 
+    // Walk-ins without a phone have a placeholder in place of a number
+    if (!/^(\+?251|0)?[79]\d{8}$/.test(to.replace(/\s/g, ''))) {
+        console.log(`${tag} Not a phone number (${to}) — skipping`);
+        return false;
+    }
+
     if (!SMS_ENABLED) {
         console.log(`${tag} SMS_ENABLED=false — skipping send to ${to}`);
         return false;
