@@ -1,0 +1,57 @@
+# DigitalOcean App Platform spec for the Teraye API.
+#
+# Before creating the app, create the Valkey cluster it binds to
+# (Databases -> Create -> Valkey, Frankfurt, name "teraye-redis").
+# Then: Apps -> Create App -> import this spec, and add every secret listed at
+# the bottom under Settings -> Environment Variables (tick "Encrypt").
+#
+# ENCRYPTION_KEY and JWT_SECRET must be the values the API already uses: the
+# first decrypts stored 2FA secrets, the second keeps people signed in.
+
+name: teraye-api
+region: fra
+
+services:
+  - name: api
+    github:
+      repo: mucite/queue-flow-api
+      branch: main
+      deploy_on_push: true
+    dockerfile_path: Dockerfile
+    http_port: 5000
+    instance_size_slug: apps-s-1vcpu-1gb
+    # Exactly one: the reminder, no-show and subscription cron jobs run inside
+    # the process, and a second instance would run each of them twice
+    instance_count: 1
+    health_check:
+      http_path: /api/health
+    envs:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "5000"
+      - key: REDIS_URL
+        value: ${teraye-redis.DATABASE_URL}
+      - key: FRONTEND_URL
+        value: https://teraye.com
+      - key: CORS_ORIGIN
+        value: https://teraye.com,https://www.teraye.com
+      - key: PUBLIC_SITE_URL
+        value: https://teraye.com
+      - key: CHAPA_CALLBACK_URL
+        value: https://teraye.com/api/webhooks/chapa
+      - key: SMS_ENABLED
+        value: "true"
+      # Secrets, set in the dashboard (Encrypt), not here:
+      #   MONGO_URI  JWT_SECRET  ENCRYPTION_KEY
+      #   CHAPA_SECRET_KEY  CHAPA_WEBHOOK_SECRET  CHAPA_RETURN_URL
+      #   AFROMESSAGE_API_KEY  AFROMESSAGE_SENDER_ID  AFROMESSAGE_API_URL
+      #   TELEGRAM_BOT_TOKEN  TELEGRAM_BOT_USERNAME  TELEGRAM_WEBHOOK_SECRET  TELEGRAM_MINI_APP_URL
+      #   TURNSTILE_SECRET_KEY  OWNER_MAIL_URL  OWNER_MAIL_SECRET  CRON_SECRET
+      # plus any other variable the current deployment has set.
+
+databases:
+  - name: teraye-redis
+    engine: VALKEY
+    production: true
+    cluster_name: teraye-redis

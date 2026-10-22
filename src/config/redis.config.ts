@@ -103,8 +103,15 @@ export function getRedisClient(): any {
         lazyConnect: true
       };
 
-      redisClient = new Redis(options);
-      console.log('[Redis] Single node mode initialized');
+      // A managed Redis/Valkey hands out one connection string, with TLS
+      // (rediss://) and a password in it; ioredis reads all of that from the
+      // URL. Host and port stay the way to reach a local one.
+      // Explicit host/port/password would override what the URL says
+      const { host: _host, port: _port, password: _password, ...connection } = options;
+      redisClient = process.env.REDIS_URL
+        ? new Redis(process.env.REDIS_URL, connection)
+        : new Redis(options);
+      console.log(`[Redis] Single node mode initialized${process.env.REDIS_URL ? ' (REDIS_URL)' : ''}`);
       break;
     }
   }
