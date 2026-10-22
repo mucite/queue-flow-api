@@ -218,6 +218,15 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         if (!service) return res.status(404).json({ message: 'Service not found' });
         if ((service as any).deletedAt) return res.status(400).json({ message: 'Service is no longer available', messageAm: 'ይህ አገልግሎት ከእንግዲህ አይገኝም።' });
         if ((service as any).status !== 'ACTIVE') return res.status(400).json({ message: 'Service is not active', messageAm: 'ይህ አገልግሎት አሁን ገቢር አይደለም።' });
+        // A clinic's doctor, lab or pharmacy is reached through the card room,
+        // not booked directly: staff send the patient on, keeping their number
+        if ((service as any).onlineBookingEnabled === false) {
+            return res.status(403).json({
+                error: 'ONLINE_BOOKING_DISABLED',
+                message: 'This service is not booked online. Book the reception / card room, and staff will send you on.',
+                messageAm: 'ይህ አገልግሎት በኦንላይን አይያዝም። የካርድ ክፍል ወይም መቀበያ ቀጠሮ ይያዙ፤ ሰራተኞች ያስተላልፉዎታል።',
+            });
+        }
 
         const providerSub = await getActiveSubscription(String((service as any).providerUserId));
         if (!isSubscriptionActive(providerSub)) {

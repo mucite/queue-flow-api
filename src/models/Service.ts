@@ -45,6 +45,7 @@ interface IService extends Document {
     breakPeriods?: IBreakPeriod[];
 
     walkInBookingEnabled?: boolean; // when false, staff cannot create walk-in assisted bookings
+    onlineBookingEnabled?: boolean; // when false, only staff book it: reached by walk-in or by being sent on (lab, pharmacy, doctor)
     maxWalkInsPerDay?: number; // 0 = unlimited, N = cap daily walk-in assisted bookings per staff
     maxOnlinePerDay?: number; // unset/0 = no cap; N = online bookings per day, the rest kept for walk-ins
 
@@ -120,6 +121,7 @@ const ServiceSchema = new Schema<IService>({
     }],
 
     walkInBookingEnabled: { type: Boolean, default: true },
+    onlineBookingEnabled: { type: Boolean, default: true },
     maxWalkInsPerDay: { type: Number, min: 0 },
     maxOnlinePerDay: { type: Number, min: 0 },
 

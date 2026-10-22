@@ -43,6 +43,8 @@ const PUBLIC_FIELDS = [
 
 const PUBLIC_FILTER = {
     status: 'ACTIVE' as const,
+    // Not booked directly (a clinic's lab or pharmacy): no public page of its own
+    onlineBookingEnabled: { $ne: false },
     isActive: true,
     deletedAt: null,
     publicSlug: { $exists: true, $nin: [null, ''] },

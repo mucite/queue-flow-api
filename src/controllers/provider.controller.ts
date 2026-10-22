@@ -359,7 +359,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
     try {
         const {
             name, category, subCity, woreda, branch, deskCount, deskLabels, slotInterval,
-            walkInBookingEnabled, maxWalkInsPerDay, maxOnlinePerDay, address, area, landmark, mapUrl,
+            walkInBookingEnabled, onlineBookingEnabled, maxWalkInsPerDay, maxOnlinePerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes
         } = req.body;
@@ -428,6 +428,7 @@ export const createProviderService = async (req: AuthRequest, res: Response) => 
             endTime: finalEndTime,
             breakPeriods: Array.isArray(breakPeriods) ? breakPeriods : [],
             walkInBookingEnabled: walkInBookingEnabled === undefined ? true : Boolean(walkInBookingEnabled),
+            onlineBookingEnabled: onlineBookingEnabled === undefined ? true : Boolean(onlineBookingEnabled),
             ...(maxWalkInsPerDay != null && maxWalkInsPerDay !== '' && { maxWalkInsPerDay: Number(maxWalkInsPerDay) }),
             ...(maxOnlinePerDay != null && maxOnlinePerDay !== '' && Number(maxOnlinePerDay) >= 0 && { maxOnlinePerDay: Number(maxOnlinePerDay) }),
             requireIdVerification: Boolean(requireIdVerification),
@@ -462,7 +463,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         const {
             name, subCity, woreda, branch, deskCount, deskLabels, slotInterval,
-            walkInBookingEnabled, maxWalkInsPerDay, maxOnlinePerDay, address, area, landmark, mapUrl,
+            walkInBookingEnabled, onlineBookingEnabled, maxWalkInsPerDay, maxOnlinePerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
             requireIdVerification, acceptedIdTypes, embedAllowedOrigins
         } = req.body;
@@ -553,6 +554,9 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         if (walkInBookingEnabled !== undefined) {
             service.walkInBookingEnabled = Boolean(walkInBookingEnabled);
+        }
+        if (onlineBookingEnabled !== undefined) {
+            service.onlineBookingEnabled = Boolean(onlineBookingEnabled);
         }
 
         // Update walk-in daily cap (empty string or null = remove cap)

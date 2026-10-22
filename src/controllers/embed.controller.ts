@@ -35,6 +35,8 @@ import Service from '../models/Service.js';
 /** Only ACTIVE, undeleted, listable services can be embedded. */
 const EMBEDDABLE_FILTER = {
     status: 'ACTIVE' as const,
+    // Not booked directly (a clinic's lab or pharmacy): no public page of its own
+    onlineBookingEnabled: { $ne: false },
     isActive: true,
     deletedAt: null,
 };

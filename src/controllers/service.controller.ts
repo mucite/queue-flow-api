@@ -59,6 +59,12 @@ export const getServices = async (req: Request, res: Response) => {
             query.isActive = true;
         }
 
+        // Customers only see what they can book; staff keep every service for
+        // walk-ins and for sending patients on
+        if ((req as any).user?.role === 'CUSTOMER') {
+            query.onlineBookingEnabled = { $ne: false };
+        }
+
         // Filter by category
         if (category) {
             query.category = category;
@@ -423,6 +429,8 @@ export const getServiceCategories = async (req: Request, res: Response) => {
         if (subCity) query.subCity = subCity;
         if (woreda) query.woreda = woreda;
 
+        if ((req as any).user?.role === 'CUSTOMER') (query as any).onlineBookingEnabled = { $ne: false };
+
         const categories = await Service.aggregate([
             { $match: query },
             {
@@ -478,6 +486,8 @@ export const getServiceAreas = async (req: Request, res: Response) => {
         if (providerScope !== null) {
             query.providerUserId = providerScope;
         }
+
+        if ((req as any).user?.role === 'CUSTOMER') (query as any).onlineBookingEnabled = { $ne: false };
 
         const rows = await Service.aggregate([
             { $match: query },
