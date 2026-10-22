@@ -78,21 +78,24 @@ export const verifySession = async (token: string): Promise<SessionCheck> => {
         let userRole: string;
         let userDeletedAt: Date | null;
         let passwordChangedAt: Date | null;
+        let mustChangePassword: boolean;
 
         if (cached) {
             userIsActive = cached.isActive;
             userRole = cached.role;
             userDeletedAt = cached.deletedAt;
             passwordChangedAt = cached.passwordChangedAt ?? null;
+            mustChangePassword = cached.mustChangePassword ?? false;
         } else {
             // Cache miss — fetch from database and populate cache
-            const found = await User.findById(user.id).select('isActive deletedAt role passwordChangedAt').lean();
+            const found = await User.findById(user.id).select('isActive deletedAt role passwordChangedAt mustChangePassword').lean();
             if (!found) return { ok: false, status: 401, message: 'Unauthorized' };
             userIsActive = found.isActive ?? true;
             userRole = found.role;
             userDeletedAt = found.deletedAt ?? null;
             passwordChangedAt = found.passwordChangedAt ?? null;
-            cacheService.setUserStatus(user.id, { isActive: userIsActive, role: userRole, deletedAt: userDeletedAt, passwordChangedAt }); // fire-and-forget
+            mustChangePassword = found.mustChangePassword ?? false;
+            cacheService.setUserStatus(user.id, { isActive: userIsActive, role: userRole, deletedAt: userDeletedAt, passwordChangedAt, mustChangePassword }); // fire-and-forget
         }
 
         if (userDeletedAt) {
@@ -109,6 +112,7 @@ export const verifySession = async (token: string): Promise<SessionCheck> => {
 
         user.role = userRole;
         user.isActive = userIsActive;
+        user.mustChangePassword = mustChangePassword;
         return { ok: true, user };
     } catch {
         return { ok: false, status: 401, message: 'Invalid token' };

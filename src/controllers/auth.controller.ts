@@ -716,6 +716,7 @@ export const changeOwnPassword = async (req: any, res: Response) => {
         user.passwordSet = true;
         user.mustChangePassword = false;
         await user.save();
+        await cacheService.invalidateUserStatus(String(user._id));
 
         // The change ends every other session; keep this one signed in.
         issueSession(res, user);

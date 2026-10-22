@@ -42,6 +42,15 @@ export default async (req: AuthRequest, res: Response, next: NextFunction) => {
     if (!session.ok) return res.status(session.status).json({ message: session.message });
 
     req.user = session.user;
+
+    // A password someone else chose (new staff, or a reissue) must be replaced first
+    if (req.user.mustChangePassword && !/\/auth\/(change-password|logout)(\/|\?|$)/.test(req.originalUrl)) {
+        return res.status(403).json({
+            code: 'PASSWORD_CHANGE_REQUIRED',
+            message: 'Choose your own password before continuing.',
+            messageAm: 'ከመቀጠልዎ በፊት የራስዎን የይለፍ ቃል ይምረጡ።',
+        });
+    }
     renewSessionIfDue(res, req.user, req.user.role);
 
     next();
