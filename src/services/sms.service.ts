@@ -5,11 +5,41 @@ const AFROMESSAGE_API_KEY = process.env.AFROMESSAGE_API_KEY || '';
 const AFROMESSAGE_SENDER_ID = process.env.AFROMESSAGE_SENDER_ID || '';
 const SMS_ENABLED = process.env.SMS_ENABLED === 'true';
 
+// GSM-7 covers plain English. Anything else (Amharic, an emoji) is sent as
+// UCS-2, which fits 70 characters in one SMS instead of 160, and 67 per part
+// once a message is split. The gateway bills per part.
+const GSM7 = /^[@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/;
+
+/** How many billed SMS parts a message is. */
+export const smsParts = (message: string): number => {
+    const unicode = !GSM7.test(message);
+    const length = [...message].length;
+    const single = unicode ? 70 : 160;
+    const part = unicode ? 67 : 153;
+    return length <= single ? 1 : Math.ceil(length / part);
+};
+
+/**
+ * Builds a message around a service name, shortening the name until the whole
+ * message is one SMS. A long name ("Pediatrics OPD - Dr. Hana Bekele") pushed
+ * Amharic confirmations into two parts, doubling their cost for a word the
+ * customer already knows.
+ */
+export const fitOneSms = (build: (serviceName: string) => string, serviceName: string): string => {
+    const chars = [...serviceName];
+    let message = build(serviceName);
+    for (let keep = chars.length - 1; smsParts(message) > 1 && keep >= 6; keep--) {
+        message = build(chars.slice(0, keep).join('').trimEnd() + '…');
+    }
+    return message;
+};
+
 /**
  * Send SMS via AfroMessage API
  */
 export const sendSMS = async (to: string, message: string, context?: string): Promise<boolean> => {
-    const tag = context ? `[SMS:${context}]` : '[SMS]';
+    // The part count goes in every log line, so SMS spend can be read off the logs
+    const tag = `[SMS${context ? ':' + context : ''}·${smsParts(message)}p]`;
 
     // Walk-ins without a phone have a placeholder in place of a number
     if (!/^(\+?251|0)?[79]\d{8}$/.test(to.replace(/\s/g, ''))) {
@@ -118,15 +148,15 @@ export const sendSmartQueueSMS = async (
         // segments. Location and queue-speed are dropped: the customer chose the
         // branch and can see the pace when they arrive, so neither justified a
         // segment of its own.
-        am: `ተራ: ተርዎ ቀርቧል
-${serviceName}
+        am: (name: string) => `ተራ: ተርዎ ቀርቧል
+${name}
 ተራ ቁጥር ${queueNumber} · ~${estimatedWaitMin}ደቂቃ · ${aheadAm}`,
-        en: `Tera Queue: your turn is near
-${serviceName}
+        en: (name: string) => `Tera Queue: your turn is near
+${name}
 Queue no. ${queueNumber} - approx ${estimatedWaitMin}min - ${aheadEn}`,
     };
 
-    return sendSMS(phone, messages[lang], 'smart-queue');
+    return sendSMS(phone, fitOneSms(messages[lang], serviceName), 'smart-queue');
 };
 
 /**
@@ -174,13 +204,13 @@ export const sendBookingConfirmation = async (
         // 160 characters to 70 — so one decorative character doubled the cost of
         // every English message. Amharic is UCS-2 regardless of script, so the
         // saving there comes from staying under 70 characters.
-        am: `ተራ: ቀጠሮ ተረጋግጧል
-${serviceName}
+        am: (name: string) => `ተራ: ቀጠሮ ተረጋግጧል
+${name}
 ${date} · ተራ ቁጥር ${queueNumber}`,
-        en: `Tera Queue: booking confirmed
-${serviceName}
+        en: (name: string) => `Tera Queue: booking confirmed
+${name}
 ${date} - Queue no. ${queueNumber}`,
     };
 
-    return sendSMS(phone, messages[lang], 'booking-confirm');
+    return sendSMS(phone, fitOneSms(messages[lang], serviceName), 'booking-confirm');
 };

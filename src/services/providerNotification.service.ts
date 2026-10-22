@@ -38,9 +38,11 @@ const buildMessages = (kind: DecisionKind, lang: Lang, reason?: string) => {
             telegram: lang === 'am'
                 ? `✅ <b>ተፈቅዷል!</b>\n\nየአገልግሎት ማመልከቻዎ ጸድቋል፣ መለያዎ አሁን ንቁ ነው።\n\n<b>ቀጣይ ደረጃ:</b>\n1️⃣ ${LOGIN_URL} ላይ በስልክ ቁጥርዎ ይግቡ\n2️⃣ \"እቅድ ያንቁ\" የሚለውን ይምረጡ እና እቅድዎን ይክፈሉ\n3️⃣ ከክፍያ በኋላ አገልግሎትዎ ለደንበኞች ይታያል`
                 : `✅ <b>Approved!</b>\n\nYour service application is approved and your account is active.\n\n<b>Next step:</b>\n1️⃣ Sign in with your phone number at ${LOGIN_URL}\n2️⃣ Open <b>Activate plan</b> and pay for your tier\n3️⃣ Once paid, your service goes live for customers`,
+            // No emoji: one forces the English text out of GSM-7 and into three
+            // SMS parts. The Amharic is cut to fit one part (70 characters).
             sms: lang === 'am'
-                ? `✅ ተፈቅዷል! መለያዎ ንቁ ነው። ቀጣይ ደረጃ: ${LOGIN_URL} ላይ ይግቡ እና እቅድዎን ይክፈሉ። ከክፍያ በኋላ አገልግሎትዎ ለደንበኞች ይታያል።`
-                : `✅ Approved! Your account is active. Next step: sign in at ${LOGIN_URL} and pay for your plan. Your service goes live once paid.`,
+                ? `ተራዬ: ተፈቅዷል። ${LOGIN_URL} ገብተው እቅድዎን ይክፈሉ።`
+                : `Teraye: approved! Sign in at ${LOGIN_URL} and pay for your plan. Your service goes live once paid.`,
             // Telegram can carry the step as a tap instead of a copied URL.
             replyMarkup: {
                 inline_keyboard: [[{
@@ -55,13 +57,13 @@ const buildMessages = (kind: DecisionKind, lang: Lang, reason?: string) => {
     if (lang === 'am') {
         return {
             telegram: `❌ <b>ምዝገባዎ አልተፈቀደም።</b>\n\nምክንያት: ${escapeHtml(plainReason || 'ምክንያት አልተገለጸም')}\n\nመረጃዎን አስተካክለው teraye.com ላይ በድጋሚ ያስገቡ።`,
-            sms: truncate(`❌ ምዝገባዎ አልተፈቀደም። ምክንያት: ${plainReason || 'ምክንያት አልተገለጸም'}. teraye.com ላይ በድጋሚ ያስገቡ።`, 300),
+            sms: truncate(`ተራዬ: ምዝገባዎ አልተፈቀደም። ምክንያት: ${plainReason || 'ምክንያት አልተገለጸም'}. teraye.com ላይ በድጋሚ ያስገቡ።`, 300),
             replyMarkup: undefined
         };
     }
     return {
         telegram: `❌ <b>Your registration was declined.</b>\n\nReason: ${escapeHtml(plainReason || 'No reason provided')}\n\nFix the details and re-submit at teraye.com.`,
-        sms: truncate(`❌ Your registration was declined. Reason: ${plainReason || 'No reason provided'}. Re-submit at teraye.com.`, 300),
+        sms: truncate(`Teraye: your registration was declined. Reason: ${plainReason || 'No reason provided'}. Re-submit at teraye.com.`, 300),
         replyMarkup: undefined
     };
 };
