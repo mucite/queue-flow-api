@@ -1,0 +1,106 @@
+# Render Blueprint for the Teraye API and its Redis.
+#
+# Render dashboard -> New -> Blueprint -> pick mucite/queue-flow-api. Every
+# `sync: false` variable is asked for once at creation; copy the values from
+# the current host. ENCRYPTION_KEY and JWT_SECRET must be the SAME values as
+# before: the first decrypts stored 2FA secrets, the second keeps people
+# signed in.
+#
+# Frankfurt is the closest Render region to Addis Ababa. The paid plan
+# matters: a free instance sleeps when idle, which stops the reminder,
+# no-show and subscription cron jobs that run inside this process.
+
+services:
+  - type: web
+    name: teraye-api
+    runtime: node
+    region: frankfurt
+    plan: starter
+    branch: main
+    autoDeploy: true
+    # NODE_ENV=production makes a plain `npm ci` skip devDependencies, and
+    # TypeScript is one of them
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: PORT
+        value: "10000"
+      - key: REDIS_HOST
+        fromService:
+          type: keyvalue
+          name: teraye-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: keyvalue
+          name: teraye-redis
+          property: port
+
+      # Database and sessions
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+
+      # Where the app lives
+      - key: FRONTEND_URL
+        value: https://teraye.com
+      - key: CORS_ORIGIN
+        value: https://teraye.com,https://www.teraye.com
+      - key: PUBLIC_SITE_URL
+        value: https://teraye.com
+
+      # Payments (Chapa)
+      - key: CHAPA_SECRET_KEY
+        sync: false
+      - key: CHAPA_WEBHOOK_SECRET
+        sync: false
+      - key: CHAPA_CALLBACK_URL
+        value: https://teraye.com/api/webhooks/chapa
+      - key: CHAPA_RETURN_URL
+        sync: false
+
+      # SMS (AfroMessage)
+      - key: SMS_ENABLED
+        value: "true"
+      - key: AFROMESSAGE_API_KEY
+        sync: false
+      - key: AFROMESSAGE_SENDER_ID
+        sync: false
+      - key: AFROMESSAGE_API_URL
+        sync: false
+
+      # Telegram
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_MINI_APP_URL
+        sync: false
+
+      # Bot protection, owner mail, cron
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: OWNER_MAIL_URL
+        sync: false
+      - key: OWNER_MAIL_SECRET
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+
+  - type: keyvalue
+    name: teraye-redis
+    region: frankfurt
+    plan: starter
+    # Rate limits and caches; nothing that can't be rebuilt
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
