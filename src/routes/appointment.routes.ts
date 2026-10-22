@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createAppointment, todayAppointments, serveAppointment, markArrived, holdAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking } from '../controllers/appointment.controller.js';
+import { createAppointment, todayAppointments, serveAppointment, markArrived, holdAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking, updateAppointmentDetails, getTransferTargets, transferAppointment } from '../controllers/appointment.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
@@ -23,6 +23,9 @@ router.post('/staff-assisted',
         body('appointmentTime').matches(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/).withMessage('Time must be in HH:MM format'),
         body('notes').optional().isString().trim(),
         body('needsAssistance').optional().isBoolean(),
+        body('patientName').optional({ values: 'null' }).isString().isLength({ max: 80 }),
+        body('cardNumber').optional({ values: 'null' }).isString().isLength({ max: 40 }),
+        body('priority').optional({ values: 'null' }).isIn(['ELDERLY', 'PREGNANT', 'DISABILITY', 'EMERGENCY']),
     ]),
     staffAssistedBooking
 );
@@ -36,6 +39,7 @@ router.post('/',
     validate([
         body('serviceId').isMongoId().withMessage('Invalid service ID'),
         body('appointmentDate').isISO8601().withMessage('Invalid appointment date'),
+        body('patientName').optional({ values: 'null' }).isString().isLength({ max: 80 }),
     ]),
     createAppointment
 );
@@ -67,6 +71,13 @@ router.get('/',
 
 // GET /appointments/availability - Get availability
 router.get('/availability', auth, getAvailability);
+
+// GET /appointments/transfer-targets - Services a ticket can be sent on to
+router.get('/transfer-targets',
+    auth,
+    role('STAFF', 'PROVIDER'),
+    getTransferTargets
+);
 
 // GET /appointments/today - Get today's appointments with date validation
 router.get('/today',
@@ -118,6 +129,30 @@ router.patch('/:id/requeue',
     role('STAFF', 'PROVIDER'),
     validate([validators.mongoId('id')]),
     requeueAppointment
+);
+
+// PATCH /appointments/:id/details - Card number, priority, patient name
+router.patch('/:id/details',
+    auth,
+    role('STAFF', 'PROVIDER'),
+    validate([
+        validators.mongoId('id'),
+        body('priority').optional({ values: 'null' }).custom(v => v === '' || ['ELDERLY', 'PREGNANT', 'DISABILITY', 'EMERGENCY'].includes(v)),
+        body('cardNumber').optional({ values: 'null' }).isString().isLength({ max: 40 }),
+        body('patientName').optional({ values: 'null' }).isString().isLength({ max: 80 }),
+    ]),
+    updateAppointmentDetails
+);
+
+// PATCH /appointments/:id/transfer - Send on to another service of the business
+router.patch('/:id/transfer',
+    auth,
+    role('STAFF', 'PROVIDER'),
+    validate([
+        validators.mongoId('id'),
+        body('serviceId').isMongoId().withMessage('Invalid service ID'),
+    ]),
+    transferAppointment
 );
 
 // PATCH /appointments/:id/complete - Complete appointment

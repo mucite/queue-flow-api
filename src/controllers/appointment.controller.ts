@@ -46,6 +46,40 @@ const validateIdFormat = (idType: string, cleanNumber: string): string | null =>
     return null;
 };
 
+const PRIORITIES = ['ELDERLY', 'PREGNANT', 'DISABILITY', 'EMERGENCY'] as const;
+type Priority = typeof PRIORITIES[number];
+
+const cleanText = (raw: unknown, max: number): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    const value = raw.trim().replace(/\s+/g, ' ').slice(0, max);
+    return value || undefined;
+};
+
+// Matches the same person however the name was typed ("Abel" / "abel"); no
+// name means the account holder themselves
+const samePatient = (patientName?: string) =>
+    patientName
+        ? { $regex: `^${patientName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }
+        : null;
+
+/**
+ * The card number a business gave this patient on an earlier visit, so the
+ * card room can pull the file without asking again. Matched on the person
+ * being seen, since one phone often books for a whole family.
+ */
+const previousCardNumber = async (userId: any, providerUserId: any, patientName?: string): Promise<string | undefined> => {
+    if (!providerUserId) return undefined;
+    const services = await Service.find({ providerUserId }).select('_id').lean();
+    if (services.length === 0) return undefined;
+    const last = await Appointment.findOne({
+        userId,
+        serviceId: { $in: services.map(sv => sv._id) },
+        patientName: samePatient(patientName),
+        cardNumber: { $exists: true, $ne: '' },
+    }).sort({ createdAt: -1 }).select('cardNumber').lean();
+    return last?.cardNumber;
+};
+
 // The services a business user runs the queue for: a provider owns all of
 // their services, staff only the ones they were assigned.
 const loadProviderScope = async (userId: string, role?: string) => {
@@ -140,6 +174,8 @@ const validateAndFetchAppointment = async (
 export const createAppointment = async (req: AuthRequest, res: Response) => {
     try {
         const { serviceId, slotInterval, estimatedTravelMinutes, idType, idNumber, idHolderName } = req.body;
+        // Booking for someone else on this account (a parent, a child)
+        const patientName = cleanText(req.body.patientName, 80);
         // Normalize to ISO string regardless of whether upstream passed a Date or a string,
         // so Mongoose's String schema never falls back to Date.prototype.toString().
         const rawDate = req.body.appointmentDate;
@@ -149,9 +185,12 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
 
         const [service, existing, activeCount] = await Promise.all([
             Service.findById(serviceId).lean(),
+            // One active booking per person per service: a family booking
+            // for two of its members on one phone is two people
             Appointment.findOne({
                 userId: req.user.id,
                 serviceId,
+                patientName: samePatient(patientName),
                 status: { $in: UNCOMPLETED_STATUSES },
             }).lean(),
             Appointment.countDocuments({
@@ -170,7 +209,9 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         }
         if (existing) {
             return res.status(400).json({
-                message: 'You already have an active appointment for this service. Please wait for it to complete or cancel it before booking again.',
+                message: patientName
+                    ? `${patientName} already has an active appointment for this service.`
+                    : 'You already have an active appointment for this service. Please wait for it to complete or cancel it before booking again.',
             });
         }
 
@@ -281,10 +322,15 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
         }
 
         // One daily counter per business, shared by its services (1, 2, 3, ...)
-        const queueNumber = await nextTicketNumber((service as any).providerUserId, ethiopianDateOf(appointmentDate));
+        const [queueNumber, cardNumber] = await Promise.all([
+            nextTicketNumber((service as any).providerUserId, ethiopianDateOf(appointmentDate)),
+            previousCardNumber(req.user.id, providerUserId, patientName),
+        ]);
 
         const appointment = await Appointment.create({
             userId: req.user.id,
+            patientName,
+            cardNumber,
             serviceId,
             appointmentDate,
             queueNumber,
@@ -417,6 +463,13 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
  * numbers, never other customers' details; the queue screen shows the same.
  * People who stepped away are out of the line, so not counted as ahead.
  */
+// Line order: emergencies, then other priority patients, then everyone else,
+// by number within each. Must match the staff queue's order on the frontend.
+const priorityRank = (a: { priority?: string | null }) =>
+    a.priority === 'EMERGENCY' ? 0 : a.priority ? 1 : 2;
+const goesBefore = (x: { priority?: string | null; queueNumber: number }, y: { priority?: string | null; queueNumber: number }) =>
+    priorityRank(x) - priorityRank(y) < 0 || (priorityRank(x) === priorityRank(y) && x.queueNumber < y.queueNumber);
+
 const attachQueueInfo = async (items: any[]) => {
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Addis_Ababa' }).format(new Date());
     const dayStart = new Date(`${today}T00:00:00.000+03:00`).toISOString();
@@ -431,13 +484,13 @@ const attachQueueInfo = async (items: any[]) => {
                 status: { $in: ['SCHEDULED', 'WAITING'] },
                 appointmentDate: { $gte: dayStart, $lte: dayEnd },
                 onHoldSince: { $exists: false },
-            }).select('queueNumber').lean(),
+            }).select('queueNumber priority').lean(),
             Appointment.find({ serviceId: id, status: 'SERVING', appointmentDate: { $gte: dayStart, $lte: dayEnd } })
                 .select('queueNumber').sort({ calledAt: -1 }).limit(3).lean(),
         ]);
         for (const a of active.filter(x => String(x.serviceId._id) === id)) {
             a.queueInfo = {
-                ahead: a.status === 'SERVING' || a.onHoldSince ? 0 : line.filter(l => l.queueNumber < a.queueNumber).length,
+                ahead: a.status === 'SERVING' || a.onHoldSince ? 0 : line.filter(l => goesBefore(l, a)).length,
                 nowServing: serving.map(sv => sv.queueNumber),
             };
         }
@@ -1021,6 +1074,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             idHolderName,
             needsAssistance,
         } = req.body;
+        const patientName = cleanText(req.body.patientName, 80);
+        const staffCardNumber = cleanText(req.body.cardNumber, 40);
+        const priority: Priority | undefined = PRIORITIES.includes(req.body.priority) ? req.body.priority : undefined;
 
         const appointmentDate = String(rawAppointmentDate || '');
         if (!citizenPhone || !serviceId || !appointmentDate || !appointmentTime) {
@@ -1222,9 +1278,12 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
+        // Duplicates are per person: a mother booking herself and her child on
+        // her phone is two patients, not a second booking
         const existingServiceAppointment = await Appointment.findOne({
             userId: citizen._id,
             serviceId: validService._id,
+            patientName: samePatient(patientName),
             status: { $in: UNCOMPLETED_STATUSES },
         }).lean();
 
@@ -1250,6 +1309,7 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
 
         const existingAppointment = await Appointment.findOne({
             userId: citizen._id,
+            patientName: samePatient(patientName),
             appointmentDate: { $gte: startOfDay, $lte: endOfDay },
             status: { $in: UNCOMPLETED_STATUSES },
         }).lean();
@@ -1265,7 +1325,10 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        const queueNumber = await nextTicketNumber((validService as any).providerUserId, ethiopianDateOf(appointmentDateTime));
+        const [queueNumber, carriedCardNumber] = await Promise.all([
+            nextTicketNumber((validService as any).providerUserId, ethiopianDateOf(appointmentDateTime)),
+            staffCardNumber ? Promise.resolve(undefined) : previousCardNumber(citizen._id, validService.providerUserId, patientName),
+        ]);
         // Booked today at the desk: the customer is here and has the number on
         // paper, so no "your turn is near" SMS or Telegram for them
         const walkInToday = ethiopianDateOf(appointmentDateTime) === ethiopianDateOf(new Date());
@@ -1289,6 +1352,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             idType: assistedIdType,
             idNumber: assistedIdNumber,
             idHolderName: assistedIdHolderName,
+            patientName,
+            cardNumber: staffCardNumber ?? carriedCardNumber,
+            priority,
         });
 
         await logAudit({
@@ -1338,6 +1404,9 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     name: `${citizen.firstName} ${citizen.fatherName}`,
                     phone: normalizedPhone,
                 },
+                patientName: appointment.patientName ?? null,
+                cardNumber: appointment.cardNumber ?? null,
+                priority: appointment.priority ?? null,
                 status: appointment.status,
                 bookingReference: appointment._id.toString().slice(-8).toUpperCase(),
             },
@@ -1349,5 +1418,148 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             error: 'Failed to create appointment',
             message: error.message || 'Unknown error',
         });
+    }
+};
+
+
+/**
+ * Staff fill in what the card room and triage know: the clinic's card number,
+ * a priority (elderly, pregnant, disability, emergency) or who the patient is
+ * when the phone belongs to a relative. Fields left out are left alone; null
+ * or an empty string clears one.
+ */
+export const updateAppointmentDetails = async (req: AuthRequest, res: Response) => {
+    try {
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
+        }
+
+        const set: Record<string, unknown> = {};
+        const unset: Record<string, 1> = {};
+        const apply = (field: string, value: unknown) => {
+            if (value === undefined) return;
+            if (value === null || value === '') unset[field] = 1;
+            else set[field] = value;
+        };
+
+        const { priority, cardNumber, patientName } = req.body ?? {};
+        if (priority !== undefined && priority !== null && priority !== '' && !PRIORITIES.includes(priority)) {
+            return res.status(400).json({ message: `priority must be one of ${PRIORITIES.join(', ')}` });
+        }
+        apply('priority', priority);
+        apply('cardNumber', cardNumber === undefined || cardNumber === null ? cardNumber : cleanText(cardNumber, 40) ?? '');
+        apply('patientName', patientName === undefined || patientName === null ? patientName : cleanText(patientName, 80) ?? '');
+
+        if (Object.keys(set).length === 0 && Object.keys(unset).length === 0) {
+            return res.status(400).json({ message: 'Nothing to update' });
+        }
+
+        const updated = await Appointment.findOneAndUpdate(
+            { _id: validation.appointmentId, status: { $in: UNCOMPLETED_STATUSES } },
+            { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+            { returnDocument: 'after', runValidators: true }
+        );
+        if (!updated) return res.status(400).json({ message: 'Only an active appointment can be changed' });
+
+        sendQueueUpdate(String(updated.serviceId));
+        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_UPDATE', 'Appointment', updated._id, { set, unset: Object.keys(unset) });
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
+    }
+};
+
+/**
+ * Where a ticket can be sent next: the other active services of the same
+ * business, so reception can pass a patient to triage, the doctor, the lab or
+ * the pharmacy. Staff may send to a service they don't run themselves.
+ */
+export const getTransferTargets = async (req: AuthRequest, res: Response) => {
+    try {
+        const scope = await loadProviderScope(req.user.id, req.user.role);
+        if (!scope) return res.status(403).json({ message: 'Provider assignment required' });
+        const own = await Service.find({ _id: { $in: scope.serviceIds } }).select('providerUserId').lean();
+        const providers = [...new Set(own.map(sv => String(sv.providerUserId)).filter(Boolean))];
+        const targets = await Service.find({
+            providerUserId: { $in: providers },
+            deletedAt: null,
+            status: 'ACTIVE',
+        }).select('name category').sort({ name: 1 }).lean();
+        res.json(targets.map(sv => ({ _id: sv._id, name: sv.name, category: (sv as any).category })));
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * Send a patient on to another service of the same business (triage ->
+ * doctor -> lab -> pharmacy). They keep their ticket number, which is unique
+ * across the business for the day, and join the new line in number order.
+ */
+export const transferAppointment = async (req: AuthRequest, res: Response) => {
+    try {
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
+        if (!validation.valid) {
+            return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
+        }
+        const appt = await Appointment.findById(validation.appointmentId).select('serviceId appointmentDate status').lean();
+        if (!appt) return res.status(404).json({ message: 'Appointment not found' });
+        const dayCheck = assertAppointmentIsToday(appt.appointmentDate);
+        if (!dayCheck.ok) return res.status(dayCheck.status).json({ message: dayCheck.message });
+
+        const targetId = String(req.body?.serviceId ?? '');
+        if (targetId === String(appt.serviceId)) {
+            return res.status(400).json({ message: 'Already in this service' });
+        }
+        const [source, target] = await Promise.all([
+            Service.findById(appt.serviceId).select('providerUserId').lean(),
+            Service.findById(targetId).select('providerUserId name category deletedAt status').lean(),
+        ]);
+        if (!source || !target || (target as any).deletedAt || (target as any).status !== 'ACTIVE'
+            || String(target.providerUserId) !== String(source.providerUserId)) {
+            return res.status(400).json({ message: 'Choose another active service of this business' });
+        }
+
+        const updated = await Appointment.findOneAndUpdate(
+            { _id: appt._id, serviceId: appt.serviceId, status: { $in: ['WAITING', 'SERVING'] } },
+            {
+                serviceId: target._id,
+                status: 'WAITING',
+                rejoinedAt: new Date(),
+                $unset: { assignedDeskNumber: 1, calledAt: 1, arrivedAt: 1, onHoldSince: 1 },
+                $push: { transfers: { from: appt.serviceId, to: target._id, at: new Date(), by: req.user.id } },
+            },
+            { returnDocument: 'after', runValidators: true }
+        );
+        if (!updated) return res.status(400).json({ message: 'Only a waiting or called ticket can be sent on' });
+
+        sendQueueUpdate(String(appt.serviceId));
+        sendQueueUpdate(String(target._id));
+        sendToUser(String(updated.userId), 'appointment-transferred', {
+            appointmentId: updated._id,
+            serviceId: String(target._id),
+            serviceName: target.name,
+        });
+        if (source.providerUserId) invalidateProviderCaches(String(source.providerUserId));
+
+        void (async () => {
+            try {
+                const user = await User.findById(updated.userId).select('telegramChatId preferredLanguage').lean() as any;
+                if (!user?.telegramChatId) return;
+                const n = formatTicket(updated.queueNumber);
+                const text = user.preferredLanguage === 'en'
+                    ? `➡️ Please go to <b>${target.name}</b>.\n🎫 Your number stays <b>${n}</b>.`
+                    : `➡️ እባክዎ ወደ <b>${target.name}</b> ይሂዱ።\n🎫 ቁጥርዎ <b>${n}</b> ነው።`;
+                await sendTelegramMessage(user.telegramChatId, text, 'HTML');
+            } catch (err: any) {
+                console.error('[transfer] notify error:', err.message);
+            }
+        })();
+
+        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_TRANSFER', 'Appointment', updated._id, { from: String(appt.serviceId), to: targetId });
+        res.json(updated);
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
     }
 };

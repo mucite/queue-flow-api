@@ -34,6 +34,9 @@ export const processAppointmentTimeouts = async (): Promise<TimeoutStats> => {
         Appointment.exists({
             serviceId: a.serviceId,
             queueNumber: { $gt: a.queueNumber },
+            // A priority patient (elderly, emergency...) called ahead of the
+            // line has not passed anyone over
+            priority: { $exists: false },
             calledAt: { $gt: new Date(Math.max(Date.parse(a.appointmentDate), a.rejoinedAt ? new Date(a.rejoinedAt).getTime() : 0)) },
         }).then(Boolean)
     ));

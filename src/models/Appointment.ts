@@ -36,6 +36,18 @@ interface IAppointment extends Document {
     idNumber?: string;
     idHolderName?: string;
 
+    // Clinic workflow. A family member often books on one phone for a parent
+    // or child, so the person being seen can differ from the account holder.
+    patientName?: string;
+    // The clinic's own card / medical record number, carried to the next
+    // visit at the same business so the card room can pull the file.
+    cardNumber?: string;
+    // Seen before the regular line: elderly, pregnant, disability, emergency.
+    priority?: 'ELDERLY' | 'PREGNANT' | 'DISABILITY' | 'EMERGENCY';
+    // Sent on from one service to another (triage -> doctor -> lab ->
+    // pharmacy). The ticket number stays the same for the whole visit.
+    transfers?: { from: Types.ObjectId; to: Types.ObjectId; at: Date; by?: Types.ObjectId }[];
+
     sms2HourReminderSent?: boolean;
     smartSmsSent?: boolean;
     estimatedTravelMinutes?: number;
@@ -70,6 +82,17 @@ const AppointmentSchema = new Schema<IAppointment>({
     idType: { type: String, enum: ['FAYDA', 'KEBELE', 'PASSPORT', 'DRIVER_LICENSE'] },
     idNumber: { type: String },
     idHolderName: { type: String },
+
+    patientName: { type: String, trim: true, maxlength: 80 },
+    cardNumber: { type: String, trim: true, maxlength: 40 },
+    priority: { type: String, enum: ['ELDERLY', 'PREGNANT', 'DISABILITY', 'EMERGENCY'] },
+    transfers: [{
+        _id: false,
+        from: { type: Schema.Types.ObjectId, ref: 'Service' },
+        to: { type: Schema.Types.ObjectId, ref: 'Service' },
+        at: { type: Date },
+        by: { type: Schema.Types.ObjectId, ref: 'User' },
+    }],
 
     sms2HourReminderSent: { type: Boolean, default: false },
     smartSmsSent: { type: Boolean, default: false },

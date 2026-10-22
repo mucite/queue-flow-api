@@ -66,14 +66,23 @@ const buildQueuePayload = async (serviceIds: string[]) => {
                 // Date into { iso, ethiopian }. The screen only compares times.
                 calledAt: { $dateToString: { date: '$calledAt' } },
                 arrivedAt: { $dateToString: { date: '$arrivedAt' } },
-                onHold: { $gt: ['$onHoldSince', null] }
+                onHold: { $gt: ['$onHoldSince', null] },
+                // Rank only, never the reason: the screen is public
+                rank: { $switch: { branches: [
+                    { case: { $eq: ['$priority', 'EMERGENCY'] }, then: 0 },
+                    { case: { $gt: ['$priority', null] }, then: 1 },
+                ], default: 2 } },
             }
         }
     ]);
+    // Priority patients (elderly, emergency...) are called first, so the
+    // screen lists them first; the same order the staff queue uses
+    // (stable, so booked-time order holds within each rank)
+    list.sort((x, y) => x.rank - y.rank);
 
-    const serving = list.filter(item => item.status === 'SERVING');
+    const serving = list.filter(item => item.status === 'SERVING').map(({ rank, ...item }) => item);
     // Someone away for a test isn't in the line the room sees
-    const waiting = list.filter(item => item.status === 'WAITING' && !item.onHold).map(({ onHold, ...item }) => item);
+    const waiting = list.filter(item => item.status === 'WAITING' && !item.onHold).map(({ onHold, rank, ...item }) => item);
 
     // Every service numbers its queue from 1, so a screen showing several needs
     // to say which service each number belongs to. Order follows the request.

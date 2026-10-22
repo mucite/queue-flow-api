@@ -57,7 +57,7 @@ function getEthiopianMonthName(month: number): string {
  * Clock time for a message, in the reader's language.
  *
  * Amharic readers get the Ethiopian clock, which starts counting at 6 AM:
- * 18:00 is "12:00 ከሌሊቱ", 07:30 is "1:30 ከቀኑ". The hour runs 1-12, never 0;
+ * 18:00 is "12:00 ከቀኑ", 06:00 "12:00 ከሌሊቱ", 07:30 "1:30 ከቀኑ". The hour runs 1-12, never 0;
  * this used to subtract 18 from 18:00 and print "0:00". English readers get
  * the 12-hour clock they would read anywhere else, "6:00 PM". Both match what
  * the app shows (formatEthiopianTimeWithPeriod on the frontend).
@@ -65,9 +65,13 @@ function getEthiopianMonthName(month: number): string {
 function formatClockTime(hour: number, minute: number, lang: 'am' | 'en'): string {
     const mm = String(minute).padStart(2, '0');
     if (lang === 'am') {
-        const ethHour = (hour + 18) % 24; // 06:00 is hour 0 of the Ethiopian day
-        const period = ethHour < 12 ? 'ከቀኑ' : 'ከሌሊቱ';
-        return `${ethHour % 12 || 12}:${mm} ${period}`;
+        // Day hours 1-12 run 07:00-18:59 and night hours 19:00-06:59, so
+        // 18:00 is the twelfth hour of the day and 06:00 of the night.
+        // Splitting at the Ethiopian 12 had those two hours the wrong way
+        // round: a 06:00 appointment read "12:00 ከቀኑ", six in the evening.
+        const ethHour = (hour + 6) % 12 || 12;
+        const period = hour >= 7 && hour < 19 ? 'ከቀኑ' : 'ከሌሊቱ';
+        return `${ethHour}:${mm} ${period}`;
     }
     return `${hour % 12 || 12}:${mm} ${hour < 12 ? 'AM' : 'PM'}`;
 }
