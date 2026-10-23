@@ -42,9 +42,11 @@ export const computeBillingAmount = (monthlyPrice: number, months: number): numb
 export const TIERS: Record<TierKey, Tier> = {
     // Health sector only. The entry plan fits a real single clinic, and the
     // "turn is near" SMS, which is what empties the doorway, starts on Clinic
-    // Plus. One SMS part is about 0.40 birr, so each plan's SMS allowance keeps
-    // its running cost bounded: Clinic 250 (~100 birr, 4% of the fee), Clinic
-    // Plus 1,500 (~600, 13%), Multi-Branch 5,000 (~2,000, 21%).
+    // Plus. AfroMessage charges 0.1725 birr a message before VAT (about 0.20
+    // with it), so each plan's SMS allowance keeps its running cost bounded:
+    // Clinic 500 (~100 birr, 4% of the fee), Clinic Plus 2,000 (~400, 9%),
+    // Multi-Branch 6,000 (~1,200, 13%). Each covers the plan's busiest month
+    // with no patient on Telegram.
     STARTER: {
         key: 'STARTER',
         label: 'Clinic',
@@ -55,7 +57,7 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: 1,
         monthlyAppointments: 2500,
         telegramMiniApp: false,
-        smsPerMonth: 250,
+        smsPerMonth: 500,
         priorityReminders: false,
     },
     GROWTH: {
@@ -68,7 +70,7 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: 3,
         monthlyAppointments: 6000,
         telegramMiniApp: true,
-        smsPerMonth: 1500,
+        smsPerMonth: 2000,
         priorityReminders: true,
     },
     PRO: {
@@ -81,7 +83,7 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: UNLIMITED,
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
-        smsPerMonth: 5000,
+        smsPerMonth: 6000,
         priorityReminders: true,
     },
     ENTERPRISE: {
