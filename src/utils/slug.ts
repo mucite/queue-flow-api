@@ -5,8 +5,8 @@ import Service from '../models/Service.js';
  * Public slugs for services.
  *
  * A service is only findable on the open web once it has one: the public
- * directory, the sitemap and the embeddable widget all require a non-empty
- * publicSlug, so a service without one is bookable but invisible to search.
+ * directory and the sitemap require a non-empty publicSlug, so a service
+ * without one is bookable but invisible to search.
  *
  * This used to live in provider.controller.ts, where the two creation paths
  * could reach it and nothing else could. Activation could not, which is how

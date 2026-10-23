@@ -101,13 +101,13 @@ export const startSmartSmsJob = () => {
                         const tgSent = await sendTelegramMessage(user.telegramChatId, tgMessages[lang], 'HTML');
                         if (tgSent) {
                             console.log(`[Smart Notify] Telegram sent for appointment ${appointment._id}`);
-                            return { success: true, appointmentId: appointment._id };
+                            return { success: true, appointmentId: appointment._id, channel: 'TELEGRAM' as const };
                         }
                         console.warn(`[Smart Notify] Telegram failed for appointment ${appointment._id}, falling back to SMS`);
                     }
 
-                    // 2. SMS fallback — gated by provider tier (priorityReminders).
-                    //    Only PRO providers include proactive SMS reminders; others skip silently.
+                    // 2. SMS fallback — gated by the provider's tier: Clinic Plus and up,
+                    //    within the plan's monthly reminder-SMS cap. Others skip silently.
                     if (!service.providerUserId) {
                         return { success: false, appointmentId: appointment._id, reason: 'skipped' };
                     }
@@ -130,7 +130,7 @@ export const startSmartSmsJob = () => {
 
                     if (smsSent) {
                         console.log(`[Smart Notify] SMS sent for appointment ${appointment._id}`);
-                        return { success: true, appointmentId: appointment._id };
+                        return { success: true, appointmentId: appointment._id, channel: 'SMS' as const };
                     }
 
                     console.error(`[Smart Notify] All channels failed for appointment ${appointment._id}`);
@@ -139,12 +139,12 @@ export const startSmartSmsJob = () => {
             );
 
             // Collect successfully sent appointment IDs for bulk update
-            const sentAppointmentIds: any[] = [];
+            const sentAppointmentIds: Record<'TELEGRAM' | 'SMS', any[]> = { TELEGRAM: [], SMS: [] };
             results.forEach((result) => {
                 if (result.status === 'fulfilled') {
-                    const { success, appointmentId, reason } = result.value;
-                    if (success) {
-                        sentAppointmentIds.push(appointmentId);
+                    const { success, appointmentId, reason, channel } = result.value as { success: boolean; appointmentId: any; reason?: string; channel?: 'TELEGRAM' | 'SMS' };
+                    if (success && channel) {
+                        sentAppointmentIds[channel].push(appointmentId);
                         sentCount++;
                     } else if (reason === 'skipped') {
                         skippedCount++;
@@ -155,12 +155,15 @@ export const startSmartSmsJob = () => {
             });
 
             // Bulk update all sent appointments in one DB operation
-            if (sentAppointmentIds.length > 0) {
+            // The channel is kept so SMS reminders can be counted against the plan's cap
+            for (const channel of ['TELEGRAM', 'SMS'] as const) {
+                const ids = sentAppointmentIds[channel];
+                if (ids.length === 0) continue;
                 await Appointment.updateMany(
-                    { _id: { $in: sentAppointmentIds } },
-                    { $set: { smartSmsSent: true } }
+                    { _id: { $in: ids } },
+                    { $set: { smartSmsSent: true, smartSmsChannel: channel } }
                 );
-                console.log(`[Smart Notify] Bulk updated ${sentAppointmentIds.length} appointments as sent`);
+                console.log(`[Smart Notify] Bulk updated ${ids.length} appointments as sent by ${channel}`);
             }
 
             console.log(`[Smart Notify] Completed. Sent: ${sentCount}, Skipped: ${skippedCount}`);

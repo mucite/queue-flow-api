@@ -465,7 +465,7 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
             name, subCity, woreda, branch, deskCount, deskLabels, slotInterval,
             walkInBookingEnabled, onlineBookingEnabled, maxWalkInsPerDay, maxOnlinePerDay, address, area, landmark, mapUrl,
             availableDays, startTime, endTime, breakPeriods,
-            requireIdVerification, acceptedIdTypes, embedAllowedOrigins
+            requireIdVerification, acceptedIdTypes
         } = req.body;
 
         if (name) service.name = name;
@@ -477,33 +477,6 @@ export const updateProviderService = async (req: AuthRequest, res: Response) => 
 
         if (typeof subCity === 'string' && subCity.trim()) service.subCity = subCity.trim();
         if (typeof woreda === 'string' && woreda.trim()) service.woreda = woreda.trim();
-
-        // Sites allowed to frame this service's booking widget. Stored values
-        // end up inside a CSP frame-ancestors directive, so only a bare
-        // scheme+host is accepted: a value carrying a space or a semicolon
-        // could otherwise terminate the directive and append another one.
-        // Rejected outright rather than silently dropped, so a provider who
-        // mistypes a domain is told instead of wondering why it never worked.
-        if (embedAllowedOrigins !== undefined) {
-            if (!Array.isArray(embedAllowedOrigins)) {
-                return res.status(400).json({ message: 'Allowed websites must be a list' });
-            }
-            if (embedAllowedOrigins.length > 20) {
-                return res.status(400).json({ message: 'At most 20 websites can be allowed' });
-            }
-            const normalized: string[] = [];
-            for (const raw of embedAllowedOrigins) {
-                const origin = String(raw ?? '').trim().toLowerCase().replace(/\/+$/, '');
-                if (!origin) continue;
-                if (!/^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/.test(origin)) {
-                    return res.status(400).json({
-                        message: `"${String(raw).slice(0, 60)}" is not a valid website address. Use the form https://example.com, with no path.`
-                    });
-                }
-                if (!normalized.includes(origin)) normalized.push(origin);
-            }
-            service.embedAllowedOrigins = normalized;
-        }
 
         // Update desk count
         if (deskCount) {

@@ -325,14 +325,29 @@ export const canCreateAppointment = async (providerId: ObjectIdLike): Promise<Li
  * Essential messages (OTP, booking confirmation for customers without Telegram) are not gated.
  */
 /**
- * Whether this provider's tier includes proactive queue reminders by SMS.
+ * Whether this provider may send another "turn is near" reminder by SMS.
  *
- * These are the high-volume ones — potentially several per customer as the
- * queue moves — which is why they are limited to the upper tiers.
+ * The tier must include them, and this month's SMS reminders must be under the
+ * tier's cap: each one costs money at the gateway, and without a cap a busy
+ * clinic's reminders could cost more than its subscription. Reminders sent by
+ * Telegram are free and not counted. Checked per send, so one run of the job
+ * can pass the cap by the few it sends in parallel.
  */
 export const canSendReminderSms = async (providerId: ObjectIdLike): Promise<boolean> => {
     const tier = await getTierForProvider(providerId);
-    return tier.priorityReminders === true;
+    if (tier.priorityReminders !== true) return false;
+    if (isUnlimited(tier.reminderSmsPerMonth)) return true;
+    if (tier.reminderSmsPerMonth <= 0) return false;
+    const services = await Service.find({ providerUserId: new Types.ObjectId(String(providerId)) }).select('_id').lean();
+    const monthStart = new Date();
+    monthStart.setUTCDate(1);
+    monthStart.setUTCHours(0, 0, 0, 0);
+    const sent = await Appointment.countDocuments({
+        serviceId: { $in: services.map(s => s._id) },
+        smartSmsChannel: 'SMS',
+        createdAt: { $gte: monthStart },
+    });
+    return sent < tier.reminderSmsPerMonth;
 };
 
 /**

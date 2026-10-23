@@ -50,6 +50,8 @@ interface IAppointment extends Document {
 
     sms2HourReminderSent?: boolean;
     smartSmsSent?: boolean;
+    /** How the "turn is near" notice went: Telegram is free, SMS counts toward the plan's cap. */
+    smartSmsChannel?: 'TELEGRAM' | 'SMS';
     estimatedTravelMinutes?: number;
     createdAt: Date;
 }
@@ -96,6 +98,7 @@ const AppointmentSchema = new Schema<IAppointment>({
 
     sms2HourReminderSent: { type: Boolean, default: false },
     smartSmsSent: { type: Boolean, default: false },
+    smartSmsChannel: { type: String, enum: ['TELEGRAM', 'SMS'] },
     estimatedTravelMinutes: { type: Number, default: 15 },
     createdAt: { type: Date, default: Date.now }
 });

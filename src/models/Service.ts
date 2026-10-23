@@ -35,10 +35,6 @@ interface IService extends Document {
     landmark?: string;
     mapUrl?: string;
     publicSlug?: string;
-    // Origins permitted to frame this service's booking widget. Empty means
-    // nobody: framing is refused until a provider names a site, so a service is
-    // never embeddable by accident.
-    embedAllowedOrigins?: string[];
     availableDays?: number[];
     startTime?: string;
     endTime?: string;
@@ -104,7 +100,6 @@ const ServiceSchema = new Schema<IService>({
     landmark: { type: String },
     mapUrl: { type: String },
     publicSlug: { type: String, unique: true, sparse: true },
-    embedAllowedOrigins: { type: [String], default: [] },
     availableDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
     startTime: { type: String, default: '08:00' },
     endTime: { type: String, default: '17:00' },
