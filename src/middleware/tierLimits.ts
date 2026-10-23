@@ -46,7 +46,7 @@ export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: 
         const providerId = req.user?.id;
         if (!providerId) return next();
 
-        // Branches paid for: Multi-Branch can buy more than its three
+        // Branches paid for: Multi-Branch can buy more than its two
         const plan = await getPlanForProvider(providerId);
         const limit = branchesFor(plan.tier.key, plan.branches);
         if (isUnlimited(limit)) return next();

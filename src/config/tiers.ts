@@ -49,9 +49,10 @@ export const TIERS: Record<TierKey, Tier> = {
     // with it). Each allowance covers a full-size month (20% booking online,
     // 10% follow-ups, "turn is near" on Plus, 40% of patients on Telegram):
     // Clinic 600 (~120 birr, 5% of the fee), Clinic Plus 2,500 (~500, 11%),
-    // Multi-Branch 2,500 a branch like Plus, 7,500 for three (~1,500, 16%).
+    // Multi-Branch 2,500 a branch like Plus, 5,000 for two (~1,000, 15%).
     // A branch is another clinic, so Clinic and Clinic Plus cover one;
-    // Multi-Branch covers three, and each one more is 3,000 birr a month.
+    // Multi-Branch covers two for 6,500, and each one more is 3,000 birr a
+    // month, so three are still 9,500.
     STARTER: {
         key: 'STARTER',
         label: 'Clinic',
@@ -85,14 +86,14 @@ export const TIERS: Record<TierKey, Tier> = {
     PRO: {
         key: 'PRO',
         label: 'Multi-Branch',
-        priceEtb: 9500,
+        priceEtb: 6500,
         target: 'Clinic groups and hospital outpatient departments',
         maxStaff: UNLIMITED,
         maxServices: UNLIMITED,
-        maxBranches: 3,
+        maxBranches: 2,
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
-        smsPerMonth: 7500,
+        smsPerMonth: 5000,
         extraBranchPriceEtb: 3000,
         extraBranchSms: 2500,
         priorityReminders: true,
@@ -140,7 +141,7 @@ export const smsAllowanceFor = (tierKey: TierKey, paidBranches?: number | null):
     return tier.smsPerMonth + extraBranches(tierKey, paidBranches) * tier.extraBranchSms;
 };
 
-/** Branches to charge for at checkout: Multi-Branch only, at least its included three. */
+/** Branches to charge for at checkout: Multi-Branch only, at least its included two. */
 export const branchesToBuy = (tierKey: TierKey, requested: unknown): number | undefined => {
     const tier = TIERS[tierKey];
     if (tier.extraBranchPriceEtb <= 0 || isUnlimited(tier.maxBranches)) return undefined;

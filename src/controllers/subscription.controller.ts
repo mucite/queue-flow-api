@@ -119,7 +119,7 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
             }
         }
 
-        // Multi-Branch: 9,500 covers three branches, each one more is 3,000 a month
+        // Multi-Branch: 6,500 covers two branches, each one more is 3,000 a month
         const amount = computeBillingAmount(monthlyPriceFor(tier, branches), m);
         const txRef = generateTxRef();
 
