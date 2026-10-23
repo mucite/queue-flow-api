@@ -46,6 +46,16 @@ export const getMySubscription = async (req: AuthRequest, res: Response) => {
     }
 };
 
+/**
+ * Whether Chapa's verification is a payment in full for this order: a success,
+ * in birr, for at least the amount the plan costs. A success on its own is not
+ * enough — the amount checked is the one Chapa took, not the one requested.
+ */
+const isPaidInFull = (data: { status: string; amount: number | string; currency: string }, expected: number): boolean =>
+    data.status === 'success'
+    && String(data.currency).toUpperCase() === 'ETB'
+    && Number(data.amount) + 0.005 >= expected;
+
 export const initializeSubscriptionPayment = async (req: AuthRequest, res: Response) => {
     try {
         const { tier, months } = req.body as { tier: TierKey; months?: number };
@@ -62,6 +72,10 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
         if (!user) return res.status(404).json({ message: 'User not found' });
 
         const tierDef = TIERS[tier];
+        // Enterprise is priced per contract: there is no amount to charge online
+        if (tierDef.priceEtb <= 0) {
+            return res.status(400).json({ message: 'This plan is priced per contract. Contact us to set it up.', code: 'CONTACT_SALES' });
+        }
 
         // A cheaper plan while the current one runs is booked as the next term
         // (it starts when the current period ends). Refuse it up front when the
@@ -182,13 +196,17 @@ export const chapaWebhook = async (req: Request, res: Response) => {
         if (payment.status === 'COMPLETED') return res.json({ message: 'Already processed' });
 
         const verification = await verifyPayment(txRef);
-        if (verification.data.status === 'success' && status === 'success') {
+        if (status === 'success' && isPaidInFull(verification.data, payment.amount)) {
             payment.chapaReference = verification.data.reference;
             await payment.save();
             await finalizeSubscriptionPayment(payment);
             return res.json({ message: 'Subscription activated' });
         }
 
+        if (verification.data.status === 'success') {
+            // Chapa took money, but not the plan's price in birr: kept for a person to look at
+            console.error(`[Subscription] underpaid or wrong currency on ${txRef}: got ${verification.data.amount} ${verification.data.currency}, expected ${payment.amount} ETB`);
+        }
         payment.status = 'FAILED';
         await payment.save();
         return res.json({ message: 'Payment verification failed' });
@@ -222,7 +240,7 @@ export const checkSubscriptionPaymentStatus = async (req: AuthRequest, res: Resp
         if (payment.status === 'PENDING') {
             try {
                 const verification = await verifyPayment(payment.chapaReference);
-                if (verification.data.status === 'success') {
+                if (isPaidInFull(verification.data, payment.amount)) {
                     payment.chapaReference = verification.data.reference;
                     await payment.save();
                     await finalizeSubscriptionPayment(payment);
@@ -306,10 +324,18 @@ export const adminListSubscriptions = async (_req: AuthRequest, res: Response) =
 
 export const adminRecordManualPayment = async (req: AuthRequest, res: Response) => {
     try {
-        const { providerId, tier, months = 1, amount, notes } = req.body as { providerId: string; tier: TierKey; months?: number; amount?: number; notes?: string };
+        const { providerId, tier, months = 3, amount, notes } = req.body as { providerId: string; tier: TierKey; months?: number; amount?: number; notes?: string };
         if (!providerId || !tier || !TIERS[tier]) return res.status(400).json({ message: 'Invalid input' });
-        const m = Math.max(1, Math.min(12, Number(months) || 1));
+        // The same terms as online: 3, 6 or 12 months, never less than 3
+        const m = Number(months);
+        if (![3, 6, 12].includes(m)) {
+            return res.status(400).json({ message: 'months must be 3, 6, or 12' });
+        }
         const finalAmount = Number(amount) > 0 ? Number(amount) : computeBillingAmount(TIERS[tier].priceEtb, m);
+        // Enterprise has no list price: its amount must be the one agreed, never zero
+        if (finalAmount <= 0) {
+            return res.status(400).json({ message: 'Enter the amount agreed for this plan.' });
+        }
 
         const payment = await SubscriptionPayment.create({
             providerId,

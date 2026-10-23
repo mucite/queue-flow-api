@@ -34,6 +34,11 @@ export const enforceServiceLimit = enforce(canAddService, req => req.user?.id);
 /**
  * Branch-aware: only blocks when the new service would introduce a branch
  * that doesn't already exist for this provider.
+ *
+ * Also guards editing a service (PATCH /me/services/:id): moving it into a
+ * new branch is the same as adding one. The service being edited is left out
+ * of the count, so moving the only service of a branch elsewhere is allowed.
+ * An edit that does not name a branch leaves it as it is and passes.
  */
 export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
@@ -43,9 +48,15 @@ export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: 
         const tier = await getTierForProvider(providerId);
         if (isUnlimited(tier.maxBranches)) return next();
 
+        const editingId = req.params?.id;
+        if (editingId && req.body?.branch === undefined) return next();
+
         const newBranch = (req.body?.branch && String(req.body.branch).trim()) || 'default';
-        const services = await Service.find({ providerUserId: providerId, deletedAt: null })
-            .select('branch').lean();
+        const services = await Service.find({
+            providerUserId: providerId,
+            deletedAt: null,
+            ...(editingId ? { _id: { $ne: editingId } } : {}),
+        }).select('branch').lean();
         const existing = new Set(services.map(s => s.branch || 'default'));
 
         if (existing.has(newBranch)) return next();

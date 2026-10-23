@@ -16,7 +16,7 @@ router.delete('/me', auth, role('PROVIDER'), deleteProviderAccount);
 // Service routes
 router.get('/me/services', auth, role('PROVIDER'), getMyServices);
 router.post('/me/services', auth, role('PROVIDER'), enforceServiceLimit, enforceBranchLimit, createProviderService);
-router.patch('/me/services/:id', auth, role('PROVIDER'), updateProviderService);
+router.patch('/me/services/:id', auth, role('PROVIDER'), enforceBranchLimit, updateProviderService);
 router.delete('/me/services/:id', auth, role('PROVIDER'), deleteProviderService);
 
 // Staff routes
