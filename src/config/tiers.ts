@@ -4,16 +4,17 @@ interface TierLimits {
     maxStaff: number;
     maxServices: number;
     maxBranches: number;
+    /** The plan's size. A soft limit: past it the owner is asked to move up, patients are never turned away. */
     monthlyAppointments: number;
     telegramMiniApp: boolean;
-    /** Proactive "your turn is near" SMS while the customer waits. High volume. */
+    /** Proactive "your turn is near" SMS while the patient waits. */
     priorityReminders: boolean;
-    /** "Your turn is near" SMS a month, for customers not on Telegram. -1 = no cap. */
-    reminderSmsPerMonth: number;
-    /** One SMS receipt per booking, when the customer is not on Telegram. */
-    confirmationSms: boolean;
-    analyticsLevel: 'basic' | 'standard' | 'advanced';
-    supportLevel: 'email' | 'priority_email' | 'dedicated_am';
+    /**
+     * Every SMS the clinic's patients get, of any kind (confirmation, follow-up,
+     * reminder, "your turn is near"), a month. -1 = no cap. Past it messages go
+     * by Telegram only, which is free. This is the plan's only running cost.
+     */
+    smsPerMonth: number;
 }
 
 export interface Tier extends TierLimits {
@@ -39,11 +40,11 @@ export const computeBillingAmount = (monthlyPrice: number, months: number): numb
 };
 
 export const TIERS: Record<TierKey, Tier> = {
-    // Health sector only. Prices are set to be taken seriously by a clinic,
-    // not to be the cheapest: the entry plan fits a real single clinic, and
-    // the "turn is near" SMS, which is what empties the doorway, starts on
-    // Clinic Plus with a monthly cap that keeps its cost to a small share of
-    // the fee (one SMS part is about 0.40 birr).
+    // Health sector only. The entry plan fits a real single clinic, and the
+    // "turn is near" SMS, which is what empties the doorway, starts on Clinic
+    // Plus. One SMS part is about 0.40 birr, so each plan's SMS allowance keeps
+    // its running cost bounded: Clinic 250 (~100 birr, 4% of the fee), Clinic
+    // Plus 1,500 (~600, 13%), Multi-Branch 5,000 (~2,000, 21%).
     STARTER: {
         key: 'STARTER',
         label: 'Clinic',
@@ -54,11 +55,8 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: 1,
         monthlyAppointments: 2500,
         telegramMiniApp: false,
+        smsPerMonth: 250,
         priorityReminders: false,
-        reminderSmsPerMonth: 0,
-        confirmationSms: true,
-        analyticsLevel: 'basic',
-        supportLevel: 'email',
     },
     GROWTH: {
         key: 'GROWTH',
@@ -70,11 +68,8 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: 3,
         monthlyAppointments: 6000,
         telegramMiniApp: true,
+        smsPerMonth: 1500,
         priorityReminders: true,
-        reminderSmsPerMonth: 1500,
-        confirmationSms: true,
-        analyticsLevel: 'standard',
-        supportLevel: 'priority_email',
     },
     PRO: {
         key: 'PRO',
@@ -86,11 +81,8 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: UNLIMITED,
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
+        smsPerMonth: 5000,
         priorityReminders: true,
-        reminderSmsPerMonth: 5000,
-        confirmationSms: true,
-        analyticsLevel: 'advanced',
-        supportLevel: 'dedicated_am',
     },
     ENTERPRISE: {
         key: 'ENTERPRISE',
@@ -102,11 +94,8 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: UNLIMITED,
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
+        smsPerMonth: UNLIMITED,
         priorityReminders: true,
-        reminderSmsPerMonth: UNLIMITED,
-        confirmationSms: true,
-        analyticsLevel: 'advanced',
-        supportLevel: 'dedicated_am',
     },
 };
 

@@ -4,6 +4,7 @@ import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import Service from '../models/Service.js';
 import User from '../models/User.js';
 import Appointment from '../models/Appointment.js';
+import SmsUsage from '../models/SmsUsage.js';
 import { TIERS, TierKey, isUnlimited, Tier } from '../config/tiers.js';
 import { cacheService } from './cache.service.js';
 import { REQUIRE_ACTIVE_SUBSCRIPTION } from '../config/env.js';
@@ -235,6 +236,7 @@ interface UsageSnapshot {
     serviceCount: number;
     branchCount: number;
     appointmentsThisMonth: number;
+    smsThisMonth: number;
 }
 
 export const getUsageSnapshot = async (providerId: ObjectIdLike): Promise<UsageSnapshot> => {
@@ -266,7 +268,9 @@ export const getUsageSnapshot = async (providerId: ObjectIdLike): Promise<UsageS
         })
         : 0;
 
-    return { staffCount, serviceCount, branchCount, appointmentsThisMonth };
+    const smsThisMonth = await smsUsedThisMonth(providerId);
+
+    return { staffCount, serviceCount, branchCount, appointmentsThisMonth, smsThisMonth };
 };
 
 interface LimitCheck {
@@ -313,58 +317,56 @@ export const canAddService = async (providerId: ObjectIdLike): Promise<LimitChec
     return check(usage.serviceCount, tier.maxServices, 'Service');
 };
 
-export const canCreateAppointment = async (providerId: ObjectIdLike): Promise<LimitCheck> => {
-    const tier = await getTierForProvider(providerId);
-    const usage = await getUsageSnapshot(providerId);
-    return check(usage.appointmentsThisMonth, tier.monthlyAppointments, 'Monthly appointment');
+
+const smsMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Addis_Ababa', year: 'numeric', month: '2-digit' }).format(new Date());
+
+/** SMS sent to this clinic's patients so far this month. */
+export const smsUsedThisMonth = async (providerId: ObjectIdLike): Promise<number> => {
+    const row = await SmsUsage.findOne({ providerId: new Types.ObjectId(String(providerId)), month: smsMonth() }).select('count').lean();
+    return row?.count ?? 0;
 };
 
 /**
- * Non-essential reminder SMS (e.g. "your turn is near") are a paid feature.
- * Only tiers with `priorityReminders = true` may fall back to SMS when Telegram is unavailable.
- * Essential messages (OTP, booking confirmation for customers without Telegram) are not gated.
+ * Takes one SMS from the clinic's monthly allowance, or returns false when it
+ * is used up (the message then goes by Telegram only, or not at all). Every
+ * SMS to a clinic's patients goes through here, whatever the kind, so a plan's
+ * running cost can never pass its allowance. Atomic: two sends at once cannot
+ * both take the last one.
  */
-/**
- * Whether this provider may send another "turn is near" reminder by SMS.
- *
- * The tier must include them, and this month's SMS reminders must be under the
- * tier's cap: each one costs money at the gateway, and without a cap a busy
- * clinic's reminders could cost more than its subscription. Reminders sent by
- * Telegram are free and not counted. Checked per send, so one run of the job
- * can pass the cap by the few it sends in parallel.
- */
-export const canSendReminderSms = async (providerId: ObjectIdLike): Promise<boolean> => {
+export const reserveSms = async (providerId: ObjectIdLike): Promise<boolean> => {
     const tier = await getTierForProvider(providerId);
-    if (tier.priorityReminders !== true) return false;
-    if (isUnlimited(tier.reminderSmsPerMonth)) return true;
-    if (tier.reminderSmsPerMonth <= 0) return false;
-    const services = await Service.find({ providerUserId: new Types.ObjectId(String(providerId)) }).select('_id').lean();
-    const monthStart = new Date();
-    monthStart.setUTCDate(1);
-    monthStart.setUTCHours(0, 0, 0, 0);
-    // "Your turn is near" and the evening-before follow-up reminder share the cap
-    const sent = await Appointment.countDocuments({
-        serviceId: { $in: services.map(s => s._id) },
-        $or: [
-            { smartSmsChannel: 'SMS', createdAt: { $gte: monthStart } },
-            { followUpReminderChannel: 'SMS', followUpReminderAt: { $gte: monthStart } },
-        ],
-    });
-    return sent < tier.reminderSmsPerMonth;
+    const filter = { providerId: new Types.ObjectId(String(providerId)), month: smsMonth() };
+    if (isUnlimited(tier.smsPerMonth)) {
+        await SmsUsage.updateOne(filter, { $inc: { count: 1 } }, { upsert: true });
+        return true;
+    }
+    if (tier.smsPerMonth <= 0) return false;
+    const taken = await SmsUsage.findOneAndUpdate(
+        { ...filter, count: { $lt: tier.smsPerMonth } },
+        { $inc: { count: 1 } },
+    ).lean();
+    if (taken) return true;
+    // No row yet this month: start it. A race with another first send lands on
+    // the unique index; that send then retries the capped update above.
+    try {
+        await SmsUsage.create({ ...filter, count: 1 });
+        return true;
+    } catch {
+        return Boolean(await SmsUsage.findOneAndUpdate({ ...filter, count: { $lt: tier.smsPerMonth } }, { $inc: { count: 1 } }).lean());
+    }
 };
 
-/**
- * Whether this provider's tier includes the booking confirmation by SMS.
- *
- * Separate from reminders because it is the customer's only receipt and there
- * is exactly one per booking, so it is affordable on every tier where the
- * reminders are not. Telegram is unmetered and tried first regardless, so this
- * only governs the fallback for an unlinked customer.
- */
-export const canSendConfirmationSms = async (providerId: ObjectIdLike): Promise<boolean> => {
-    const tier = await getTierForProvider(providerId);
-    return tier.confirmationSms === true;
+/** Gives an SMS back when the gateway did not send it. */
+export const releaseSms = async (providerId: ObjectIdLike): Promise<void> => {
+    await SmsUsage.updateOne(
+        { providerId: new Types.ObjectId(String(providerId)), month: smsMonth(), count: { $gt: 0 } },
+        { $inc: { count: -1 } },
+    );
 };
+
+/** Whether this plan sends "your turn is near" by SMS at all (Clinic Plus and up). */
+export const hasTurnNearSms = async (providerId: ObjectIdLike): Promise<boolean> =>
+    (await getTierForProvider(providerId)).priorityReminders === true;
 
 /**
  * Telegram Mini App is a paid feature — STARTER tier is excluded.

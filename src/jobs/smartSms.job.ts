@@ -4,7 +4,7 @@ import { analyzeQueuePosition, getQueueSpeed } from '../services/smartSms.servic
 import { sendSmartQueueSMS } from '../services/sms.service.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { formatEthiopianLog } from '../middleware/ethiopianDate.js';
-import { canSendReminderSms } from '../services/subscription.service.js';
+import { hasTurnNearSms, releaseSms, reserveSms } from '../services/subscription.service.js';
 import { formatTicket } from '../utils/ticket.js';
 
 /**
@@ -106,14 +106,13 @@ export const startSmartSmsJob = () => {
                         console.warn(`[Smart Notify] Telegram failed for appointment ${appointment._id}, falling back to SMS`);
                     }
 
-                    // 2. SMS fallback — gated by the provider's tier: Clinic Plus and up,
-                    //    within the plan's monthly reminder-SMS cap. Others skip silently.
+                    // 2. SMS fallback: Clinic Plus and up, from the plan's monthly SMS allowance
                     if (!service.providerUserId) {
                         return { success: false, appointmentId: appointment._id, reason: 'skipped' };
                     }
-                    const smsAllowed = await canSendReminderSms(String(service.providerUserId));
-                    if (!smsAllowed) {
-                        console.log(`[Smart Notify] SMS skipped for appointment ${appointment._id} — tier does not include reminder SMS`);
+                    const providerId = String(service.providerUserId);
+                    if (!(await hasTurnNearSms(providerId)) || !(await reserveSms(providerId))) {
+                        console.log(`[Smart Notify] SMS skipped for appointment ${appointment._id}: not on this plan, or this month's SMS are used`);
                         return { success: false, appointmentId: appointment._id, reason: 'skipped' };
                     }
 
@@ -132,6 +131,7 @@ export const startSmartSmsJob = () => {
                         console.log(`[Smart Notify] SMS sent for appointment ${appointment._id}`);
                         return { success: true, appointmentId: appointment._id, channel: 'SMS' as const };
                     }
+                    await releaseSms(providerId);
 
                     console.error(`[Smart Notify] All channels failed for appointment ${appointment._id}`);
                     return { success: false, appointmentId: appointment._id };

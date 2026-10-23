@@ -12,7 +12,7 @@ import { getUserAgent, logAuditAction, validateServiceAvailability, validateAppo
 import { queueService } from '../services/queue.service.js';
 import { nextTicketNumber } from '../services/ticket.service.js';
 import { isCustomerBlockedForProvider } from '../services/noShow.service.js';
-import { canCreateAppointment, getActiveSubscription, isSubscriptionActive } from '../services/subscription.service.js';
+import { getActiveSubscription, isSubscriptionActive } from '../services/subscription.service.js';
 import { invalidateProviderCaches } from '../utils/providerQueries.js';
 import { cacheService } from '../services/cache.service.js';
 import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
@@ -20,7 +20,7 @@ import { formatEthiopianDateForSMS, formatEthiopianTimeForSMS } from '../utils/e
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
 import { notifyFollowUp } from '../services/followUp.service.js';
-import { canSendConfirmationSms } from '../services/subscription.service.js';
+import { releaseSms, reserveSms } from '../services/subscription.service.js';
 import { formatTicket } from '../utils/ticket.js';
 import { callPoint, deskName } from '../config/categories.js';
 
@@ -330,15 +330,8 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                 });
             }
 
-            const tierCheck = await canCreateAppointment(String(providerUserId));
-            if (!tierCheck.allowed) {
-                return res.status(403).json({
-                    error: 'TIER_LIMIT_REACHED',
-                    message: 'This business has reached its monthly appointment limit. Please try again next month.',
-                    current: tierCheck.current,
-                    limit: tierCheck.limit,
-                });
-            }
+            // No monthly patient limit here: a plan's size is a prompt for the
+            // owner to move up, never a reason to turn a patient away
         }
 
         const datePart = String(appointmentDate).split('T')[0];
@@ -505,16 +498,15 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                         const sent = await sendTelegramMessage(user.telegramChatId, msg, 'HTML');
                         if (sent) notified = true;
                     }
-                    // Gated separately from the queue reminders: this is the
-                    // customer's receipt and there is one per booking, so every
-                    // paid tier carries it, while the higher-volume reminders
-                    // stay on the upper tiers. Telegram is tried first either way.
+                    // The patient's receipt: Telegram first, else one SMS from the
+                    // clinic's monthly allowance
                     if (!notified && (service as any).providerUserId) {
-                        const smsAllowed = await canSendConfirmationSms(String((service as any).providerUserId));
-                        if (smsAllowed) {
-                            await sendBookingConfirmation(user.phone, (service as any).name, ethiopianDate, queueNumber, lang);
+                        const providerId = String((service as any).providerUserId);
+                        if (await reserveSms(providerId)) {
+                            const sent = await sendBookingConfirmation(user.phone, (service as any).name, ethiopianDate, queueNumber, lang);
+                            if (!sent) await releaseSms(providerId);
                         } else {
-                            console.log(`[Booking] SMS confirmation skipped for ${appointment._id} — tier does not include it`);
+                            console.log(`[Booking] SMS confirmation skipped for ${appointment._id}: this month's SMS are used`);
                         }
                     }
                 }
@@ -1239,18 +1231,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
         }
         if (appointmentDateTime < new Date()) {
             return res.status(400).json({ error: 'Cannot book appointments in the past' });
-        }
-
-        if (validService.providerUserId) {
-            const tierCheck = await canCreateAppointment(String(validService.providerUserId));
-            if (!tierCheck.allowed) {
-                return res.status(403).json({
-                    error: 'TIER_LIMIT_REACHED',
-                    message: 'This business has reached its monthly appointment limit.',
-                    current: tierCheck.current,
-                    limit: tierCheck.limit,
-                });
-            }
         }
 
         let assistedIdType: 'FAYDA' | 'KEBELE' | 'PASSPORT' | 'DRIVER_LICENSE' | undefined;

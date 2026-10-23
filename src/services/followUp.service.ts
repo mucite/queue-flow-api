@@ -1,7 +1,7 @@
 import Appointment from '../models/Appointment.js';
 import { sendTelegramMessage } from './telegram.service.js';
 import { fitOneSms, sendSMS } from './sms.service.js';
-import { canSendConfirmationSms, canSendReminderSms } from './subscription.service.js';
+import { releaseSms, reserveSms } from './subscription.service.js';
 import { formatEthiopianDateForSMS, formatEthiopianTimeForSMS } from '../utils/ethiopianDate.js';
 import { formatTicket } from '../utils/ticket.js';
 
@@ -10,7 +10,7 @@ type Kind = 'booked' | 'reminder';
 /**
  * Tells the patient about a follow-up the doctor booked: once when it is
  * booked, and again the evening before. Telegram first, since it is free;
- * SMS only where the clinic's plan pays for that kind of message.
+ * else one SMS from the clinic's monthly allowance, on every plan.
  * Returns how it went out; 'NONE' when there is no way to reach the patient
  * (no Telegram, and the plan has no SMS for it); null when a send failed and
  * is worth trying again.
@@ -44,9 +44,8 @@ export const notifyFollowUp = async (appointmentId: unknown, kind: Kind): Promis
         telegramFailed = true;
     }
 
-    const allowed = Boolean(user.phone && service.providerUserId) && (kind === 'booked'
-        ? await canSendConfirmationSms(String(service.providerUserId))
-        : await canSendReminderSms(String(service.providerUserId)));
+    const providerId = String(service.providerUserId);
+    const allowed = Boolean(user.phone && service.providerUserId) && await reserveSms(providerId);
     if (!allowed) return telegramFailed ? null : 'NONE';
 
     // One SMS part, so Amharic stays under 70 characters
@@ -58,5 +57,6 @@ export const notifyFollowUp = async (appointmentId: unknown, kind: Kind): Promis
             ? (name: string) => `ተራ: ነገ ቀጠሮ አለዎት\n${name}\n${date} · ቁጥር ${n}`
             : (name: string) => `Tera Queue: your visit is tomorrow\n${name}\n${date} - No. ${n}`);
     const sent = await sendSMS(user.phone, fitOneSms(build, clinic), kind === 'booked' ? 'follow-up-booked' : 'follow-up-reminder');
+    if (!sent) await releaseSms(providerId);
     return sent ? 'SMS' : null;
 };
