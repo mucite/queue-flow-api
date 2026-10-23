@@ -31,6 +31,7 @@ router.post('/initialize',
     validate([
         body('tier').isIn(['STARTER', 'GROWTH', 'PRO']).withMessage('Invalid tier'),
         body('months').optional().isInt({ min: 1, max: 12 }).withMessage('months must be 1-12'),
+        body('branches').optional().isInt({ min: 1, max: 100 }),
     ]),
     initializeSubscriptionPayment
 );
@@ -51,6 +52,7 @@ router.post('/admin/manual-payment',
         body('providerId').isMongoId(),
         body('tier').isIn(['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE']),
         body('months').optional().isInt({ min: 1, max: 12 }),
+        body('branches').optional().isInt({ min: 1, max: 100 }),
         body('amount').optional().isFloat({ min: 0 }),
         body('notes').optional().isString(),
     ]),

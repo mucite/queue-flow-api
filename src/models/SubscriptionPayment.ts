@@ -8,6 +8,8 @@ interface ISubscriptionPayment extends Document {
     subscriptionId?: Types.ObjectId;
     tier: TierKey;
     months: number;
+    /** Branches paid for, on Multi-Branch */
+    branches?: number;
     amount: number;
     chapaReference: string;
     chapaCheckoutUrl?: string;
@@ -27,6 +29,7 @@ const SubscriptionPaymentSchema = new Schema<ISubscriptionPayment>({
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
     tier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE'], required: true },
     months: { type: Number, required: true, min: 1 },
+    branches: { type: Number, min: 1 },
     amount: { type: Number, required: true, min: 0 },
     chapaReference: { type: String, required: true, unique: true },
     chapaCheckoutUrl: { type: String },

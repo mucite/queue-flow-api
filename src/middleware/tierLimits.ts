@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { canAddStaff, canAddService, getTierForProvider } from '../services/subscription.service.js';
-import { isUnlimited } from '../config/tiers.js';
+import { canAddStaff, canAddService, getPlanForProvider } from '../services/subscription.service.js';
+import { branchesFor, isUnlimited } from '../config/tiers.js';
 import Service from '../models/Service.js';
 
 type AuthRequest = Request & { user?: any };
@@ -45,8 +45,10 @@ export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: 
         const providerId = req.user?.id;
         if (!providerId) return next();
 
-        const tier = await getTierForProvider(providerId);
-        if (isUnlimited(tier.maxBranches)) return next();
+        // Branches paid for: Multi-Branch can buy more than its three
+        const plan = await getPlanForProvider(providerId);
+        const limit = branchesFor(plan.tier.key, plan.branches);
+        if (isUnlimited(limit)) return next();
 
         const editingId = req.params?.id;
         if (editingId && req.body?.branch === undefined) return next();
@@ -61,12 +63,14 @@ export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: 
 
         if (existing.has(newBranch)) return next();
 
-        if (existing.size >= tier.maxBranches) {
+        if (existing.size >= limit) {
             return res.status(403).json({
                 error: 'TIER_LIMIT_REACHED',
-                message: `Branch limit reached (${existing.size}/${tier.maxBranches}). Upgrade your plan to add more branches.`,
+                message: plan.tier.extraBranchPriceEtb > 0
+                    ? `All ${limit} branches you pay for are in use. Add a branch to your plan first.`
+                    : 'This plan covers one branch. A second branch needs the Multi-Branch plan.',
                 current: existing.size,
-                limit: tier.maxBranches,
+                limit,
             });
         }
         next();

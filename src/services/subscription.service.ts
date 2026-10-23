@@ -5,7 +5,7 @@ import Service from '../models/Service.js';
 import User from '../models/User.js';
 import Appointment from '../models/Appointment.js';
 import SmsUsage from '../models/SmsUsage.js';
-import { TIERS, TierKey, isUnlimited, Tier } from '../config/tiers.js';
+import { TIERS, TierKey, isUnlimited, Tier, monthlyPriceFor, smsAllowanceFor } from '../config/tiers.js';
 import { cacheService } from './cache.service.js';
 import { REQUIRE_ACTIVE_SUBSCRIPTION } from '../config/env.js';
 
@@ -24,11 +24,13 @@ const applyDueNextTerm = async (sub: ISubscription | null): Promise<ISubscriptio
     if (sub.currentPeriodEnd.getTime() > Date.now()) return sub;
     const start = sub.currentPeriodEnd;
     sub.tier = sub.nextTier;
+    sub.branches = sub.nextBranches;
     sub.status = 'ACTIVE';
     sub.currentPeriodStart = start;
     sub.currentPeriodEnd = new Date(start.getTime() + sub.nextMonths * MS_PER_MONTH);
     if (sub.nextPaymentId) sub.lastPaymentId = sub.nextPaymentId;
     sub.nextTier = undefined;
+    sub.nextBranches = undefined;
     sub.nextMonths = undefined;
     sub.nextPaymentId = undefined;
     await sub.save();
@@ -53,19 +55,26 @@ export const isSubscriptionActive = (sub: ISubscription | null | undefined): boo
     return sub.currentPeriodEnd.getTime() > Date.now();
 };
 
-export const getTierForProvider = async (providerId: ObjectIdLike): Promise<Tier> => {
+export const getTierForProvider = async (providerId: ObjectIdLike): Promise<Tier> =>
+    (await getPlanForProvider(providerId)).tier;
+
+/** The provider's plan and the branches paid for on it (Multi-Branch can buy more). */
+export const getPlanForProvider = async (providerId: ObjectIdLike): Promise<{ tier: Tier; branches?: number }> => {
     const sub = await getActiveSubscription(providerId);
     const active = sub && sub.status === 'ACTIVE' && sub.currentPeriodEnd.getTime() > Date.now();
     const tierKey: TierKey = active ? (sub.tier as TierKey) : 'STARTER';
-    return TIERS[tierKey];
+    return { tier: TIERS[tierKey], branches: active ? sub.branches : undefined };
 };
 
 export const activateOrExtend = async (
     providerId: ObjectIdLike,
     tier: TierKey,
     months: number,
-    opts?: { paymentId?: ObjectIdLike; grantedBy?: ObjectIdLike; notes?: string }
+    opts?: { paymentId?: ObjectIdLike; grantedBy?: ObjectIdLike; notes?: string; branches?: number }
 ): Promise<ISubscription> => {
+    // Price comparisons include the branches paid for: 5 Multi-Branch branches
+    // cost more than 3, so going from 3 to 5 is an upgrade like any other
+    const branches = opts?.branches;
     const existing = await Subscription.findOne({ providerId });
     const now = new Date();
 
@@ -81,11 +90,14 @@ export const activateOrExtend = async (
     // A cheaper plan bought while the current one runs does not replace it:
     // it is booked to start when the current period ends, so nothing already
     // paid for is given up. (Buying the same cheaper plan again adds months.)
-    const oldPriceNow = existing ? TIERS[existing.tier as TierKey]?.priceEtb ?? 0 : 0;
-    const newPriceNow = TIERS[tier]?.priceEtb ?? 0;
+    const oldPriceNow = existing && TIERS[existing.tier as TierKey] ? monthlyPriceFor(existing.tier as TierKey, existing.branches) : 0;
+    const newPriceNow = TIERS[tier] ? monthlyPriceFor(tier, branches) : 0;
+    const sameDeal = !!existing && existing.tier === tier && (existing.branches ?? null) === (branches ?? null);
     if (hasLiveRemaining && existing && newPriceNow > 0 && oldPriceNow > 0 && newPriceNow < oldPriceNow) {
-        existing.nextMonths = existing.nextTier === tier ? (existing.nextMonths || 0) + months : months;
+        const sameNext = existing.nextTier === tier && (existing.nextBranches ?? null) === (branches ?? null);
+        existing.nextMonths = sameNext ? (existing.nextMonths || 0) + months : months;
         existing.nextTier = tier;
+        existing.nextBranches = branches;
         existing.nextPaymentId = opts?.paymentId as any;
         if (opts?.grantedBy) existing.grantedBy = opts.grantedBy as any;
         if (opts?.notes) existing.notes = opts.notes;
@@ -96,11 +108,11 @@ export const activateOrExtend = async (
     let carriedMs = 0;
     if (hasLiveRemaining && existing) {
         const remainingMs = existing.currentPeriodEnd.getTime() - now.getTime();
-        if (existing.tier === tier) {
+        if (sameDeal) {
             carriedMs = remainingMs;
         } else {
-            const oldPrice = TIERS[existing.tier as TierKey]?.priceEtb ?? 0;
-            const newPrice = TIERS[tier]?.priceEtb ?? 0;
+            const oldPrice = oldPriceNow;
+            const newPrice = newPriceNow;
             if (oldPrice > 0 && newPrice > 0 && newPrice > oldPrice) {
                 // Upgrade: convert remaining value at old price to fewer days
                 // at the higher new price, so users can't pay Starter rates
@@ -120,6 +132,7 @@ export const activateOrExtend = async (
 
     const update: Partial<ISubscription> = {
         tier,
+        branches,
         status: 'ACTIVE' as SubscriptionStatus,
         currentPeriodStart: !existing || tierChanged ? now : existing.currentPeriodStart,
         currentPeriodEnd: newEnd,
@@ -164,14 +177,16 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
 
     let endMs = 0;
     let currentTier: TierKey = validPayments[0].p.tier as TierKey;
+    let currentBranches: number | undefined = validPayments[0].p.branches;
     const firstPaidAtMs = validPayments[0].ms;
     // Same rules as activateOrExtend: a cheaper plan bought mid-period waits
     // as the next term and starts at the end of the current one
-    let next: { tier: TierKey; months: number; paymentId: any } | null = null;
+    let next: { tier: TierKey; branches?: number; months: number; paymentId: any } | null = null;
     const rollIfDue = (atMs: number) => {
         if (next && endMs <= atMs) {
             endMs += next.months * MS_PER_MONTH;
             currentTier = next.tier;
+            currentBranches = next.branches;
             next = null;
         }
     };
@@ -179,22 +194,23 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
     for (const { p, ms: paidAtMs } of validPayments) {
         rollIfDue(paidAtMs);
         const tier = p.tier as TierKey;
-        const newPrice = TIERS[tier]?.priceEtb ?? 0;
-        const curPrice = TIERS[currentTier]?.priceEtb ?? 0;
+        const newPrice = TIERS[tier] ? monthlyPriceFor(tier, p.branches) : 0;
+        const curPrice = TIERS[currentTier] ? monthlyPriceFor(currentTier, currentBranches) : 0;
 
         if (endMs > paidAtMs && newPrice > 0 && curPrice > 0 && newPrice < curPrice) {
-            const pending = next as { tier: TierKey; months: number; paymentId: any } | null;
-            next = { tier, months: (pending && pending.tier === tier ? pending.months : 0) + p.months, paymentId: p._id };
+            const pending = next as { tier: TierKey; branches?: number; months: number; paymentId: any } | null;
+            const same = pending && pending.tier === tier && (pending.branches ?? null) === (p.branches ?? null);
+            next = { tier, branches: p.branches, months: (same ? pending.months : 0) + p.months, paymentId: p._id };
             continue;
         }
 
         let carriedMs = 0;
         if (endMs > paidAtMs) {
             const remainingMs = endMs - paidAtMs;
-            if (currentTier === tier) {
+            if (currentTier === tier && (currentBranches ?? null) === (p.branches ?? null)) {
                 carriedMs = remainingMs;
             } else {
-                const oldPrice = TIERS[currentTier]?.priceEtb ?? 0;
+                const oldPrice = curPrice;
                 if (oldPrice > 0 && newPrice > 0 && newPrice > oldPrice) {
                     carriedMs = Math.floor(remainingMs * (oldPrice / newPrice));
                 } else {
@@ -204,6 +220,7 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
         }
         endMs = paidAtMs + carriedMs + p.months * MS_PER_MONTH;
         currentTier = tier;
+        currentBranches = p.branches;
     }
 
     const now = Date.now();
@@ -211,19 +228,25 @@ export const recomputeSubscriptionFromPayments = async (providerId: ObjectIdLike
     if (!Number.isFinite(endMs) || !Number.isFinite(firstPaidAtMs)) return null;
 
     const status: SubscriptionStatus = endMs > now ? 'ACTIVE' : 'EXPIRED';
-    const pendingNext = next as { tier: TierKey; months: number; paymentId: any } | null;
+    const pendingNext = next as { tier: TierKey; branches?: number; months: number; paymentId: any } | null;
 
     const sub = await Subscription.findOneAndUpdate(
         { providerId },
         {
             $set: {
                 tier: currentTier,
+                ...(currentBranches ? { branches: currentBranches } : {}),
                 status,
                 currentPeriodEnd: new Date(endMs),
                 firstPaidAt: new Date(firstPaidAtMs),
-                ...(pendingNext && { nextTier: pendingNext.tier, nextMonths: pendingNext.months, nextPaymentId: pendingNext.paymentId }),
+                ...(pendingNext && { nextTier: pendingNext.tier, nextMonths: pendingNext.months, nextPaymentId: pendingNext.paymentId, ...(pendingNext.branches ? { nextBranches: pendingNext.branches } : {}) }),
             },
-            $unset: { refundedAt: 1, ...(!pendingNext && { nextTier: 1, nextMonths: 1, nextPaymentId: 1 }) },
+            $unset: {
+                refundedAt: 1,
+                ...(!currentBranches && { branches: 1 }),
+                ...(!pendingNext && { nextTier: 1, nextMonths: 1, nextPaymentId: 1, nextBranches: 1 }),
+                ...(pendingNext && !pendingNext.branches && { nextBranches: 1 }),
+            },
         },
         { new: true }
     );
@@ -334,15 +357,16 @@ export const smsUsedThisMonth = async (providerId: ObjectIdLike): Promise<number
  * both take the last one.
  */
 export const reserveSms = async (providerId: ObjectIdLike): Promise<boolean> => {
-    const tier = await getTierForProvider(providerId);
+    const plan = await getPlanForProvider(providerId);
+    const cap = smsAllowanceFor(plan.tier.key, plan.branches);
     const filter = { providerId: new Types.ObjectId(String(providerId)), month: smsMonth() };
-    if (isUnlimited(tier.smsPerMonth)) {
+    if (isUnlimited(cap)) {
         await SmsUsage.updateOne(filter, { $inc: { count: 1 } }, { upsert: true });
         return true;
     }
-    if (tier.smsPerMonth <= 0) return false;
+    if (cap <= 0) return false;
     const taken = await SmsUsage.findOneAndUpdate(
-        { ...filter, count: { $lt: tier.smsPerMonth } },
+        { ...filter, count: { $lt: cap } },
         { $inc: { count: 1 } },
     ).lean();
     if (taken) return true;
@@ -352,7 +376,7 @@ export const reserveSms = async (providerId: ObjectIdLike): Promise<boolean> => 
         await SmsUsage.create({ ...filter, count: 1 });
         return true;
     } catch {
-        return Boolean(await SmsUsage.findOneAndUpdate({ ...filter, count: { $lt: tier.smsPerMonth } }, { $inc: { count: 1 } }).lean());
+        return Boolean(await SmsUsage.findOneAndUpdate({ ...filter, count: { $lt: cap } }, { $inc: { count: 1 } }).lean());
     }
 };
 

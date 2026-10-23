@@ -13,7 +13,10 @@ export interface ISubscription extends Document {
     refundedAt?: Date;
     // A cheaper plan paid for while the current one runs; it starts when the
     // current period ends (see applyDueNextTerm)
+    /** Branches paid for, on a plan that sells extra ones (Multi-Branch). */
+    branches?: number;
     nextTier?: TierKey;
+    nextBranches?: number;
     nextMonths?: number;
     nextPaymentId?: Types.ObjectId;
     lastPaymentId?: Types.ObjectId;
@@ -36,7 +39,9 @@ const SubscriptionSchema = new Schema<ISubscription>({
     currentPeriodEnd: { type: Date, required: true },
     firstPaidAt: { type: Date },
     refundedAt: { type: Date },
+    branches: { type: Number, min: 1 },
     nextTier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO', 'ENTERPRISE'] },
+    nextBranches: { type: Number, min: 1 },
     nextMonths: { type: Number, min: 1 },
     nextPaymentId: { type: Schema.Types.ObjectId, ref: 'SubscriptionPayment' },
     lastPaymentId: { type: Schema.Types.ObjectId, ref: 'SubscriptionPayment' },

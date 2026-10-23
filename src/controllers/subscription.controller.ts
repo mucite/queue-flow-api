@@ -13,7 +13,7 @@ import {
     isSubscriptionActive,
     recomputeSubscriptionFromPayments,
 } from '../services/subscription.service.js';
-import { TIERS, TierKey, listTiers, computeBillingAmount } from '../config/tiers.js';
+import { TIERS, TierKey, listTiers, computeBillingAmount, monthlyPriceFor, branchesFor, branchesToBuy, smsAllowanceFor } from '../config/tiers.js';
 import { FRONTEND_URL } from '../config/env.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { notifyOwner, ADMIN_URL } from '../services/ownerMail.service.js';
@@ -38,6 +38,12 @@ export const getMySubscription = async (req: AuthRequest, res: Response) => {
             subscription: sub,
             active: isSubscriptionActive(sub),
             tier,
+            // What this subscription actually covers and costs, branches included
+            plan: {
+                branches: branchesFor(tier.key, sub?.branches),
+                smsPerMonth: smsAllowanceFor(tier.key, sub?.branches),
+                monthlyPriceEtb: monthlyPriceFor(tier.key, sub?.branches),
+            },
             usage,
             preferredTier: user?.preferredTier,
         });
@@ -59,6 +65,7 @@ const isPaidInFull = (data: { status: string; amount: number | string; currency:
 export const initializeSubscriptionPayment = async (req: AuthRequest, res: Response) => {
     try {
         const { tier, months } = req.body as { tier: TierKey; months?: number };
+        const branches = TIERS[tier] ? branchesToBuy(tier, req.body?.branches) : undefined;
         if (!tier || !TIERS[tier]) {
             return res.status(400).json({ message: 'Invalid tier' });
         }
@@ -82,8 +89,9 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
         // business is bigger than that plan allows, or already has a next term.
         const existing = await getActiveSubscription(req.user.id);
         if (existing && isSubscriptionActive(existing) && !existing.refundedAt) {
-            const currentPrice = TIERS[existing.tier as TierKey]?.priceEtb ?? 0;
-            const isDowngrade = currentPrice > 0 && tierDef.priceEtb > 0 && tierDef.priceEtb < currentPrice;
+            const currentPrice = TIERS[existing.tier as TierKey] ? monthlyPriceFor(existing.tier as TierKey, existing.branches) : 0;
+            const newPrice = monthlyPriceFor(tier, branches);
+            const isDowngrade = currentPrice > 0 && newPrice > 0 && newPrice < currentPrice;
             if (isDowngrade) {
                 if (existing.nextTier && existing.nextTier !== tier) {
                     return res.status(400).json({
@@ -97,7 +105,7 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
                 const over = ([
                     ['staff', usage.staffCount, tierDef.maxStaff],
                     ['services', usage.serviceCount, tierDef.maxServices],
-                    ['branches', usage.branchCount, tierDef.maxBranches],
+                    ['branches', usage.branchCount, branchesFor(tier, branches)],
                 ] as const)
                     .filter(([, current, limit]) => limit !== -1 && current > limit)
                     .map(([what, current, limit]) => ({ what, current, limit, removeCount: current - limit }));
@@ -111,13 +119,15 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
             }
         }
 
-        const amount = computeBillingAmount(tierDef.priceEtb, m);
+        // Multi-Branch: 9,500 covers three branches, each one more is 3,000 a month
+        const amount = computeBillingAmount(monthlyPriceFor(tier, branches), m);
         const txRef = generateTxRef();
 
         const payment = await SubscriptionPayment.create({
             providerId: req.user.id,
             tier,
             months: m,
+            ...(branches ? { branches } : {}),
             amount,
             chapaReference: txRef,
             status: 'PENDING',
@@ -135,7 +145,7 @@ export const initializeSubscriptionPayment = async (req: AuthRequest, res: Respo
                 returnUrl: `${FRONTEND_URL}/payment-success?paymentId=${payment._id}`,
                 customization: {
                     title: 'Subscription',
-                    description: sanitizeChapaDescription(`${tierDef.label} plan ${m} month`),
+                    description: sanitizeChapaDescription(`${tierDef.label} plan ${m} month${branches ? ` ${branches} branches` : ''}`),
                 },
             });
         } catch (chapaErr: any) {
@@ -272,6 +282,7 @@ async function finalizeSubscriptionPayment(payment: any) {
 
     const sub = await activateOrExtend(payment.providerId, payment.tier, payment.months, {
         paymentId: payment._id,
+        branches: payment.branches,
     });
 
     payment.status = 'COMPLETED';
@@ -331,7 +342,8 @@ export const adminRecordManualPayment = async (req: AuthRequest, res: Response) 
         if (![3, 6, 12].includes(m)) {
             return res.status(400).json({ message: 'months must be 3, 6, or 12' });
         }
-        const finalAmount = Number(amount) > 0 ? Number(amount) : computeBillingAmount(TIERS[tier].priceEtb, m);
+        const branches = branchesToBuy(tier, req.body?.branches);
+        const finalAmount = Number(amount) > 0 ? Number(amount) : computeBillingAmount(monthlyPriceFor(tier, branches), m);
         // Enterprise has no list price: its amount must be the one agreed, never zero
         if (finalAmount <= 0) {
             return res.status(400).json({ message: 'Enter the amount agreed for this plan.' });
@@ -341,6 +353,7 @@ export const adminRecordManualPayment = async (req: AuthRequest, res: Response) 
             providerId,
             tier,
             months: m,
+            ...(branches ? { branches } : {}),
             amount: finalAmount,
             chapaReference: `manual_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             status: 'COMPLETED',
@@ -354,6 +367,7 @@ export const adminRecordManualPayment = async (req: AuthRequest, res: Response) 
             paymentId: payment._id,
             grantedBy: req.user.id,
             notes,
+            branches,
         });
         payment.subscriptionId = sub._id as Types.ObjectId;
         await payment.save();

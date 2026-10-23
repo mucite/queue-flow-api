@@ -15,6 +15,9 @@ interface TierLimits {
      * by Telegram only, which is free. This is the plan's only running cost.
      */
     smsPerMonth: number;
+    /** Multi-Branch only: each branch past maxBranches, a month, and the SMS it adds. 0 = cannot buy more. */
+    extraBranchPriceEtb: number;
+    extraBranchSms: number;
 }
 
 export interface Tier extends TierLimits {
@@ -46,7 +49,9 @@ export const TIERS: Record<TierKey, Tier> = {
     // with it), so each plan's SMS allowance keeps its running cost bounded:
     // Clinic 500 (~100 birr, 4% of the fee), Clinic Plus 2,000 (~400, 9%),
     // Multi-Branch 6,000 (~1,200, 13%). Each covers the plan's busiest month
-    // with no patient on Telegram.
+    // with no patient on Telegram. A branch is another clinic, so Clinic and
+    // Clinic Plus cover one; Multi-Branch covers three, and each one past that
+    // is 3,000 birr a month with 2,000 more SMS.
     STARTER: {
         key: 'STARTER',
         label: 'Clinic',
@@ -58,19 +63,23 @@ export const TIERS: Record<TierKey, Tier> = {
         monthlyAppointments: 2500,
         telegramMiniApp: false,
         smsPerMonth: 500,
+        extraBranchPriceEtb: 0,
+        extraBranchSms: 0,
         priorityReminders: false,
     },
     GROWTH: {
         key: 'GROWTH',
         label: 'Clinic Plus',
         priceEtb: 4500,
-        target: 'Busy clinic with several rooms, up to 3 branches',
+        target: 'Busy clinic with several rooms',
         maxStaff: 15,
         maxServices: 12,
-        maxBranches: 3,
+        maxBranches: 1,
         monthlyAppointments: 6000,
         telegramMiniApp: true,
         smsPerMonth: 2000,
+        extraBranchPriceEtb: 0,
+        extraBranchSms: 0,
         priorityReminders: true,
     },
     PRO: {
@@ -80,10 +89,12 @@ export const TIERS: Record<TierKey, Tier> = {
         target: 'Clinic groups and hospital outpatient departments',
         maxStaff: UNLIMITED,
         maxServices: UNLIMITED,
-        maxBranches: UNLIMITED,
+        maxBranches: 3,
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
         smsPerMonth: 6000,
+        extraBranchPriceEtb: 3000,
+        extraBranchSms: 2000,
         priorityReminders: true,
     },
     ENTERPRISE: {
@@ -97,9 +108,43 @@ export const TIERS: Record<TierKey, Tier> = {
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
         smsPerMonth: UNLIMITED,
+        extraBranchPriceEtb: 0,
+        extraBranchSms: 0,
         priorityReminders: true,
     },
 };
 
 export const isUnlimited = (n: number) => n === UNLIMITED;
+
+/** Branches a subscription covers: the plan's, or more where the plan sells extra ones. */
+export const branchesFor = (tierKey: TierKey, paidBranches?: number | null): number => {
+    const tier = TIERS[tierKey];
+    if (isUnlimited(tier.maxBranches) || tier.extraBranchPriceEtb <= 0) return tier.maxBranches;
+    return Math.max(tier.maxBranches, Math.floor(Number(paidBranches) || 0));
+};
+
+const extraBranches = (tierKey: TierKey, paidBranches?: number | null) => {
+    const tier = TIERS[tierKey];
+    if (isUnlimited(tier.maxBranches)) return 0;
+    return Math.max(0, branchesFor(tierKey, paidBranches) - tier.maxBranches);
+};
+
+/** The monthly price for a plan with this many branches paid for. */
+export const monthlyPriceFor = (tierKey: TierKey, paidBranches?: number | null): number =>
+    TIERS[tierKey].priceEtb + extraBranches(tierKey, paidBranches) * TIERS[tierKey].extraBranchPriceEtb;
+
+/** The monthly SMS allowance for a plan with this many branches paid for. */
+export const smsAllowanceFor = (tierKey: TierKey, paidBranches?: number | null): number => {
+    const tier = TIERS[tierKey];
+    if (isUnlimited(tier.smsPerMonth)) return tier.smsPerMonth;
+    return tier.smsPerMonth + extraBranches(tierKey, paidBranches) * tier.extraBranchSms;
+};
+
+/** Branches to charge for at checkout: Multi-Branch only, at least its included three. */
+export const branchesToBuy = (tierKey: TierKey, requested: unknown): number | undefined => {
+    const tier = TIERS[tierKey];
+    if (tier.extraBranchPriceEtb <= 0 || isUnlimited(tier.maxBranches)) return undefined;
+    const n = Math.floor(Number(requested) || tier.maxBranches);
+    return Math.min(100, Math.max(tier.maxBranches, n));
+};
 export const listTiers = (): Tier[] => [TIERS.STARTER, TIERS.GROWTH, TIERS.PRO];
