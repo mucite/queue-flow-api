@@ -1586,6 +1586,51 @@ export const getTransferTargets = async (req: AuthRequest, res: Response) => {
 };
 
 /**
+ * Patients sent on from one of the caller's rooms today who are now in a room
+ * the caller doesn't see: where each one is, so the doctor waiting on a lab
+ * result can tell whether the patient is still waiting, being seen, or done.
+ */
+export const sentOnToday = async (req: AuthRequest, res: Response) => {
+    try {
+        const scope = await loadProviderScope(req.user.id, req.user.role);
+        if (!scope) return res.status(403).json({ message: 'Provider assignment required' });
+        const mine = scope.serviceIds.map(id => new mongoose.Types.ObjectId(String(id)));
+        const today = ethiopianDateOf(new Date());
+        const list = await Appointment.find({
+            appointmentDate: {
+                $gte: new Date(`${today}T00:00:00.000+03:00`).toISOString(),
+                $lte: new Date(`${today}T23:59:59.999+03:00`).toISOString(),
+            },
+            'transfers.from': { $in: mine },
+            serviceId: { $nin: mine },
+            status: { $in: ['WAITING', 'SERVING', 'COMPLETED', 'MISSED', 'MISSED_TIMEOUT'] },
+        })
+            .select('queueNumber patientName cardNumber status serviceId assignedDeskNumber transfers updatedAt userId')
+            .populate('serviceId', 'name category deskLabels')
+            .populate('userId', 'firstName fatherName')
+            .sort({ updatedAt: -1 })
+            .limit(50)
+            .lean();
+
+        res.json(list.map((a: any) => {
+            const lastFromMine = [...(a.transfers ?? [])].reverse().find((tr: any) => mine.some(id => id.equals(tr.from)));
+            return {
+                _id: a._id,
+                queueNumber: a.queueNumber,
+                name: a.patientName || [a.userId?.firstName, a.userId?.fatherName].filter(Boolean).join(' '),
+                cardNumber: a.cardNumber,
+                status: a.status,
+                service: a.serviceId ? { _id: a.serviceId._id, name: a.serviceId.name, category: a.serviceId.category, deskLabels: a.serviceId.deskLabels } : null,
+                assignedDeskNumber: a.assignedDeskNumber,
+                sentAt: lastFromMine?.at,
+            };
+        }));
+    } catch (error: any) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
  * Send a patient on to another service of the same business (triage ->
  * doctor -> lab -> pharmacy). They keep their ticket number, which is unique
  * across the business for the day, and join the new line in number order.

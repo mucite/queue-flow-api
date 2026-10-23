@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createAppointment, todayAppointments, serveAppointment, markArrived, holdAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking, updateAppointmentDetails, getTransferTargets, transferAppointment } from '../controllers/appointment.controller.js';
+import { createAppointment, todayAppointments, serveAppointment, markArrived, holdAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking, updateAppointmentDetails, getTransferTargets, transferAppointment, sentOnToday } from '../controllers/appointment.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
@@ -79,6 +79,13 @@ router.get('/transfer-targets',
     auth,
     role('STAFF', 'PROVIDER'),
     getTransferTargets
+);
+
+// GET /appointments/sent-on - Patients this staff member sent to other rooms today
+router.get('/sent-on',
+    auth,
+    role('STAFF', 'PROVIDER'),
+    sentOnToday
 );
 
 // GET /appointments/today - Get today's appointments with date validation
