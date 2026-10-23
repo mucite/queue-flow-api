@@ -31,7 +31,7 @@ router.get('/check-phone',
     role('STAFF', 'PROVIDER', 'ADMIN'),
     validate([
         query('phone').notEmpty().withMessage('Phone number is required'),
-        query('serviceId').optional().isMongoId(),
+        query('serviceId').optional({ values: 'falsy' }).isMongoId(),
     ]),
     checkPhoneExists
 );
