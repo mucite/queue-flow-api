@@ -113,6 +113,26 @@ const loadProviderScope = async (userId: string, role?: string) => {
     return { serviceIds };
 };
 
+/**
+ * The card number to show reception when they look a customer up by phone:
+ * the last one this clinic gave the phone owner. Only for a service the
+ * staff member works on.
+ */
+export const lastCardForStaff = async (
+    staffUserId: string,
+    role: string,
+    customerId: any,
+    serviceId: string
+): Promise<string | undefined> => {
+    const service = await Service.findById(serviceId).select('providerUserId').lean().catch(() => null);
+    if (!service) return undefined;
+    if (role !== 'ADMIN') {
+        const scope = await loadProviderScope(staffUserId, role);
+        if (!scope?.serviceIds.some(id => String(id) === String(serviceId))) return undefined;
+    }
+    return previousCardNumber(customerId, service.providerUserId);
+};
+
 const applyProviderScopeToQuery = async (
     userId: string,
     query: any
