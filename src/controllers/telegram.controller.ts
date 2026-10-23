@@ -591,8 +591,8 @@ const REPLIES: Record<string, { en: string; am: string }> = {
         am: 'ቀጠሮዎንና የተራዎን ቦታ ለማየት ተራዬን ይክፈቱ።',
     },
     '/help': {
-        en: '<b>How Teraye works</b>\n\n1. Pick the clinic, bank, salon or office you need\n2. Choose a free time slot\n3. Arrive at your time — no queue\n\nBooking is free. We send an SMS before your turn.\n\nQuestions: info@easymaz.com',
-        am: '<b>ተራዬ እንዴት ይሰራል</b>\n\n1. የሚፈልጉትን ክሊኒክ፣ ባንክ፣ ሳሎን ወይም ጽሕፈት ቤት ይምረጡ\n2. ነጻ ሰዓት ይምረጡ\n3. በሰዓትዎ ይምጡ — ሰልፍ የለም\n\nቀጠሮ ማስያዝ ነጻ ነው። ከተራዎ በፊት ኤስኤምኤስ እንልካለን።\n\nጥያቄ: info@easymaz.com',
+        en: '<b>How Teraye works</b>\n\n1. Pick your clinic\n2. Choose a time\n3. Come at your time and wait seated, not in line\n\nBooking is free. When your clinic sends reminders, they come here on Telegram.\n\nQuestions: info@easymaz.app',
+        am: '<b>ተራዬ እንዴት ይሰራል</b>\n\n1. ክሊኒክዎን ይምረጡ\n2. ሰዓት ይምረጡ\n3. በሰዓትዎ ይምጡ፤ ተቀምጠው ይጠብቃሉ እንጂ አይሰለፉም\n\nቀጠሮ ማስያዝ ነጻ ነው። ክሊኒክዎ ማስታወሻ ሲልክ እዚሁ በቴሌግራም ይደርስዎታል።\n\nጥያቄ: info@easymaz.app',
     },
 };
 

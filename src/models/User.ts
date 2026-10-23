@@ -67,6 +67,8 @@ interface IUser extends Document {
     telegramLinkedAt?: Date;
     preferredLanguage?: 'am' | 'en';
     preferredTier?: 'STARTER' | 'GROWTH' | 'PRO';
+    /** A clinic patients must not find in lists (the sales demo); its direct link still works */
+    hiddenFromPatients?: boolean;
 }
 
 const UserSchema = new Schema<IUser>({
@@ -133,6 +135,7 @@ const UserSchema = new Schema<IUser>({
     telegramLinkedAt: { type: Date },
     preferredLanguage: { type: String, enum: ['am', 'en'], default: 'am' },
     preferredTier: { type: String, enum: ['STARTER', 'GROWTH', 'PRO'] },
+    hiddenFromPatients: { type: Boolean, default: false },
 }, { timestamps: true });
 
 UserSchema.index({ telegramId: 1 }, { sparse: true, unique: true });

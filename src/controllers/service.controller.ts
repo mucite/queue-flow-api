@@ -48,7 +48,8 @@ export const getServices = async (req: Request, res: Response) => {
         if (telegramOnly) {
             providerScope = await getTelegramProviderScope();
         } else if (!showAll) {
-            providerScope = await getCatalogProviderScope();
+            const role = (req as any).user?.role;
+            providerScope = await getCatalogProviderScope({ forBusiness: role === 'STAFF' || role === 'PROVIDER' || role === 'ADMIN' });
         }
         if (providerScope !== null) {
             query.providerUserId = providerScope;
@@ -206,7 +207,9 @@ export const getServices = async (req: Request, res: Response) => {
             woreda,
             searchQuery,
             telegramOnly,
-            providerGate: providerGateFingerprint
+            providerGate: providerGateFingerprint,
+            // Patients get a narrower list (bookable rooms, no hidden clinics)
+            audience: (req as any).user?.role === 'CUSTOMER' || !(req as any).user ? 'patient' : 'business',
         })}`;
 
         const shouldCache = !groupByCategory && !searchQuery;

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import Service from '../models/Service.js';
+import { getHiddenProviderIds } from '../services/subscription.service.js';
 
 /**
  * The public directory behind teraye.com/p/<slug>.
@@ -55,7 +56,9 @@ export const listPublicProviders = async (req: Request, res: Response) => {
     try {
         const { category, subCity } = req.query;
 
-        const filter: Record<string, unknown> = { ...PUBLIC_FILTER };
+        // The sales demo and the like never appear in the directory or the sitemap
+        const hidden = await getHiddenProviderIds();
+        const filter: Record<string, unknown> = { ...PUBLIC_FILTER, ...(hidden.length > 0 && { providerUserId: { $nin: hidden } }) };
         if (typeof category === 'string' && category) filter.category = category;
         if (typeof subCity === 'string' && subCity) filter.subCity = subCity;
 

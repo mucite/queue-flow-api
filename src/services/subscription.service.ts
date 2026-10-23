@@ -442,14 +442,35 @@ const getLapsedProviderIds = async (): Promise<Types.ObjectId[]> => {
  * subscribed are listed, but a provider whose subscription has lapsed is not —
  * stopping paying removes the listing, never having started does not.
  */
-export const getCatalogProviderScope = async (): Promise<ProviderScope> => {
+/** Clinics kept out of every patient list, such as the sales demo. */
+export const getHiddenProviderIds = async (): Promise<Types.ObjectId[]> =>
+    (await User.find({ role: 'PROVIDER', hiddenFromPatients: true }).select('_id').lean()).map(u => u._id as Types.ObjectId);
+
+const withoutHidden = async (scope: ProviderScope): Promise<ProviderScope> => {
+    const hidden = await getHiddenProviderIds();
+    if (hidden.length === 0) return scope;
+    const isHidden = (id: Types.ObjectId) => hidden.some(h => h.equals(id));
+    if (scope && '$in' in scope) return { $in: scope.$in.filter(id => !isHidden(id)) };
+    if (scope && '$nin' in scope) return { $nin: [...scope.$nin, ...hidden] };
+    return { $nin: hidden };
+};
+
+/**
+ * Providers a caller may list. Patients never see a hidden clinic (the sales
+ * demo); clinic staff, owners and the admin do, so the demo's own walk-in form
+ * and send-on list keep working.
+ */
+export const getCatalogProviderScope = async (opts?: { forBusiness?: boolean }): Promise<ProviderScope> => {
     await applyDueNextTerms();
+    let scope: ProviderScope;
     if (REQUIRE_ACTIVE_SUBSCRIPTION) {
         const subs = await Subscription.find(isCurrent()).select('providerId').lean();
-        return { $in: subs.map(s => s.providerId) };
+        scope = { $in: subs.map(s => s.providerId) };
+    } else {
+        const lapsed = await getLapsedProviderIds();
+        scope = lapsed.length > 0 ? { $nin: lapsed } : null;
     }
-    const lapsed = await getLapsedProviderIds();
-    return lapsed.length > 0 ? { $nin: lapsed } : null;
+    return opts?.forBusiness ? scope : withoutHidden(scope);
 };
 
 /**
@@ -465,10 +486,10 @@ export const getTelegramProviderScope = async (): Promise<ProviderScope> => {
             status: 'ACTIVE',
             currentPeriodEnd: { $gt: new Date() },
         }).select('providerId').lean();
-        return { $in: subs.map(s => s.providerId) };
+        return withoutHidden({ $in: subs.map(s => s.providerId) });
     }
     const lapsed = await getLapsedProviderIds();
-    return lapsed.length > 0 ? { $nin: lapsed } : null;
+    return withoutHidden(lapsed.length > 0 ? { $nin: lapsed } : null);
 };
 
 export const expireOverdueSubscriptions = async (): Promise<number> => {
