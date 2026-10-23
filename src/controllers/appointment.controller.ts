@@ -116,22 +116,23 @@ const loadProviderScope = async (userId: string, role?: string) => {
 /**
  * What reception sees when they look a customer up by phone: the card this
  * clinic gave the phone owner last time, and the family members booked on
- * the same phone, each with their own card. Only for a service the staff
- * member works on.
+ * the same phone, each with their own card. The clinic is the one the
+ * service belongs to, or with no service picked yet, the staff member's own.
  */
 export const visitHistoryForStaff = async (
     staffUserId: string,
     role: string,
     customerId: any,
-    serviceId: string
+    serviceId?: string
 ): Promise<{ cardNumber?: string; patients: Array<{ name: string; cardNumber?: string }> }> => {
     const none = { patients: [] };
-    const service = await Service.findById(serviceId).select('providerUserId').lean().catch(() => null);
+    const scope = role === 'ADMIN' ? null : await loadProviderScope(staffUserId, role);
+    if (role !== 'ADMIN' && !scope) return none;
+    if (serviceId && scope && !scope.serviceIds.some(id => String(id) === String(serviceId))) return none;
+    const lookupId = serviceId || scope?.serviceIds[0];
+    if (!lookupId) return none;
+    const service = await Service.findById(lookupId).select('providerUserId').lean().catch(() => null);
     if (!service?.providerUserId) return none;
-    if (role !== 'ADMIN') {
-        const scope = await loadProviderScope(staffUserId, role);
-        if (!scope?.serviceIds.some(id => String(id) === String(serviceId))) return none;
-    }
     const services = await Service.find({ providerUserId: service.providerUserId }).select('_id').lean();
     const visits = await Appointment.find({ userId: customerId, serviceId: { $in: services.map(sv => sv._id) } })
         .sort({ createdAt: -1 }).limit(100).select('patientName cardNumber').lean();

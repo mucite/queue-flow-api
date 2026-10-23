@@ -497,9 +497,9 @@ export const checkPhoneExists = async (req: AuthRequest, res: Response) => {
         }).select('firstName fatherName');
 
         if (user) {
-            const history = typeof serviceId === 'string' && serviceId
-                ? await visitHistoryForStaff(req.user.id, req.user.role, user._id, serviceId)
-                : { patients: [] };
+            const history = await visitHistoryForStaff(
+                req.user.id, req.user.role, user._id, typeof serviceId === 'string' && serviceId ? serviceId : undefined
+            );
             return res.json({
                 exists: true,
                 user: { firstName: user.firstName, fatherName: user.fatherName },
