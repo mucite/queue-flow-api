@@ -47,6 +47,11 @@ interface IAppointment extends Document {
     // Sent on from one service to another (triage -> doctor -> lab ->
     // pharmacy). The ticket number stays the same for the whole visit.
     transfers?: { from: Types.ObjectId; to: Types.ObjectId; at: Date; by?: Types.ObjectId }[];
+    // Booked by the doctor during a visit ("come back in a week"): the visit it follows
+    followUpOf?: Types.ObjectId;
+    // The evening-before reminder, sent once, and how it went out
+    followUpReminderAt?: Date;
+    followUpReminderChannel?: 'TELEGRAM' | 'SMS';
 
     sms2HourReminderSent?: boolean;
     smartSmsSent?: boolean;
@@ -95,6 +100,9 @@ const AppointmentSchema = new Schema<IAppointment>({
         at: { type: Date },
         by: { type: Schema.Types.ObjectId, ref: 'User' },
     }],
+    followUpOf: { type: Schema.Types.ObjectId, ref: 'Appointment' },
+    followUpReminderAt: { type: Date },
+    followUpReminderChannel: { type: String, enum: ['TELEGRAM', 'SMS'] },
 
     sms2HourReminderSent: { type: Boolean, default: false },
     smartSmsSent: { type: Boolean, default: false },

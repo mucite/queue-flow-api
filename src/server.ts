@@ -17,6 +17,7 @@ import { startAppointmentCleanupJob } from './jobs/appointmentCleanup.job.js';
 import { startTelegramReminderJob } from './jobs/telegramReminder.job.js';
 import { startSubscriptionRenewalJob } from './jobs/subscriptionRenewal.job.js';
 import { startProviderNotifyRetryJob } from './jobs/providerNotifyRetry.job.js';
+import { startFollowUpReminderJob } from './jobs/followUpReminder.job.js';
 import { initRedis, closeRedis } from './config/redis.config.js';
 import { getAuditMode } from './config/audit.config.js';
 import { validateAndLogEnv } from './config/validateEnv.js';
@@ -97,6 +98,9 @@ validateAndLogEnv();
 
             startProviderNotifyRetryJob();
             console.log('[Cron Job] Provider decision notification retry job started (runs every 15 minutes)');
+
+            startFollowUpReminderJob();
+            console.log('[Cron Job] Follow-up reminder job started (runs daily at 17:00 / 11:00 ከቀኑ)');
         });
 
         const gracefulShutdown = async (signal: string) => {

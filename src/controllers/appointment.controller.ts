@@ -19,6 +19,7 @@ import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { formatEthiopianDateForSMS, formatEthiopianTimeForSMS } from '../utils/ethiopianDate.js';
 import { sendTelegramMessage } from '../services/telegram.service.js';
 import { sendBookingConfirmation } from '../services/sms.service.js';
+import { notifyFollowUp } from '../services/followUp.service.js';
 import { canSendConfirmationSms } from '../services/subscription.service.js';
 import { formatTicket } from '../utils/ticket.js';
 import { callPoint, deskName } from '../config/categories.js';
@@ -1222,6 +1223,8 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
                     assistedByStaff: req.user.id,
                     serviceId: validService._id,
                     createdAt: { $gte: new Date(todayStart), $lte: new Date(todayEnd) },
+                    // A follow-up the doctor booked is not a walk-in
+                    followUpOf: { $exists: false },
                 });
                 if (walkInsToday >= cap) {
                     return res.status(429).json({
@@ -1578,10 +1581,113 @@ export const getTransferTargets = async (req: AuthRequest, res: Response) => {
             providerUserId: { $in: providers },
             deletedAt: null,
             status: 'ACTIVE',
-        }).select('name category').sort({ name: 1 }).lean();
-        res.json(targets.map(sv => ({ _id: sv._id, name: sv.name, category: (sv as any).category })));
+        }).select('name category startTime endTime slotInterval availableDays').sort({ name: 1 }).lean();
+        // Hours and days too, so a follow-up is only offered when the room is open
+        res.json(targets.map((sv: any) => ({
+            _id: sv._id, name: sv.name, category: sv.category,
+            startTime: sv.startTime, endTime: sv.endTime, slotInterval: sv.slotInterval, availableDays: sv.availableDays,
+        })));
     } catch (error: any) {
         res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * The doctor books the patient's next visit during this one ("come back in a
+ * week for a check-up"): same patient, same card, a room of the same clinic.
+ * Without a time the patient joins that day's line at opening, in number order.
+ */
+export const bookFollowUp = async (req: AuthRequest, res: Response) => {
+    try {
+        const validation = await validateStaffAppointmentAccess(req.params.id, req.user.id, req.user.role);
+        if (!validation.valid) return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
+        const source: any = await Appointment.findById(validation.appointmentId)
+            .select('userId serviceId patientName cardNumber').lean();
+        if (!source) return res.status(404).json({ message: 'Appointment not found' });
+
+        const date = String(req.body?.date ?? '');
+        const today = ethiopianDateOf(new Date());
+        const yearAhead = ethiopianDateOf(new Date(Date.now() + 366 * 864e5));
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date <= today || date > yearAhead) {
+            return res.status(400).json({ error: 'BAD_DATE', message: 'Pick a day after today, within a year.' });
+        }
+
+        const [from, target]: any[] = await Promise.all([
+            Service.findById(source.serviceId).select('providerUserId').lean(),
+            Service.findById(req.body?.serviceId || source.serviceId)
+                .select('name providerUserId providerName subCity woreda status deletedAt availableDays startTime endTime slotInterval deskCount').lean(),
+        ]);
+        if (!from || !target || target.deletedAt || target.status !== 'ACTIVE' || String(target.providerUserId) !== String(from.providerUserId)) {
+            return res.status(400).json({ message: 'Choose an open room of this clinic' });
+        }
+        const weekday = new Date(`${date}T12:00:00.000+03:00`).getUTCDay();
+        if (Array.isArray(target.availableDays) && target.availableDays.length > 0 && !target.availableDays.includes(weekday)) {
+            return res.status(400).json({ error: 'CLOSED_DAY', message: `${target.name} is closed that day.` });
+        }
+
+        const opens = target.startTime || '08:00';
+        const time = req.body?.time ? String(req.body.time) : opens;
+        if (!/^\d{2}:\d{2}$/.test(time) || time < opens || (target.endTime && time >= target.endTime)) {
+            return res.status(400).json({ error: 'BAD_TIME', message: 'Pick a time within opening hours.' });
+        }
+        const at = new Date(`${date}T${time}:00.000+03:00`);
+        // An exact time takes a slot like any booking; "at opening" queues by number
+        if (req.body?.time) {
+            const taken = await Appointment.countDocuments({
+                serviceId: target._id,
+                appointmentDate: at.toISOString(),
+                status: { $in: UNCOMPLETED_STATUSES },
+            });
+            if (taken >= (target.deskCount || 1)) {
+                return res.status(409).json({ error: 'SLOT_FULL', message: 'That time is taken. Pick another, or leave the time open.' });
+            }
+        }
+
+        const dupe: any = await Appointment.findOne({
+            userId: source.userId,
+            patientName: samePatient(source.patientName),
+            appointmentDate: {
+                $gte: new Date(`${date}T00:00:00.000+03:00`).toISOString(),
+                $lte: new Date(`${date}T23:59:59.999+03:00`).toISOString(),
+            },
+            status: { $in: UNCOMPLETED_STATUSES },
+        }).select('queueNumber').lean();
+        if (dupe) {
+            return res.status(409).json({ error: 'ALREADY_BOOKED', message: 'This patient already has a visit that day.', queueNumber: dupe.queueNumber });
+        }
+
+        const appointment = await Appointment.create({
+            userId: source.userId,
+            serviceId: target._id,
+            appointmentDate: at.toISOString(),
+            appointmentTime: time,
+            queueNumber: await nextTicketNumber(target.providerUserId, date),
+            status: 'SCHEDULED',
+            bookingType: 'APPOINTMENT',
+            assistedByStaff: req.user.id,
+            followUpOf: source._id,
+            providerName: target.providerName,
+            subCity: target.subCity,
+            woreda: target.woreda,
+            slotInterval: target.slotInterval || 30,
+            patientName: source.patientName,
+            cardNumber: source.cardNumber,
+        });
+
+        invalidateProviderCaches(String(target.providerUserId));
+        void notifyFollowUp(appointment._id, 'booked').catch(err => console.error('[follow-up] notify error:', err.message));
+        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_FOLLOW_UP', 'Appointment', appointment._id, { followUpOf: String(source._id), date, time });
+
+        res.status(201).json({
+            _id: appointment._id,
+            queueNumber: appointment.queueNumber,
+            date,
+            time: req.body?.time ? time : null,
+            dateText: formatEthiopianDateForSMS(appointment.appointmentDate),
+            service: { _id: target._id, name: target.name },
+        });
+    } catch (error: any) {
+        res.status(400).json({ message: error.message });
     }
 };
 

@@ -342,10 +342,13 @@ export const canSendReminderSms = async (providerId: ObjectIdLike): Promise<bool
     const monthStart = new Date();
     monthStart.setUTCDate(1);
     monthStart.setUTCHours(0, 0, 0, 0);
+    // "Your turn is near" and the evening-before follow-up reminder share the cap
     const sent = await Appointment.countDocuments({
         serviceId: { $in: services.map(s => s._id) },
-        smartSmsChannel: 'SMS',
-        createdAt: { $gte: monthStart },
+        $or: [
+            { smartSmsChannel: 'SMS', createdAt: { $gte: monthStart } },
+            { followUpReminderChannel: 'SMS', followUpReminderAt: { $gte: monthStart } },
+        ],
     });
     return sent < tier.reminderSmsPerMonth;
 };

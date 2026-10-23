@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createAppointment, todayAppointments, serveAppointment, markArrived, holdAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking, updateAppointmentDetails, getTransferTargets, transferAppointment, sentOnToday } from '../controllers/appointment.controller.js';
+import { createAppointment, todayAppointments, serveAppointment, markArrived, holdAppointment, requeueAppointment, completeAppointment, getAllAppointments, missAppointment, reactivateAppointment, releaseAppointment, cancelAppointment, getAvailability, staffAssistedBooking, updateAppointmentDetails, getTransferTargets, transferAppointment, sentOnToday, bookFollowUp } from '../controllers/appointment.controller.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { validate, validators } from '../middleware/validation.js';
@@ -79,6 +79,18 @@ router.get('/transfer-targets',
     auth,
     role('STAFF', 'PROVIDER'),
     getTransferTargets
+);
+
+// POST /appointments/:id/follow-up - The doctor books the patient's next visit
+router.post('/:id/follow-up',
+    auth,
+    role('STAFF', 'PROVIDER'),
+    validate([
+        body('date').isString().matches(/^\d{4}-\d{2}-\d{2}$/),
+        body('time').optional({ values: 'falsy' }).matches(/^\d{2}:\d{2}$/),
+        body('serviceId').optional({ values: 'falsy' }).isMongoId(),
+    ]),
+    bookFollowUp
 );
 
 // GET /appointments/sent-on - Patients this staff member sent to other rooms today
