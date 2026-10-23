@@ -23,7 +23,17 @@ export const getMe = async (req: AuthRequest, res: Response) => {
             .populate('assignedServiceId', 'name subCity woreda publicSlug')
             .populate('assignedServiceIds', 'name subCity woreda publicSlug category deskCount deskLabels');
         if (!user) return res.status(404).json({ message: 'User not found' });
-        res.json(user);
+        if (user.role !== 'STAFF') return res.json(user);
+
+        // A clinic has one waiting-room TV, so the board link staff copy
+        // covers every room of their clinic, not only the ones they work in
+        const assigned: any[] = (user.assignedServiceIds as any[])?.length ? (user.assignedServiceIds as any[]) : [user.assignedServiceId].filter(Boolean);
+        const first = assigned[0] ? await Service.findById(assigned[0]._id ?? assigned[0]).select('providerUserId').lean() : null;
+        const clinicServices = first?.providerUserId
+            ? await Service.find({ providerUserId: first.providerUserId, status: 'ACTIVE', deletedAt: null, publicSlug: { $nin: [null, ''] } })
+                .select('name publicSlug').sort({ createdAt: 1 }).lean()
+            : [];
+        res.json({ ...user.toObject(), clinicServices });
     } catch (error: any) {
         res.status(500).json({ message: error.message });
     }
