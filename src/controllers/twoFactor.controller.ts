@@ -153,16 +153,6 @@ export const adminLogin = async (req: Request, res: Response) => {
             { expiresIn: '5m' }
         );
 
-        void logAudit({
-            userId: user._id,
-            userRole: user.role as any,
-            action: 'BUSINESS_LOGIN_INITIATED',
-            resource: 'User',
-            resourceId: user._id,
-            details: { phone: normalizedPhone, role: user.role, requires2FA: true },
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent']
-        });
 
         // 2FA is for admins only. Staff work a counter, often on a shared
         // device, and every action they can take is scoped to services their

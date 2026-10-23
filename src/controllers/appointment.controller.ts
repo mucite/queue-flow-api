@@ -518,15 +518,6 @@ export const createAppointment = async (req: AuthRequest, res: Response) => {
                         }
                     }
                 }
-                await logAudit({
-                    userId: req.user.id,
-                    userRole: req.user.role,
-                    action: 'APPOINTMENT_CREATE',
-                    resource: 'Appointment',
-                    resourceId: appointment._id,
-                    details: { serviceId, appointmentDate, queueNumber },
-                    status: 'SUCCESS',
-                });
             } catch (err: any) {
                 console.error('[createAppointment] post-create error:', err.message);
             }
@@ -906,7 +897,6 @@ export const serveAppointment = async (req: AuthRequest, res: Response) => {
 
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_SERVE', 'Appointment', updated._id, { deskNumber }),
         ]);
         if (service) invalidateProviderCaches(String(service.providerUserId));
 
@@ -923,7 +913,6 @@ export const markArrived = async (req: AuthRequest, res: Response) => {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
         const updated = await queueService.markArrived(validation.appointmentId!);
-        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_ARRIVED', 'Appointment', updated._id);
         res.json(updated);
     } catch (error: any) {
         res.status(400).json({ message: error.message });
@@ -937,7 +926,6 @@ export const holdAppointment = async (req: AuthRequest, res: Response) => {
             return res.status(validation.errorResponse!.status).json(validation.errorResponse!.json);
         }
         const updated = await queueService.holdAppointment(validation.appointmentId!);
-        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_HOLD', 'Appointment', updated._id);
         res.json(updated);
     } catch (error: any) {
         res.status(400).json({ message: error.message });
@@ -967,7 +955,6 @@ export const completeAppointment = async (req: AuthRequest, res: Response) => {
 
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_COMPLETE', 'Appointment', updated._id),
         ]);
         if (service) invalidateProviderCaches(String(service.providerUserId));
 
@@ -991,7 +978,6 @@ export const missAppointment = async (req: AuthRequest, res: Response) => {
 
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_MISS', 'Appointment', updated._id),
         ]);
         if (service) invalidateProviderCaches(String(service.providerUserId));
 
@@ -1015,7 +1001,6 @@ export const reactivateAppointment = async (req: AuthRequest, res: Response) => 
 
         const [service] = await Promise.all([
             Service.findById(updated.serviceId).select('providerUserId').lean(),
-            logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_REACTIVATE', 'Appointment', updated._id, { reason: req.body?.reason }),
         ]);
         if (service) invalidateProviderCaches(String(service.providerUserId));
 
@@ -1425,23 +1410,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             priority,
         });
 
-        await logAudit({
-            userId: req.user.id,
-            action: 'STAFF_ASSISTED_BOOKING',
-            resource: 'Appointment',
-            resourceId: appointment._id,
-            details: {
-                citizenPhone: normalizedPhone,
-                citizenName: `${citizen.firstName} ${citizen.fatherName}`,
-                serviceId,
-                appointmentDate,
-                appointmentTime,
-                staffNotes: notes,
-                needsAssistance: Boolean(needsAssistance),
-            },
-            ip: getClientIp(req),
-            userAgent: req.headers['user-agent'],
-        });
 
         await invalidateProviderCaches(validService._id.toString());
 
@@ -1531,7 +1499,6 @@ export const updateAppointmentDetails = async (req: AuthRequest, res: Response) 
         if (!updated) return res.status(400).json({ message: 'Only an active appointment can be changed' });
 
         sendQueueUpdate(String(updated.serviceId));
-        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_UPDATE', 'Appointment', updated._id, { set, unset: Object.keys(unset) });
         res.json(updated);
     } catch (error: any) {
         res.status(400).json({ message: error.message });
@@ -1648,7 +1615,6 @@ export const bookFollowUp = async (req: AuthRequest, res: Response) => {
 
         invalidateProviderCaches(String(target.providerUserId));
         void notifyFollowUp(appointment._id, 'booked').catch(err => console.error('[follow-up] notify error:', err.message));
-        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_FOLLOW_UP', 'Appointment', appointment._id, { followUpOf: String(source._id), date, time });
 
         res.status(201).json({
             _id: appointment._id,
@@ -1773,7 +1739,6 @@ export const transferAppointment = async (req: AuthRequest, res: Response) => {
             }
         })();
 
-        await logAuditAction(req, req.user.id, req.user.role, 'APPOINTMENT_TRANSFER', 'Appointment', updated._id, { from: String(appt.serviceId), to: targetId });
         res.json(updated);
     } catch (error: any) {
         res.status(400).json({ message: error.message });

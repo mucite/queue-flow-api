@@ -1,5 +1,4 @@
 import Appointment from '../models/Appointment.js';
-import { logAudit } from '../utils/audit.js';
 import { sendToUser } from '../utils/eventBus.js';
 import { recordNoShow } from './noShow.service.js';
 import { NO_SHOW_MARK_AFTER_MINUTES } from '../config/env.js';
@@ -75,15 +74,6 @@ export const processAppointmentTimeouts = async (): Promise<TimeoutStats> => {
         }
 
         try {
-            await logAudit({
-                userId: appt.userId,
-                userRole: 'SYSTEM',
-                action: 'APPOINTMENT_MISS',
-                resource: 'Appointment',
-                resourceId: appt._id,
-                details: { reason: `Auto timeout (${NO_SHOW_MARK_AFTER_MINUTES}min past appointment time)` },
-                status: 'SUCCESS',
-            });
         } catch {
             // audit failure must not block processing
         }

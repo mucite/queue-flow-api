@@ -511,15 +511,6 @@ export const requestOTP = async (req: Request, res: Response) => {
                     console.log(`[OTP] SMS sent to ${normalizedPhone}`);
                 }
 
-                void logAudit({
-                    userId: (user as any)._id,
-                    userRole: (user as any).role,
-                    action: 'OTP_REQUESTED',
-                    resource: 'OTP',
-                    details: { phone: normalizedPhone, purpose, isReused: !!existingOTP },
-                    ip: getClientIp(req),
-                    userAgent: req.headers['user-agent']
-                });
             } catch (err: any) {
                 console.error('[OTP] Post-response error:', err.message);
             }
@@ -596,16 +587,6 @@ export const verifyOTP = async (req: Request, res: Response) => {
             await user.save();
 
             // Non-blocking audit log
-            void logAudit({
-                userId: user._id,
-                userRole: user.role as any,
-                action: 'PHONE_VERIFIED',
-                resource: 'User',
-                resourceId: user._id,
-                details: { phone: normalizedPhone },
-                ip: getClientIp(req),
-                userAgent: req.headers['user-agent']
-            });
         }
 
         res.status(200).json({
