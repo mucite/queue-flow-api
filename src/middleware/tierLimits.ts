@@ -23,8 +23,9 @@ const enforce = (checker: LimitChecker, providerIdFromReq: (req: AuthRequest) =>
             }
             next();
         } catch (err: any) {
+            // Refuse rather than let a plan's limit slip because a check failed
             console.error('[TierLimit] check failed:', err.message);
-            next();
+            res.status(503).json({ error: 'LIMIT_CHECK_FAILED', message: 'Could not check your plan. Please try again.' });
         }
     };
 
@@ -76,6 +77,6 @@ export const enforceBranchLimit = async (req: AuthRequest, res: Response, next: 
         next();
     } catch (err: any) {
         console.error('[TierLimit] branch check failed:', err.message);
-        next();
+        res.status(503).json({ error: 'LIMIT_CHECK_FAILED', message: 'Could not check your plan. Please try again.' });
     }
 };

@@ -46,12 +46,12 @@ export const TIERS: Record<TierKey, Tier> = {
     // Health sector only. The entry plan fits a real single clinic, and the
     // "turn is near" SMS, which is what empties the doorway, starts on Clinic
     // Plus. AfroMessage charges 0.1725 birr a message before VAT (about 0.20
-    // with it), so each plan's SMS allowance keeps its running cost bounded:
-    // Clinic 500 (~100 birr, 4% of the fee), Clinic Plus 2,000 (~400, 9%),
-    // Multi-Branch 6,000 (~1,200, 13%). Each covers the plan's busiest month
-    // with no patient on Telegram. A branch is another clinic, so Clinic and
-    // Clinic Plus cover one; Multi-Branch covers three, and each one past that
-    // is 3,000 birr a month with 2,000 more SMS.
+    // with it). Each allowance covers a full-size month (20% booking online,
+    // 10% follow-ups, "turn is near" on Plus, 40% of patients on Telegram):
+    // Clinic 600 (~120 birr, 5% of the fee), Clinic Plus 2,500 (~500, 11%),
+    // Multi-Branch 2,500 a branch like Plus, 7,500 for three (~1,500, 16%).
+    // A branch is another clinic, so Clinic and Clinic Plus cover one;
+    // Multi-Branch covers three, and each one more is 3,000 birr a month.
     STARTER: {
         key: 'STARTER',
         label: 'Clinic',
@@ -62,7 +62,7 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: 1,
         monthlyAppointments: 2500,
         telegramMiniApp: false,
-        smsPerMonth: 500,
+        smsPerMonth: 600,
         extraBranchPriceEtb: 0,
         extraBranchSms: 0,
         priorityReminders: false,
@@ -71,13 +71,13 @@ export const TIERS: Record<TierKey, Tier> = {
         key: 'GROWTH',
         label: 'Clinic Plus',
         priceEtb: 4500,
-        target: 'Busy clinic with several rooms',
+        target: 'Busy clinic, up to about 200 patients a day',
         maxStaff: 15,
         maxServices: 12,
         maxBranches: 1,
         monthlyAppointments: 6000,
         telegramMiniApp: true,
-        smsPerMonth: 2000,
+        smsPerMonth: 2500,
         extraBranchPriceEtb: 0,
         extraBranchSms: 0,
         priorityReminders: true,
@@ -92,9 +92,9 @@ export const TIERS: Record<TierKey, Tier> = {
         maxBranches: 3,
         monthlyAppointments: UNLIMITED,
         telegramMiniApp: true,
-        smsPerMonth: 6000,
+        smsPerMonth: 7500,
         extraBranchPriceEtb: 3000,
-        extraBranchSms: 2000,
+        extraBranchSms: 2500,
         priorityReminders: true,
     },
     ENTERPRISE: {
