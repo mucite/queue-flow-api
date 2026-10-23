@@ -3,8 +3,10 @@ import Appointment from '../models/Appointment.js';
 import { notifyFollowUp } from '../services/followUp.service.js';
 
 /**
- * Follow-up reminder: every evening at 17:00 in Addis (11:00 ከቀኑ), remind
- * patients whose follow-up visit is tomorrow. Each is sent once.
+ * Follow-up reminder: in the evening in Addis, remind patients whose
+ * follow-up visit is tomorrow. Runs at 17:00 (11:00 ከቀኑ) and again at 19:00
+ * and 20:30, so a send that failed (Telegram or the SMS gateway down) is tried
+ * again the same evening. Each patient is reminded once.
  */
 export const runFollowUpReminders = async () => {
         try {
@@ -23,11 +25,12 @@ export const runFollowUpReminders = async () => {
             let sent = 0;
             for (const a of due) {
                 const channel = await notifyFollowUp(a._id, 'reminder').catch(() => null);
-                // Marked either way, so a patient is never reminded twice
+                // A failed send stays unmarked for the next run tonight
+                if (!channel) continue;
                 await Appointment.updateOne({ _id: a._id }, {
-                    $set: { followUpReminderAt: new Date(), ...(channel && { followUpReminderChannel: channel }) },
+                    $set: { followUpReminderAt: new Date(), ...(channel !== 'NONE' && { followUpReminderChannel: channel }) },
                 });
-                if (channel) sent++;
+                if (channel !== 'NONE') sent++;
             }
             console.log(`[Follow-up Reminder] ${due.length} due tomorrow, ${sent} reminded`);
         } catch (error: any) {
@@ -36,5 +39,7 @@ export const runFollowUpReminders = async () => {
 };
 
 export const startFollowUpReminderJob = () => {
-    cron.schedule('0 17 * * *', runFollowUpReminders, { timezone: 'Africa/Addis_Ababa' });
+    for (const at of ['0 17 * * *', '0 19 * * *', '30 20 * * *']) {
+        cron.schedule(at, runFollowUpReminders, { timezone: 'Africa/Addis_Ababa' });
+    }
 };

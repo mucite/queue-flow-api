@@ -11,16 +11,18 @@ type Kind = 'booked' | 'reminder';
  * Tells the patient about a follow-up the doctor booked: once when it is
  * booked, and again the evening before. Telegram first, since it is free;
  * SMS only where the clinic's plan pays for that kind of message.
- * Returns how it went out, or null when nothing could be sent.
+ * Returns how it went out; 'NONE' when there is no way to reach the patient
+ * (no Telegram, and the plan has no SMS for it); null when a send failed and
+ * is worth trying again.
  */
-export const notifyFollowUp = async (appointmentId: unknown, kind: Kind): Promise<'TELEGRAM' | 'SMS' | null> => {
+export const notifyFollowUp = async (appointmentId: unknown, kind: Kind): Promise<'TELEGRAM' | 'SMS' | 'NONE' | null> => {
     const a: any = await Appointment.findById(appointmentId)
         .populate('userId', 'phone telegramChatId preferredLanguage')
         .populate('serviceId', 'name providerName providerUserId')
         .lean();
     const user = a?.userId;
     const service = a?.serviceId;
-    if (!user || !service) return null;
+    if (!user || !service) return 'NONE';
 
     const lang: 'am' | 'en' = user.preferredLanguage === 'en' ? 'en' : 'am';
     const date = formatEthiopianDateForSMS(a.appointmentDate);
@@ -29,6 +31,7 @@ export const notifyFollowUp = async (appointmentId: unknown, kind: Kind): Promis
     const clinic = service.providerName || service.name;
     const who = a.patientName ? `${a.patientName}: ` : '';
 
+    let telegramFailed = false;
     if (user.telegramChatId) {
         const lines = kind === 'booked'
             ? (lang === 'am'
@@ -38,13 +41,13 @@ export const notifyFollowUp = async (appointmentId: unknown, kind: Kind): Promis
                 ? [`⏰ <b>ነገ ቀጠሮ አለዎት</b>`, '', `${who}${clinic} · ${service.name}`, `📅 ${date}${time ? ` · ${time}` : ''}`, `🎫 ቁጥር <b>${n}</b>`]
                 : [`⏰ <b>Your visit is tomorrow</b>`, '', `${who}${clinic} · ${service.name}`, `📅 ${date}${time ? ` · ${time}` : ''}`, `🎫 Number <b>${n}</b>`]);
         if (await sendTelegramMessage(user.telegramChatId, lines.join('\n'), 'HTML')) return 'TELEGRAM';
+        telegramFailed = true;
     }
 
-    if (!user.phone || !service.providerUserId) return null;
-    const allowed = kind === 'booked'
+    const allowed = Boolean(user.phone && service.providerUserId) && (kind === 'booked'
         ? await canSendConfirmationSms(String(service.providerUserId))
-        : await canSendReminderSms(String(service.providerUserId));
-    if (!allowed) return null;
+        : await canSendReminderSms(String(service.providerUserId)));
+    if (!allowed) return telegramFailed ? null : 'NONE';
 
     // One SMS part, so Amharic stays under 70 characters
     const build = kind === 'booked'

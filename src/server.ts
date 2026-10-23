@@ -100,7 +100,7 @@ validateAndLogEnv();
             console.log('[Cron Job] Provider decision notification retry job started (runs every 15 minutes)');
 
             startFollowUpReminderJob();
-            console.log('[Cron Job] Follow-up reminder job started (runs daily at 17:00 / 11:00 ከቀኑ)');
+            console.log('[Cron Job] Follow-up reminder job started (runs daily at 17:00, 19:00 and 20:30, retrying failed sends)');
         });
 
         const gracefulShutdown = async (signal: string) => {
