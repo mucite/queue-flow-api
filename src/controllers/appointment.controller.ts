@@ -1154,7 +1154,6 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             appointmentDate: rawAppointmentDate,
             appointmentTime,
             notes,
-            forceBook,
             idType,
             idNumber,
             idHolderName,
@@ -1344,35 +1343,8 @@ export const staffAssistedBooking = async (req: AuthRequest, res: Response) => {
             });
         }
 
-        if (validService.providerUserId && !noPhone) {
-            const blocked = await isCustomerBlockedForProvider(String(validService.providerUserId), citizen._id);
-            if (blocked && !forceBook) {
-                return res.status(403).json({
-                    error: 'CUSTOMER_BLOCKED',
-                    message: 'This customer is currently blocked by this business. Pass forceBook=true to override.',
-                    canOverride: true,
-                });
-            }
-        }
-
-        const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-        const recentNoShows = await Appointment.countDocuments({
-            userId: citizen._id,
-            status: { $in: ['MISSED', 'MISSED_TIMEOUT', 'MISSED_EXPIRED'] },
-            createdAt: { $gte: ninetyDaysAgo },
-        });
-
-        if (!noPhone && recentNoShows >= 3 && !forceBook) {
-            return res.status(400).json({
-                error: 'NO_SHOW_WARNING',
-                message: `⚠️ This citizen has ${recentNoShows} no-shows in the past 3 months.`,
-                noShowCount: recentNoShows,
-                citizenName: `${citizen.firstName} ${citizen.fatherName}`,
-                citizenPhone: citizen.phone,
-                canOverride: true,
-                hint: 'To proceed anyway, add "forceBook": true to your request',
-            });
-        }
+        // No no-show gate here: the patient is standing at the desk. Missed
+        // visits only limit booking online, where a held slot can go unused.
 
         // Duplicates are per person: a mother booking herself and her child on
         // her phone is two patients, not a second booking
