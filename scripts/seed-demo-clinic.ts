@@ -32,8 +32,8 @@ const PASSWORD = 'Demo-Clinic-1!';
         providerUserId: owner._id, providerName: 'Demo Clinic', category: 'HEALTH', status: 'ACTIVE',
         subCity: 'Kirkos', area: 'Kazanchis', availableDays: [0, 1, 2, 3, 4, 5, 6], startTime: '00:30', endTime: '23:30', slotInterval: 15,
     };
-    const card = await Service.create({ ...base, name: 'Card room / Triage', publicSlug: 'demo-card-room', deskCount: 2, deskLabels: ['Window 1', 'Window 2'] });
-    const opd = await Service.create({ ...base, name: 'Doctor (OPD)', publicSlug: 'demo-opd', deskCount: 3, deskLabels: ['Room 1', 'Room 2', 'Room 3'], maxOnlinePerDay: 5 });
+    const card = await Service.create({ ...base, name: 'Card room / Triage', publicSlug: 'demo-card-room', deskCount: 2, deskLabels: ['መስኮት 1', 'መስኮት 2'] });
+    const opd = await Service.create({ ...base, name: 'Doctor (OPD)', publicSlug: 'demo-opd', deskCount: 3, deskLabels: ['ክፍል 1', 'ክፍል 2', 'ክፍል 3'], maxOnlinePerDay: 5 });
     const lab = await Service.create({ ...base, name: 'Laboratory', publicSlug: 'demo-lab', deskCount: 1 });
     const pharmacy = await Service.create({ ...base, name: 'Pharmacy', publicSlug: 'demo-pharmacy', deskCount: 1 });
 
