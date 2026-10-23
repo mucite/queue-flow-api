@@ -114,23 +114,43 @@ const loadProviderScope = async (userId: string, role?: string) => {
 };
 
 /**
- * The card number to show reception when they look a customer up by phone:
- * the last one this clinic gave the phone owner. Only for a service the
- * staff member works on.
+ * What reception sees when they look a customer up by phone: the card this
+ * clinic gave the phone owner last time, and the family members booked on
+ * the same phone, each with their own card. Only for a service the staff
+ * member works on.
  */
-export const lastCardForStaff = async (
+export const visitHistoryForStaff = async (
     staffUserId: string,
     role: string,
     customerId: any,
     serviceId: string
-): Promise<string | undefined> => {
+): Promise<{ cardNumber?: string; patients: Array<{ name: string; cardNumber?: string }> }> => {
+    const none = { patients: [] };
     const service = await Service.findById(serviceId).select('providerUserId').lean().catch(() => null);
-    if (!service) return undefined;
+    if (!service?.providerUserId) return none;
     if (role !== 'ADMIN') {
         const scope = await loadProviderScope(staffUserId, role);
-        if (!scope?.serviceIds.some(id => String(id) === String(serviceId))) return undefined;
+        if (!scope?.serviceIds.some(id => String(id) === String(serviceId))) return none;
     }
-    return previousCardNumber(customerId, service.providerUserId);
+    const services = await Service.find({ providerUserId: service.providerUserId }).select('_id').lean();
+    const visits = await Appointment.find({ userId: customerId, serviceId: { $in: services.map(sv => sv._id) } })
+        .sort({ createdAt: -1 }).limit(100).select('patientName cardNumber').lean();
+
+    // Newest visit first, so the first card seen for a person is their latest
+    let cardNumber: string | undefined;
+    const patients = new Map<string, { name: string; cardNumber?: string }>();
+    for (const v of visits) {
+        const name = v.patientName?.trim();
+        if (!name) {
+            cardNumber ??= v.cardNumber || undefined;
+            continue;
+        }
+        const key = name.toLowerCase();
+        const known = patients.get(key);
+        if (!known) patients.set(key, { name, cardNumber: v.cardNumber || undefined });
+        else known.cardNumber ??= v.cardNumber || undefined;
+    }
+    return { cardNumber, patients: [...patients.values()].slice(0, 8) };
 };
 
 const applyProviderScopeToQuery = async (

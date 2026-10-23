@@ -11,7 +11,7 @@ import { normalizeEthiopianPhone } from '../utils/phoneUtils.js';
 import { cacheService } from '../services/cache.service.js';
 import { logAudit, getClientIp } from '../utils/audit.js';
 import { softDeleteUpdate } from '../utils/softDelete.js';
-import { lastCardForStaff } from './appointment.controller.js';
+import { visitHistoryForStaff } from './appointment.controller.js';
 interface AuthRequest extends ExpressRequest {
     user?: any;
 }
@@ -497,13 +497,14 @@ export const checkPhoneExists = async (req: AuthRequest, res: Response) => {
         }).select('firstName fatherName');
 
         if (user) {
-            const cardNumber = typeof serviceId === 'string' && serviceId
-                ? await lastCardForStaff(req.user.id, req.user.role, user._id, serviceId)
-                : undefined;
+            const history = typeof serviceId === 'string' && serviceId
+                ? await visitHistoryForStaff(req.user.id, req.user.role, user._id, serviceId)
+                : { patients: [] };
             return res.json({
                 exists: true,
                 user: { firstName: user.firstName, fatherName: user.fatherName },
-                cardNumber: cardNumber ?? null,
+                cardNumber: history.cardNumber ?? null,
+                patients: history.patients,
             });
         }
 
